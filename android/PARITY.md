@@ -60,16 +60,16 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Bot settings (`/bots/<id>/settings`) | ↗ | ↗ Browser |
 | Channel / DM: messages, load earlier, reply, mark read | `ChannelScreen` (existing, kept) | Native |
 | Channel settings, members, modes, pause, mute, scheduled posts | ↗ | ↗ Browser |
-| Chat search | — | Missing |
+| Search chip: titles, lines and participants here, message text on Home (`/api/sessions/search` for bot threads, `/api/chat-search` for channels), every match shown with collapsed sections opened | `ChatsScreen`, `rememberMessageSearch` | Native |
 
 ## Agents (`/agents`, `?session=`, `features/agents`)
 
 | Web | Android | Status |
 | --- | --- | --- |
 | Groups Needs you · Running · Quota paused · Sleeping · Done · Stopped · Interrupted · Failed · In terminal · Archived (Show more) | `AgentsScreen` | Native |
-| Search chip (titles, prompts, last message) | `AgentsScreen` | Partial: searches loaded sessions, not message text on Home (`/api/chat-search`) |
+| Search chip (titles, prompts, last message, and message text through `/api/sessions/search`) | `AgentsScreen` | Native |
 | Topic filter chip | `AgentsScreen` (`/api/topics`) | Native |
-| Select sessions to add to a topic | — | Missing |
+| Select sessions (✓ chip), then Add to topic…: find a topic or Create “name” (`topic.create`, `topic.members`); the owner's tap | `AgentsScreen`, `TopicPickerSheet` | Native |
 | Archive old Done, Archive automation threads | — | ↗ Browser |
 | New agent (LaunchButton) → composer | Bar button → `LaunchComposer` | Native |
 | Session page: Summary and Trace tabs, live tail, Reply, answer questions, Stop | `AgentScreen` (existing, kept) | Native |
@@ -82,10 +82,13 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | --- | --- | --- |
 | Prompt with draft kept, attachments | `LaunchComposer` (draft `composer-<ws>`) | Native |
 | Folder, When done (Keep, Local PR, Merge, Draft PR, Open PR, Read-only), Profile, Permissions, Model, Effort, presets | `LaunchComposer` | Partial: Model and Effort are free text (no model list), no Provider |
-| Run in / From (branch, worktree, Local PR, PR), Into, Runner, Tools, Cost limit, context (refs, files, traces, topics, folios, skills) | — | ↗ Browser (More ↗) |
+| Run in: a new worktree from the default branch or another branch; Into (its branches, `lp/` left out) | `RunInChoice`, `IntoChoice` (`ui/LaunchOptions.kt`, `/api/projects/<id>/branches`) | Partial: reusing an existing worktree or Local PR, and pushing to a detected PR ↗ Browser |
+| Runner: Automatic, approved runners (offline or outdated ones listed, not selectable), Burst, with the web's hints | `RunnerChoice` (`/api/runners`, `/api/burst`) | Native |
+| Tools: granted tools, MCP servers and Slack profiles, on by the workspace and folder defaults, switched for this launch (`tools_off`, `tools_on`); tools sending different tokens to one host exclude each other | `ToolsChoice` (`data/LaunchOptions.kt` is `toolDefaults.ts`) | Native |
+| Cost limit, context (refs, files, traces, topics, folios, skills) | — | ↗ Browser (More ↗) |
 | Paid usage | Always off | Native (never remembered) |
 | Launch now | `POST /api/sessions` with an idempotency key, never repeated after an uncertain answer | Native |
-| Start later, Repeat on a schedule | — | ↗ Browser |
+| Launch ▾: Launch now, Start later… (after a delay, at a date and time, after agents reach states, when a quota resets; `POST /api/launch/schedules`), Repeat on a schedule… (presets, cron with its next runs, Run only if, Archive when done; `POST /api/launch/crons` in the phone's time zone) | `When` choice, `StartConditions`, `CronEditor` | Native (sent once; an unclear answer says to check Schedules) |
 
 ## More (`/more`, `mobile/MoreView.tsx`)
 
@@ -110,12 +113,15 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Containers callout, hero, cards, columns, tabs, details, scope | `ContainerView` | Native |
 | Tables read their CSV `src` too. Typed blocks roadmap, findings, decision, options, decisions, status, timeline, steps, checklist, metrics, table, prompt, sources | `FenceView` (YAML through snakeyaml-engine) | Native |
 | Chart (bar, line; rows or a CSV `src`) | `ChartView` (Canvas) | Partial: bar and line only |
-| Mermaid | Source and "See the diagram ↗" | ↗ Browser (D-MERMAID) |
-| Sketch (HTML in a sandboxed frame, kit classes, data API) | `SketchView`: sandboxed WebView, the kit and theme, no network, no bridge; `folio.data` refuses | Partial (D-SKETCH) |
-| Marks: verdicts (Do, Later, Won't, Discuss), choices, ticks, comments with quote | `VerdictRow`, `Decision`, `Checklist`, `CommentDialog` (`folio.mark`) | Partial: comments target headings, blocks and items, not a selected text range |
+| Mermaid (strict mode, dark or neutral theme; "This diagram cannot draw" with F702 and the source) | `MermaidDiagram` (`ui/FolioExtras.kt`): the website's Mermaid build from the APK's assets in a sandboxed WebView (D-MERMAID) | Native |
+| Sketch (HTML in a sandboxed frame, kit classes, data API) | `SketchView`: sandboxed WebView, the kit and theme, no network; `folio.data` through `SketchBridge`, only the sketch's own prefix, the web's limits (D-SKETCH) | Native (render problems F701 are not reported from the phone) |
+| Marks: verdicts (Do, Later, Won't, Discuss), choices, ticks, comments with quote | `VerdictRow`, `Decision`, `Checklist`, `CommentDialog` (`folio.mark`) | Native |
+| Selected text: Comment (quote, prefix, suffix, on the closest block or heading) and Ask bot | Long-press a paragraph → `SelectTextPanel` (select the words), `CommentEditor` | Native (a long press opens the selection instead of the web's toolbar on any selection) |
 | Comments panel: replies, Resolve / Reopen, Delete an unsent one, jump to target | `CommentsPanel` | Native |
 | Send feedback: note, recipients (`targets`), New chat with a bot | `SendPanel` (`folio.send-feedback`) | Native |
-| Ask the author to fix, Ask about the folio | — | Missing |
+| ⋯ Ask: a question to the folio's agent (its targets, or a new thread with a bot), with page, section and quote; Launch instead (`folio.ask`) | `AskPanel` | Native |
+| ⋯ Problems: the check's problems of the rev, Ask the author to fix (`folio.ask-fix`, first target) | `ProblemsPanel` | Native |
+| ⋯ Launch: a new agent with this folio as context | Composer with the folio's link | Partial: the link is in the prompt text, not a folio reference chip |
 | Versions, revs, problems, share, archive, delete | ⋯ → ↗ | ↗ Browser |
 | Reading position | Page and heading id per folio, with its rev (`FolioCache`) | Native |
 | Offline | The last folio read opens from the cache, marked as a saved copy; marking needs Home | Native |
@@ -134,8 +140,8 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 
 ## Scope decisions
 
-- **D-SKETCH**: sketches run in a WebView with JavaScript but no network, no file or content access and no bridge to the app; the folio data API (`folio.data`) is not available on the phone and answers so. A sketch that needs it works in the browser.
-- **D-MERMAID**: Mermaid diagrams show their source; the drawn diagram is in the browser. A native Mermaid renderer is not worth its size for the phone.
+- **D-SKETCH**: sketches run in a WebView with JavaScript but no network and no file or content access. Their one bridge to the app is `folio.data` (`SketchBridge`), checked like the web reader (`refuseSketchCall`: the sketch's own key prefix, the key format, 64 KB values, 60 calls every 10 seconds) before the app calls the folio's data API.
+- **D-MERMAID**: Mermaid diagrams are drawn by the website's own Mermaid (the version of `web/pnpm-lock.yaml`, fetched at build time by the `webAssets` Gradle task with its integrity checked, shipped in the APK's assets) in a WebView that loads only the app's assets, with one bridge for the height and the error.
 - **D-TERM**: terminal input and streaming stay in the browser (its key bar and xterm); the app lists and closes terminals.
 - **Browser hand-offs**: Local PR review, Merge and Publish, Outbox and Suggestion cards, Files, and the settings pages other than Appearance and This phone open their exact web page.
 
