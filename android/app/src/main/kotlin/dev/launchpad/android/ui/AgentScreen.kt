@@ -75,6 +75,7 @@ fun AgentScreen(route: Route.Agent) {
     var tab by rememberSaveable { mutableStateOf(1) }
     var menu by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     val outgoing = remember(route.sessionId) { mutableStateListOf<Outgoing>() }
     val shown = remember(rows) { rows.filterIsInstance<UserRow>() }
     val pending = outgoing.filter { o -> o.state != SendState.Sent || shown.none { u -> u.clientId == o.key || (u.text.trim() == o.text.trim() && u.ts >= o.at - 120_000) } }
@@ -86,7 +87,7 @@ fun AgentScreen(route: Route.Agent) {
     Column(Modifier.fillMaxSize().background(c.paper)) {
         ScreenBar(title, onBack = { Graph.nav.back() }) {
             if (s != null && s.isRunning) TextButton(onClick = { stopping = true }) { Text("Stop", color = c.danger) }
-            GlyphButton("⋯", "More", { menu = true })
+            IconAction("more", "More", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("Changes ↗") }, onClick = { menu = false; openInBrowser(context, "/agents?session=${route.sessionId}&view=changes&ws=$workspace") })
                 DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
@@ -95,7 +96,28 @@ fun AgentScreen(route: Route.Agent) {
                     menu = false
                     scope.launch { Sends.action("session.unread", mapOf("id" to s.id), done = "Marked unread") }
                 })
+                // The session menu of the web's AgentsView (SessionPane): the actions that need no extra page.
+                if (s != null && (s.status == "error" || s.status == "interrupted")) DropdownMenuItem(text = { Text("Resume") }, onClick = {
+                    menu = false
+                    scope.launch { Sends.action("session.resume", mapOf("id" to s.id), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
+                })
+                if (s != null && s.status == "quota_paused") DropdownMenuItem(text = { Text("Resume on subscription") }, onClick = {
+                    menu = false
+                    scope.launch { Sends.action("session.resume-subscription", mapOf("id" to s.id), done = "Resumed") }
+                })
+                if (s != null) DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
+                if (s != null && s.status != "closed") DropdownMenuItem(text = { Text("Archive") }, onClick = {
+                    menu = false
+                    scope.launch { if (Sends.action("session.archive", mapOf("id" to s.id), done = "Archived")) Graph.nav.back() }
+                })
+                if (s != null && s.status == "closed") DropdownMenuItem(text = { Text("Unarchive") }, onClick = {
+                    menu = false
+                    scope.launch { Sends.action("session.unarchive", mapOf("id" to s.id), done = "Unarchived") }
+                })
             }
+        }
+        if (renaming && s != null) NameDialog("Rename agent", s.title, "Rename", { renaming = false }) { name ->
+            scope.launch { Sends.action("session.rename", mapOf("id" to s.id), kotlinx.serialization.json.buildJsonObject { put("title", kotlinx.serialization.json.JsonPrimitive(name)) }, done = "Renamed") }
         }
         ConnectionBar(Graph.stream.conn.collectAsStateWithLifecycle().value)
         PrimaryTabRow(selectedTabIndex = tab, containerColor = c.chrome) {

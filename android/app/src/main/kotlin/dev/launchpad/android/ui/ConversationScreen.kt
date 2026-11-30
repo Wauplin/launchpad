@@ -111,6 +111,8 @@ fun ConversationScreen(route: Route.Conversation) {
     val pending = outgoing.filter { o -> o.state != SendState.Sent || shown.none { u -> u.clientId == o.key || (u.text.trim() == o.text.trim() && u.ts >= o.at - 120_000) } }
     val list = rememberLazyListState()
     var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var archiving by remember { mutableStateOf(false) }
     ShowsSessions(listOfNotNull(session?.id))
     SeenEffect(session)
     LaunchedEffect(rows.size, pending.size) { val n = rows.size + pending.size; if (n > 0) list.animateScrollToItem(n) }
@@ -133,12 +135,29 @@ fun ConversationScreen(route: Route.Conversation) {
 
     Column(Modifier.fillMaxSize().background(c.paper)) {
         ScreenBar(if (status.isEmpty()) title else "$title · $status", onBack = { Graph.nav.back() }) {
-            GlyphButton("⋯", "More", { menu = true })
+            IconAction("more", "More", { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (session != null) DropdownMenuItem(text = { Text("Trace") }, onClick = { menu = false; Graph.nav.open(Route.Agent(session.id, title)) })
+                // The thread menu of the web's bot page: rename and archive this thread.
+                DropdownMenuItem(text = { Text("Rename thread") }, onClick = { menu = false; renaming = true })
+                DropdownMenuItem(text = { Text("Archive thread") }, onClick = { menu = false; archiving = true })
                 DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
                 DropdownMenuItem(text = { Text("Bot settings ↗") }, onClick = { menu = false; openInBrowser(context, "/bots/${route.botId}/settings?ws=$workspace") })
-                if (session != null) DropdownMenuItem(text = { Text("Trace") }, onClick = { menu = false; Graph.nav.open(Route.Agent(session.id, title)) })
             }
+        }
+        if (archiving) androidx.compose.material3.AlertDialog(
+            onDismissRequest = { archiving = false },
+            text = { Text(Dev.confirm("bot.thread-archive") ?: "Archive this thread?") },
+            confirmButton = {
+                androidx.compose.material3.Button(onClick = {
+                    archiving = false
+                    scope.launch { if (Sends.action("bot.thread-archive", mapOf("id" to route.botId, "thread" to route.thread), done = "Archived")) { Graph.repo.invalidate("threads"); Graph.nav.back() } }
+                }) { Text("Archive thread") }
+            },
+            dismissButton = { TextButton(onClick = { archiving = false }) { Text("Cancel") } },
+        )
+        if (renaming) NameDialog("Rename thread", title, "Rename", { renaming = false }) { name ->
+            scope.launch { if (Sends.action("bot.thread-rename", mapOf("id" to route.botId, "thread" to route.thread), kotlinx.serialization.json.buildJsonObject { put("title", kotlinx.serialization.json.JsonPrimitive(name)) }, done = "Renamed")) Graph.repo.invalidate("threads") }
         }
         ConnectionBar(Graph.stream.conn.collectAsStateWithLifecycle().value)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

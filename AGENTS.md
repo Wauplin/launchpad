@@ -7,7 +7,7 @@ Launchpad is a personal web app (a PWA; the daemon and runners on Linux) with on
 ## Where things are
 
 - `crates/` (layout in [docs/architecture.md](docs/architecture.md#code-layout)): `core` (domain, harness contract, action list `actions.rs`, Today `today.rs`, exit routes `egress.rs`), `harness` (adapters), `channels` (connections, hooks, bot channels, phone push), `github` (Suggestions, ledger, extension context, notes), `automation` (routines, schedules, proposals, activity, oracles, folios), `recall` (the Funes search index over past sessions), `setup`, `http`, `api` (JSON routes), `server` (auth, runner tunnel, WebSockets, embedded UI), `cli` (the `launchpad` binary, `extensions.rs` connects the crates).
-- `web/`: React app (`web/src/features/<feature>/`, shared UI in `web/src/components/ui.tsx`, phone shell `web/src/mobile/`, demo `web/src/demo/`). `extension/`: Chrome extension. `desktop/`: Linux desktop companion (own Cargo workspace). `deploy/hf-home/`: Home on a Hugging Face Space. `packaging/`: installers. `skills/launchpad/SKILL.md`: the agent skill for the CLI.
+- `web/`: React app (`web/src/features/<feature>/`, shared UI in `web/src/components/ui.tsx`, phone shell `web/src/mobile/`, demo `web/src/demo/`). `extension/`: Chrome extension. `desktop/`: Linux desktop companion (own Cargo workspace). `android/`: Android app (Kotlin, Compose; its parity matrix with the phone website is `android/PARITY.md`). `deploy/hf-home/`: Home on a Hugging Face Space. `packaging/`: installers. `skills/launchpad/SKILL.md`: the agent skill for the CLI.
 - `docs/`: user documentation by feature, plus `architecture.md`, `development.md`, `harness-adapters.md`, `glossary.md` and `invariants/`. `.claude/skills/implement-review-docs/`: the skill for plans with several steps.
 
 ## Commands
@@ -20,7 +20,7 @@ Full list with every constraint: [docs/development.md](docs/development.md#comma
 - After changing a Rust type shared with the UI, or the action list: `cargo run -p launchpad -- gen-types`.
 - Lint (CI): `cargo +1.98.0 clippy --workspace --all-targets --locked -- -D warnings`, `(cd web && pnpm typecheck)`, `(cd web && pnpm lint:hooks)`.
 - Tests (CI): `cargo test`, `(cd web && pnpm test:<name>)` (attachments, chat, code, composer, drafts, folios, markdown, operations, proposals, review, sessions, terminals, tour, usage), and `cd deploy/hf-home && uv run -q --no-project --with-requirements requirements.txt python -m unittest discover -s tests`.
-- Extension: `cd extension && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test:suggestions && pnpm build`. Desktop: `cargo check|clippy --all-targets -- -D warnings|test --manifest-path desktop/Cargo.toml` (needs GTK 4 dev files; for `desktop/` changes run only these).
+- Extension: `cd extension && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test:suggestions && pnpm build`. Android: `cd android && ./gradlew :app:testDebugUnitTest :app:assembleDebug` (JDK 17+, Android SDK; for `android/` changes run only this). Desktop: `cargo check|clippy --all-targets -- -D warnings|test --manifest-path desktop/Cargo.toml` (needs GTK 4 dev files; for `desktop/` changes run only these).
 - CI is `.github/workflows/ci.yml` (Linux only), release builds `build.yml`, releases `release.yml`; keep CI and the docs in sync.
 - Production install and update (`packaging/install.sh`) restart the production daemon: only when the owner asks.
 
@@ -99,6 +99,7 @@ Full rules: [docs/invariants/ui.md](docs/invariants/ui.md).
 - Use the glossary words ([docs/glossary.md](docs/glossary.md)): Folder, Local PR, Suggestion, Files, Launch, Delete/Remove.
 - Virtualize long lists, memoize rows, keep heavy imports out of `router.tsx`, `main.tsx`, the shells and the sidebar.
 - The phone shell reuses feature components with `usePhone()`, never forks them; every overlay owns one history entry (`useBackClose`); keep 44 px touch targets. Theme, zoom and layout are device-local.
+- A change to a phone web page, route or action updates `android/PARITY.md` (and the app when it draws that page).
 - A window shows exactly one workspace; narrowed lists use `useScope()`.
 - Demo mode answers every request in the browser; a new major feature updates its tour chapter, demo fixtures and `data-tour` anchors.
 - The Chrome extension never imports the app's UI, never acts in GitHub pages beyond Insert and prefill, and talks to Home only from its service worker ([extension](docs/invariants/extension.md)).
