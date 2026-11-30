@@ -84,6 +84,7 @@ fun routeOf(item: dev.launchpad.android.gen.TodayItem, sessions: List<Session>):
     val session = item.session_id?.let { id -> sessions.firstOrNull { it.id == id } }
     return when {
         item.kind == "channel_ask" -> Route.ChannelChat(item.record, item.title)
+        item.kind == "local_pr" -> Route.LocalPr(item.record, item.title)
         session != null && session.isBot -> Route.Conversation(session.launch_spec.bot?.id ?: "", session.thread, item.title)
         item.session_id != null -> Route.Agent(item.session_id, item.title)
         else -> null

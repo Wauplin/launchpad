@@ -37,6 +37,10 @@ object Links {
         else -> null
     }
 
+    /** A Local PR's web page (`/predrafts/<id>`) opens its native page. */
+    fun localPrOf(path: String, label: String = ""): Route? =
+        Regex("""^/predrafts/([^/?#]+)""").find(path)?.groupValues?.get(1)?.let { Route.LocalPr(Uri.decode(it), label) }
+
     /** The screen of a session: its bot's chat at its thread for a bot session, else the agent. */
     fun sessionRoute(sessionId: String, title: String = ""): Route {
         val s = Graph.repo.session(sessionId)
@@ -77,11 +81,14 @@ object Links {
         } catch (e: HomeException) {
             // Not a reference Home knows: a Home page still opens in the browser.
             val origin = Graph.store.link.value.origin
+            val path = t.removePrefix(origin)
+            val pr = if (origin.isNotEmpty() && t.startsWith(origin)) localPrOf(path) else null
+            if (pr != null) { if (fromOutside) Graph.nav.openFromOutside(pr) else Graph.nav.open(pr); return }
             if (t.startsWith(origin)) openInBrowser(context, t.removePrefix(origin).ifEmpty { "/" }) else Graph.toast(e.message ?: "Unknown link")
             return
         }
         if (target.workspace_id.isNotEmpty() && target.workspace_id != Graph.repo.workspaceId.value) Graph.repo.switchWorkspace(target.workspace_id)
-        val route = routeOf(target.ref, target.label)
+        val route = routeOf(target.ref, target.label) ?: localPrOf(target.path, target.label)
         when {
             target.ref.kind == "card" -> Graph.nav.openCard(target.ref.id)
             route == null -> openInBrowser(context, target.path.ifEmpty { "/" })

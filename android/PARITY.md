@@ -36,12 +36,13 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Done: what was handled in the last 30 days, with where it went | `DoneRow` | Native |
 | Pull to refresh | `PullToRefreshBox` | Native |
 | Question: options to answer in place, Reply | `ItemActions` (`session.answer`) | Native |
-| Finished: Open, Seen (with Undo), Archive; Merge / Fix merge / Changes | Open, Seen, Archive native; Review Local PR ↗ | Partial: Merge, Fix merge and Changes ↗ Browser |
+| Finished: Open, Seen (with Undo), Archive; Merge / Fix merge / Changes | Open, Seen, Archive native; its Local PR opens the native Local PR page | Partial: the session branch's Merge, Fix merge and Changes ↗ Browser |
 | Failed: Resume (`session.resume` continue_turn), Open, Seen, Archive | `ItemActions` | Native |
-| Local PR: Review | ↗ `/predrafts/<id>` | ↗ Browser (diff review, Merge, Publish) |
+| Local PR: Review | Opens `LocalPrScreen` (below) | Native |
 | Proposal: Start / Send / Create…, Dismiss, Reply to a report, Mark read | `proposal.start`, `proposal.dismiss`, `proposal.reply` | Partial: the proposal card body (spec preview, Start all) ↗ Browser |
-| Outbox message: Review, Send, Discard | ↗ card in the browser | ↗ Browser |
-| Suggestion: Review, Post, Open on GitHub | ↗ card in the browser | ↗ Browser |
+| Outbox message: Review expands the card in place: edit title and body (Save edit), Send ("Send now"), It arrived (uncertain), Discard, the uncertain text | `OutboxCard` (`ui/ReviewCards.kt`) | Native (unsaved edits stay on the phone, not on Home) |
+| Suggestion: Review expands the card: kind, body, line comments, edit (review type, After posting, remove line comments), action ticks the owner can untick, Post with the web's label and confirmation (`postPlan`), Discard, Open on GitHub, follow-up errors | `SuggestionCard` (`ui/ReviewCards.kt`, `data/Review.kt`) | Native (unsaved edits stay on the phone) |
+| Review request: Open | ↗ GitHub page | ↗ Browser |
 | Routine failed: Open | Opens Schedules | Native |
 | Oracle failed: Open, Test, Pause, Mark read | Open (Schedules), Mark read (`oracle.mark-read`) | Partial: Test and Pause are on the oracle row in Schedules |
 | Runner / Home update: Open | ↗ `/settings/runners` | ↗ Browser |
@@ -89,6 +90,17 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Paid usage | Always off | Native (never remembered) |
 | Launch now | `POST /api/sessions` with an idempotency key, never repeated after an uncertain answer | Native |
 | Launch ▾: Launch now, Start later… (after a delay, at a date and time, after agents reach states, when a quota resets; `POST /api/launch/schedules`), Repeat on a schedule… (presets, cron with its next runs, Run only if, Archive when done; `POST /api/launch/crons` in the phone's time zone) | `When` choice, `StartConditions`, `CronEditor` | Native (sent once; an unclear answer says to check Schedules) |
+
+## Local PR (`/predrafts/<id>`, `features/predrafts/PredraftView.tsx`)
+
+| Web | Android | Status |
+| --- | --- | --- |
+| Header: title, Local PR · state, branch → base, Open agent, Refresh | `ui/LocalPrScreen.kt` | Native |
+| Tabs Description (Edit title and description), Changes (files, unified diffs), Commits | `LocalPrScreen` | Partial: no Viewed markers or View file; patches over 200 KB ↗ |
+| Banners: published, merged, GitHub error, base moved, remote sync note, unfinished publication with Unlock; change set with Publish all | `LocalPrScreen` | Native |
+| Publish (remote branch, GitHub draft, from my fork; "Push and create PR"), Merge ("Merge into {base}"), Link existing pull request, Discard (with Undo) | `LocalPrScreen` (the web's confirmations) | Native |
+| Notes for the agent (line notes, a general note, Send N notes to agent) and the Local PR's suggestions (Add to local notes) | `LocalPrScreen`, `SuggestionCard` | Native (unsaved notes stay on the phone) |
+| Launch agent (a Local PR without an agent) | — | ↗ Browser (the app's composer has no Local PR target) |
 
 ## More (`/more`, `mobile/MoreView.tsx`)
 

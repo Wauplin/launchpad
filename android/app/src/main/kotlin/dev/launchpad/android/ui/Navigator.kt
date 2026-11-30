@@ -40,6 +40,8 @@ sealed interface Route {
     data object Settings : Route
     data object Setup : Route
     data object ThisPhone : Route
+    /** A Local PR (`/predrafts/<id>`). */
+    data class LocalPr(val id: String, val title: String = "") : Route
     /** A page the app does not render (a Local PR, Files, a settings page Home keeps from devices): it opens in the browser. */
     data class Browser(val path: String, val title: String) : Route
 }
@@ -48,7 +50,7 @@ sealed interface Route {
 fun tabOf(route: Route): Tab = when (route) {
     is Route.Conversation, is Route.ChannelChat, Route.NewChat -> Tab.Chats
     is Route.Agent, is Route.Composer -> Tab.Agents
-    is Route.Browser -> Tab.Today
+    is Route.Browser, is Route.LocalPr -> Tab.Today
     else -> Tab.More
 }
 
@@ -165,6 +167,7 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
         Route.Settings -> "/settings?ws=$ws"
         Route.Setup -> "/setup?ws=$ws"
         Route.ThisPhone -> "/settings/devices?ws=$ws"
+        is Route.LocalPr -> "/predrafts/${e(route.id)}?ws=$ws"
         is Route.Browser -> route.path
         null -> when (tab) {
             Tab.Today -> "/?ws=$ws"

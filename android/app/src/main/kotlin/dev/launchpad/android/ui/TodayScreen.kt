@@ -178,7 +178,8 @@ private fun TodayRow(item: TodayItem, open: Boolean, sessions: List<dev.launchpa
             }
         }
         if (open) Column(Modifier.fillMaxWidth().padding(start = 40.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (item.detail.isNotBlank()) Markdown(item.detail)
+            // An Outbox message or a Suggestion shows its whole card instead (ItemActions).
+            if (item.detail.isNotBlank() && item.kind != "outbox" && item.kind != "suggestion") Markdown(item.detail)
             for (g in item.grouped) Text("· ${g.title}", fontSize = Type.small, color = c.ink2)
             ItemActions(item, sessions)
         }

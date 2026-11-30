@@ -48,7 +48,8 @@ private fun label(action: String, fallback: String) = Actions.get(action)?.label
 /**
  * The buttons of a Today item, acted on in place (design.md "Now", D-SHADE): a question's options and Reply, Start
  * and Dismiss of a card, Reply to a report or a channel that asks, Seen of a finished or failed agent, and Open.
- * Every button runs an action of the action list. Local PRs, Outbox messages and Suggestions open in the browser (↗), where their full card is (android/PARITY.md).
+ * Every button runs an action of the action list. A Local PR opens its page; an Outbox message or a Suggestion shows
+ * its card here, with the owner's taps (ReviewCards.kt).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -63,6 +64,8 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
     if (item.kind == "question" && session != null) LaunchedEffect(item.id, item.at) { question = openQuestion(session) }
     val last = sends.lastOrNull()
 
+    if (item.kind == "outbox") { OutboxItem(item.record); return }
+    if (item.kind == "suggestion") { SuggestionItem(item.record); return }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (item.kind) {
@@ -81,7 +84,7 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                     if (item.kind == "failed" && session != null) Button(onClick = {
                         Graph.scope.launch { Sends.action("session.resume", mapOf("id" to session), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
                     }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("session.resume", "Resume")) }
-                    if (pr != null) Button(onClick = { openInBrowser(context, "/predrafts/${pr.record}?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review Local PR ↗") }
+                    if (pr != null) Button(onClick = { Graph.nav.open(Route.LocalPr(pr.record, pr.title)) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Local PR") }
                     if (item.kind == "finished" && pr == null) Button(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") } else OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
                     if (session != null) OutlinedButton(onClick = {
                         Graph.scope.launch {
@@ -90,8 +93,11 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                     }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Seen") }
                     if (session != null) OutlinedButton(onClick = { Graph.scope.launch { Sends.action("session.archive", mapOf("id" to session), done = "Archived") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("session.archive", "Archive")) }
                 }
-                "local_pr" -> Button(onClick = { openInBrowser(context, "/predrafts/${item.record}?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review ↗") }
-                "outbox", "suggestion", "review_request" -> Button(onClick = { openInBrowser(context, "/?card=${item.id}&ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review ↗") }
+                "local_pr" -> {
+                    Button(onClick = { Graph.nav.open(Route.LocalPr(item.record, item.title)) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Local PR") }
+                    item.session_id?.let { s -> OutlinedButton(onClick = { Graph.nav.open(Links.sessionRoute(s, item.title)) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open agent") } }
+                }
+                "review_request" -> Button(onClick = { openInBrowser(context, "/?card=${item.id}&ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review ↗") }
                 "routine" -> Button(onClick = { Graph.nav.open(Route.Schedules) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
                 "oracle" -> {
                     Button(onClick = { Graph.nav.open(Route.Schedules) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
