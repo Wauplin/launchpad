@@ -94,6 +94,9 @@ async fn config(State(s): State<Ctx>) -> ApiResult<RecallConfig> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetConfig {
+    /// The removed switch (recall is always on): accepted and ignored, so old bodies and Undo still apply.
+    #[serde(default, rename = "enabled")]
+    _enabled: Option<bool>,
     include_archived: Option<bool>,
     hidden: Option<Vec<String>>,
 }

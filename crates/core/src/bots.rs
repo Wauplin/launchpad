@@ -274,6 +274,10 @@ pub fn set_fields(current: &BotSettings, set: &serde_json::Map<String, serde_jso
     let mut v = serde_json::to_value(current)?;
     let obj = v.as_object_mut().context("bot settings")?;
     for (k, val) in set {
+        // The removed `recall` switch (recall is always on): ignored, so old bodies and Undo still apply.
+        if k == "recall" {
+            continue;
+        }
         ensure!(SETTING_FIELDS.contains(&k.as_str()), "bot.toml has no field {k} (fields: {})", SETTING_FIELDS.join(", "));
         if val.is_null() {
             obj.remove(k);
@@ -1025,7 +1029,8 @@ mod tests {
         // Recall is always on: a bot.toml that still has the removed `recall` key loads, and loses it when written.
         let old = parse_settings("name = \"Scout\"\nrecall = true\n").unwrap();
         assert!(old.name == "Scout" && !toml::to_string(&old).unwrap().contains("recall"));
-        assert!(set_fields(&cur, &set(serde_json::json!({"recall": true}))).is_err());
+        assert_eq!(set_fields(&cur, &set(serde_json::json!({"recall": true}))).unwrap(), cur);
+        assert_eq!(set_fields(&cur, &set(serde_json::json!({"recall": false, "max_threads": 4}))).unwrap(), BotSettings { max_threads: Some(4), ..cur.clone() });
         // Every field of bot.toml is named.
         assert_eq!(setting_values(&cur).keys().map(String::as_str).collect::<std::collections::BTreeSet<_>>(), SETTING_FIELDS.iter().copied().collect());
     }
