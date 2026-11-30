@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://appassets.androidplatform.net; style-src https://appassets.androidplatform.net 'unsafe-inline'; font-src 'none'; img-src data:; connect-src 'none'">
+<link rel="stylesheet" href="https://appassets.androidplatform.net/web/xterm.css">
+<style>
+html,body{margin:0;padding:0;height:100%;overflow:hidden}
+#scroll{position:absolute;inset:0;padding:4px 8px;box-sizing:border-box;overflow:hidden}
+#scroll.letterbox{overflow:auto}
+#host{width:100%;height:100%}
+</style>
+</head>
+<body>
+<div id="scroll"><div id="host"></div></div>
+<script src="https://appassets.androidplatform.net/web/xterm.js"></script>
+<script src="https://appassets.androidplatform.net/web/addon-fit.js"></script>
+<script src="https://appassets.androidplatform.net/terminal/terminal.js"></script>
+</body>
+</html>

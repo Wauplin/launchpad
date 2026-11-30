@@ -39,6 +39,8 @@ sealed interface Route {
     data object Knowledge : Route
     data class KnowledgeNote(val path: String) : Route
     data object Terminals : Route
+    /** One terminal: its emulator and key bar (the phone web shows the active one on `/terminals`). */
+    data class Terminal(val id: String, val title: String = "") : Route
     data object Settings : Route
     data object Setup : Route
     data object ThisPhone : Route
@@ -63,6 +65,7 @@ private fun parentOf(route: Route): Route? = when (route) {
     is Route.Files -> Route.Folder(route.projectId, route.title)
     is Route.Topic -> Route.Topics
     is Route.KnowledgeNote -> Route.Knowledge
+    is Route.Terminal -> Route.Terminals
     Route.ThisPhone -> Route.Settings
     else -> null
 }
@@ -167,7 +170,7 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
         is Route.Topic -> "/topics/${e(route.id)}?ws=$ws"
         Route.Knowledge -> "/knowledge?ws=$ws"
         is Route.KnowledgeNote -> "/knowledge?note=${e(route.path)}&ws=$ws"
-        Route.Terminals -> "/terminals?ws=$ws"
+        Route.Terminals, is Route.Terminal -> "/terminals?ws=$ws"
         Route.Settings -> "/settings?ws=$ws"
         Route.Setup -> "/setup?ws=$ws"
         Route.ThisPhone -> "/settings/devices?ws=$ws"

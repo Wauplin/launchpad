@@ -134,6 +134,7 @@ fun Shell() {
                 Route.Knowledge -> KnowledgeScreen()
                 is Route.KnowledgeNote -> KnowledgeNoteScreen(top)
                 Route.Terminals -> TerminalsScreen()
+                is Route.Terminal -> TerminalScreen(top)
                 Route.Settings -> SettingsScreen()
                 Route.Setup -> SetupScreen()
                 Route.ThisPhone -> ThisPhoneScreen()

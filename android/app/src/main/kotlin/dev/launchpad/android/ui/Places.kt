@@ -52,7 +52,6 @@ import dev.launchpad.android.gen.CronAgent
 import dev.launchpad.android.gen.Entry
 import dev.launchpad.android.gen.Oracle
 import dev.launchpad.android.gen.ScheduledLaunch
-import dev.launchpad.android.gen.TerminalInfo
 import dev.launchpad.android.gen.Topic
 import dev.launchpad.android.net.HomeException
 import kotlinx.coroutines.launch
@@ -469,29 +468,6 @@ fun kbLinks(text: String): String = Regex("\\[\\[([^\\]|]+)(\\|([^\\]]+))?]]").r
     val target = m.groupValues[1].trim()
     val label = m.groupValues[3].ifBlank { target }
     "[$label](lp-kb:${target.removeSuffix(".md")}.md)"
-}
-
-// ------------------------------------------------------------------------------------------------ Terminals
-
-/** Terminals (web/src/mobile/TerminalsView.tsx): the open terminals; typing in one opens it in the browser. */
-@Composable
-fun TerminalsScreen() {
-    val context = LocalContext.current
-    val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
-    val list = rememberRead("terminals", "/api/terminals", ListSerializer(TerminalInfo.serializer()), "terminals")
-    Page("Terminals", actions = { SmallButton("plus", "Open ↗") { openInBrowser(context, "/terminals?ws=$workspace") } }) {
-        item { ReadState(list, "terminals") }
-        item { Muted("Typing in a terminal opens it in the browser (its key bar and live stream are there).", Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-        val shown = list.value.orEmpty()
-        if (list.value != null && shown.isEmpty()) item { EmptyState("term", "No terminal is open.") }
-        items(shown, key = { it.id }) { t ->
-            RecordRow("term", t.title.ifBlank { t.folder.ifBlank { t.cwd } }, listOfNotNull(t.place, t.branch, t.notice).joinToString(" · "), if (t.alive) "Running" else "Exited", onClick = { openInBrowser(context, "/terminals?ws=$workspace") }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    ConfirmAction("Close", "Close this terminal?") { Graph.scope.launch { runCatching { Graph.home.write("POST", "/api/terminals/${enc(t.id)}/close") }; list.reload() } }
-                }
-            }
-        }
-    }
 }
 
 // ------------------------------------------------------------------------------------------------ Settings and setup

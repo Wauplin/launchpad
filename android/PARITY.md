@@ -23,7 +23,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Overlays own one Back entry (`useBackClose`) | Sheets, dialogs and menus close on Back (Compose `BackHandler`, Material sheets) | Native |
 | Share target and launch intents (`launchIntents.ts`): shared text and files open the composer | `Links.handle` → `Route.Composer(text, uris)` | Native |
 | Demo mode and tour (`?demo=1`, `data-tour`) | — | Missing (web only, by design) |
-| Terminal dock kept mounted across pages | — | ↗ Browser (see Terminals) |
+| Terminal dock kept mounted across pages | A terminal's socket lives while its page is open; it resumes from its offset when reopened | Partial (no dock across pages) |
 
 ## Today (`/`, `features/today/TodayView.tsx`, `TodayRows.tsx`)
 
@@ -107,11 +107,13 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Web place | Android | Status |
 | --- | --- | --- |
 | Schedules (failed count) | `SchedulesScreen`: Routines (Run now, Pause/Resume), Launches (Start now, Cancel), Oracles (Test now, Pause/Resume) | Partial: routine, launch and oracle editors, history and versions ↗ Browser |
-| Folders | `FoldersScreen`, `FolderScreen` (details, its agents, Launch here) | Partial: Add folder, folder settings and Files ↗ Browser |
+| Folders | `FoldersScreen`, `FolderScreen` (details, its agents, Launch here, Files) | Partial: Add folder and folder settings ↗ Browser |
+| Files (`/projects/<id>/code`): source (checkout, worktrees, branches and tags), folders with Git changes, a file's text with line numbers, images; read-only | `ui/FilesScreen.kt` | Partial: search, commit diffs and syntax colors ↗ Browser (⋯ ↗) |
 | Folios (unsent count) | `FoliosScreen` (Active, Archived through `?archived=true`) | Partial: Shared tab ↗ Browser |
 | Topics | `TopicsScreen` (New topic), `TopicScreen` (sessions, Rename, Delete) | Native |
 | Knowledge (new count) | `KnowledgeScreen` (notes, Mark seen up to the newest change), `KnowledgeNoteScreen` (Markdown, `[[links]]`) | Partial: editing, history, search, memories ↗ Browser |
-| Terminals (Home only) | `TerminalsScreen`: list, Close; typing ↗ | Partial: terminal input and streaming ↗ Browser (D-TERM) |
+| Terminals (Home only): this workspace's terminals with status, Close (the web's confirmation for TUIs and running commands) or Remove, Close all, New terminal (the folder menu of `/api/terminals/folders`) | `TerminalsScreen`, `NewShellSheet` (`ui/TerminalScreen.kt`) | Native |
+| A terminal: live output and typing (reset/resume, acknowledgements, `?offset=` reconnect, size owner and Use this size), key bar (Tab, Esc, Ctrl, arrows, Copy, Paste, Clear, ^C, ^R, More), Restart here, exited banner | `TerminalScreen`, `TerminalLink` (OkHttp WebSocket), xterm.js in a sandboxed WebView (D-TERM) | Partial: links in the output are not tappable; no hardware-keyboard copy and paste shortcuts |
 | Go to a link or ID | `GoToDialog` → `/api/refs/resolve` | Native |
 | Settings | `SettingsScreen`: Appearance (device-local theme), This phone (notifications, updates, sign out) | Partial: Workspace, Presets, GitHub, Profiles, Usage, Runners, Credentials, Slack, Connections and Devices ↗ Browser (Devices is closed to device clients by Home) |
 | Finish setup (steps left) | `SetupScreen` (`/api/setup/checklist`), shown when steps are left | Partial: each step ↗ Browser |
@@ -154,7 +156,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 
 - **D-SKETCH**: sketches run in a WebView with JavaScript but no network and no file or content access. Their one bridge to the app is `folio.data` (`SketchBridge`), checked like the web reader (`refuseSketchCall`: the sketch's own key prefix, the key format, 64 KB values, 60 calls every 10 seconds) before the app calls the folio's data API.
 - **D-MERMAID**: Mermaid diagrams are drawn by the website's own Mermaid (the version of `web/pnpm-lock.yaml`, fetched at build time by the `webAssets` Gradle task with its integrity checked, shipped in the APK's assets) in a WebView that loads only the app's assets, with one bridge for the height and the error.
-- **D-TERM**: terminal input and streaming stay in the browser (its key bar and xterm); the app lists and closes terminals.
+- **D-TERM**: the terminal's socket, key bar and actions are native; the screen is the website's xterm.js (from the APK's assets, like Mermaid) in a WebView that loads nothing else, whose one bridge carries output in, keystrokes out, the fitted size and render acknowledgements.
 - **Browser hand-offs**: Local PR review, Merge and Publish, Outbox and Suggestion cards, Files, and the settings pages other than Appearance and This phone open their exact web page.
 
 ## Verification

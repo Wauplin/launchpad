@@ -21,6 +21,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -74,6 +77,8 @@ fun classify(status: Int, body: String): Failure {
 class HomeClient(base: OkHttpClient, private val store: Store, private val hf: HfAuth) {
     private val http = base.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val streaming = http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build()
+    // Terminal sockets: no read timeout (Home pings every 25 s; the viewer replaces a socket silent for 60 s).
+    private val sockets = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(0, TimeUnit.SECONDS).build()
 
     /** Failures every screen cares about: Revoked (delete everything), AuthExpired (Sign in again), Updating. */
     val failures = MutableSharedFlow<Failure>(extraBufferCapacity = 8)
@@ -221,6 +226,30 @@ class HomeClient(base: OkHttpClient, private val store: Store, private val hf: H
         }
         @Suppress("UNREACHABLE_CODE")
         error("unreachable")
+    }
+
+    /**
+     * A terminal's WebSocket (`wss://<space>/api/terminals/{id}/ws[?offset=N]`), with the same headers as every call
+     * (Bearer, device, client, User-Agent; never an Origin). A refusal that means the Hugging Face access token
+     * expired drops it, so the caller's next attempt gets a fresh one; Revoked and Updating reach [failures].
+     */
+    suspend fun terminalSocket(path: String, listener: WebSocketListener): WebSocket {
+        val request = builder(path).build()
+        return sockets.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) = listener.onOpen(webSocket, response)
+            override fun onMessage(webSocket: WebSocket, text: String) = listener.onMessage(webSocket, text)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = listener.onMessage(webSocket, bytes)
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = listener.onClosing(webSocket, code, reason)
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.onClosed(webSocket, code, reason)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (response != null && response.code >= 400) {
+                    val text = runCatching { response.peekBody(4096).string() }.getOrDefault("")
+                    val failure = classify(response.code, text)
+                    if (failure == Failure.AuthExpired) kotlinx.coroutines.runBlocking { hf.expire() } else fail(response.code, text)
+                }
+                listener.onFailure(webSocket, t, response)
+            }
+        })
     }
 
     /** `POST <space>/_home/phone/connect` with the Hugging Face bearer and no device: Home creates this phone's device. */
