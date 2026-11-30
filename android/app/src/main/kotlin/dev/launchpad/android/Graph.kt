@@ -70,6 +70,7 @@ object Graph {
         repo = Repository(home, stream, cache, store, scope)
         signIn = SignInFlow()
         _linked.value = store.linked
+        if (_linked.value) store.link.value.let { cache.scope(it.origin, it.account) }
         // Notification channels, and Firebase when this build has it (else no push, everything else works).
         dev.launchpad.android.push.Push.init(app)
         dev.launchpad.android.update.UpdateCheck.schedule(app)
@@ -106,6 +107,7 @@ object Graph {
     /** Home created this phone's device (the end of Connect). */
     fun onLinked() {
         notice.value = null
+        store.link.value.let { cache.scope(it.origin, it.account) }
         _linked.value = true
         nav.reset()
         repo.start()

@@ -62,7 +62,7 @@ object UpdateCheck {
     fun notify(context: Context, update: Update) {
         val open = PendingIntent.getActivity(context, 7, Intent(Intent.ACTION_VIEW, Uri.parse(update.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         val n = NotificationCompat.Builder(context, Push.CH_UPDATES)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle("A newer Launchpad app is available")
             .setContentText(update.name.removePrefix("launchpad-android-").removeSuffix(".apk") + " · tap to download")
             .setContentIntent(open)

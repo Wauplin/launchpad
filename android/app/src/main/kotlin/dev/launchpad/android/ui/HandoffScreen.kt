@@ -24,34 +24,17 @@ import dev.launchpad.android.data.lineOf
 import dev.launchpad.android.data.statusOf
 import dev.launchpad.android.data.titleOf
 
-/**
- * A route the phone does not draw itself: what Home's lists know about it, and ↗ to its exact page in the browser.
- * Conversations, agents and folios get their own screens; Today cards the phone never acts on stay here.
- */
+/** A page the phone does not draw itself (a Local PR, Files…): its name, and ↗ to its exact page in the browser. */
 @Composable
-fun HandoffScreen(route: Route) {
+fun HandoffScreen(route: Route.Browser) {
     val c = LocalLp.current
     val context = LocalContext.current
-    val sessions by Graph.repo.sessions.collectAsStateWithLifecycle()
-    val today by Graph.repo.today.collectAsStateWithLifecycle()
-    val folios by Graph.repo.folios.collectAsStateWithLifecycle()
-    val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
-    val (title, lines) = when (route) {
-        is Route.Agent -> sessions.firstOrNull { it.id == route.sessionId }.let { s -> (s?.let(::titleOf) ?: route.title.ifEmpty { "Agent" }) to listOfNotNull(s?.let { statusOf(it).first + " · " + since(it.status_since) }, s?.let(::lineOf)) }
-        is Route.Conversation -> route.title.ifEmpty { "Conversation" } to emptyList()
-        is Route.ChannelChat -> route.title.ifEmpty { "Channel" } to emptyList()
-        is Route.FolioReader -> folios.firstOrNull { it.slug == route.slug }.let { f -> (f?.title ?: route.title.ifEmpty { route.slug }) to listOfNotNull(f?.summary, f?.let { "rev ${it.rev.toInt()}" }) }
-        is Route.Card -> today.items.firstOrNull { it.id == route.itemId }.let { i -> (i?.title ?: route.title.ifEmpty { "Today" }) to listOfNotNull(i?.detail?.takeIf { it.isNotBlank() }) }
-        Route.ThisPhone -> "This phone" to emptyList()
-        Route.Search -> "Search" to emptyList()
-    }
     Column(Modifier.fillMaxSize().background(c.paper)) {
-        ScreenBar(title, onBack = { Graph.nav.back() })
+        ScreenBar(route.title, onBack = { Graph.nav.back() })
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(title, fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink)
-            for (line in lines) Text(line, fontSize = Type.body, color = c.ink2)
+            Text(route.title, fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink)
             Muted("This opens on its exact page in the browser, signed in there.")
-            Button(onClick = { openInBrowser(context, webPath(route, workspace)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Open in browser ↗") }
+            Button(onClick = { openInBrowser(context, route.path) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Open in browser ↗") }
         }
     }
 }

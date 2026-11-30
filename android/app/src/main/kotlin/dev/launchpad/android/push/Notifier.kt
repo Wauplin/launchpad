@@ -96,7 +96,7 @@ object Notifier {
     fun test(context: Context) {
         if (!allowed(context)) return
         val n = NotificationCompat.Builder(context, Push.CH_CONNECTION)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle("Launchpad test")
             .setContentText("Home's wake-ups reach this phone.")
             .setContentIntent(open(context, "test", null))
@@ -112,7 +112,7 @@ object Notifier {
     private fun unreachable(context: Context) {
         if (!allowed(context)) return
         val n = NotificationCompat.Builder(context, Push.CH_NEEDS_YOU)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle("Launchpad: something needs you")
             .setContentText("Home did not answer. Open Launchpad to see what changed.")
             .setContentIntent(open(context, UNREACHABLE, null))
@@ -124,7 +124,7 @@ object Notifier {
     private fun connection(context: Context, title: String, text: String) {
         if (!allowed(context)) return
         val n = NotificationCompat.Builder(context, Push.CH_CONNECTION)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open(context, "connection", null))
@@ -152,7 +152,7 @@ object Notifier {
 
     private suspend fun build(context: Context, item: PhoneNotification): Notification {
         val b = NotificationCompat.Builder(context, item.channel.ifBlank { Push.CH_CHATS })
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle(item.title.ifBlank { label(item.kind) })
             .setContentText(item.text.ifBlank { label(item.kind) })
             .setStyle(NotificationCompat.BigTextStyle().bigText(item.text.ifBlank { label(item.kind) }))
@@ -166,7 +166,7 @@ object Notifier {
             .setCategory(if (item.channel == Push.CH_NEEDS_YOU) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_MESSAGE)
             .setPublicVersion(
                 NotificationCompat.Builder(context, item.channel.ifBlank { Push.CH_CHATS })
-                    .setSmallIcon(R.drawable.ic_launcher_foreground)
+                    .setSmallIcon(R.drawable.ic_stat_launchpad)
                     .setContentTitle("Launchpad")
                     .setContentText(label(item.kind))
                     .build()
@@ -221,7 +221,7 @@ object Notifier {
                 continue
             }
             val s = NotificationCompat.Builder(context, Push.CH_CHATS)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_launchpad)
                 .setContentTitle("Launchpad")
                 .setContentText("${members.size} waiting")
                 .setGroup(g)

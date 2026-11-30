@@ -34,7 +34,6 @@ object Links {
         "chat" -> ref.thread?.let { Route.Conversation(ref.id, it, label) }
         "channel" -> Route.ChannelChat(ref.id, label)
         "folio" -> Route.FolioReader(ref.id, label)
-        "card" -> Route.Card(ref.id, label)
         else -> null
     }
 
@@ -45,7 +44,7 @@ object Links {
     }
 
     /**
-     * Opens a Today item's screen with Now under it (a notification): its agent or chat, its channel, else its card.
+     * Opens a Today item's page (a notification): its agent or chat, its channel, else Today with its card open.
      * `itemId` is Today's id (`session:<id>`, `channel:<id>`, `proposal:<id>`…).
      */
     fun openItem(itemId: String, title: String = "") {
@@ -53,13 +52,15 @@ object Links {
         val route = when (kind) {
             "session" -> sessionRoute(id, title)
             "channel" -> Route.ChannelChat(id, title)
-            else -> Graph.repo.today.value.items.firstOrNull { it.id == itemId }?.let { routeOf(it, Graph.repo.sessions.value) } ?: Route.Card(itemId, title)
+            else -> Graph.repo.today.value.items.firstOrNull { it.id == itemId }?.let { routeOf(it, Graph.repo.sessions.value) }
         }
-        Graph.nav.openFromOutside(route)
+        if (route != null) Graph.nav.openFromOutside(route) else Graph.nav.openCard(itemId)
     }
 
     /** A tap on a link of a message: native when it can, else the browser. */
     fun open(context: Context, url: String) {
+        // A note of the knowledge base (`[[note]]` links of Knowledge).
+        if (url.startsWith("lp-kb:")) { Graph.nav.open(Route.KnowledgeNote(url.removePrefix("lp-kb:"))); return }
         if (!isLaunchpad(url)) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { Graph.toast("No app to open this link") }
@@ -68,7 +69,7 @@ object Links {
         Graph.scope.launch { openResolved(context, url, fromOutside = false) }
     }
 
-    /** Resolves a Launchpad link and opens it (`fromOutside`: a shared or opened link, with Now under it). */
+    /** Resolves a Launchpad link and opens it (`fromOutside`: a shared or opened link, with its list under it). */
     suspend fun openResolved(context: Context, text: String, fromOutside: Boolean) {
         val t = text.trim()
         val target = try {
@@ -82,6 +83,7 @@ object Links {
         if (target.workspace_id.isNotEmpty() && target.workspace_id != Graph.repo.workspaceId.value) Graph.repo.switchWorkspace(target.workspace_id)
         val route = routeOf(target.ref, target.label)
         when {
+            target.ref.kind == "card" -> Graph.nav.openCard(target.ref.id)
             route == null -> openInBrowser(context, target.path.ifEmpty { "/" })
             fromOutside -> Graph.nav.openFromOutside(route)
             else -> Graph.nav.open(route)
@@ -94,7 +96,7 @@ object Links {
      */
     fun handle(context: Context, intent: Intent?) {
         if (intent == null || !Graph.linked.value) return
-        // A notification: its screen with Now under it (empty: Now itself).
+        // A notification: its page with its list under it (empty: Today).
         intent.getStringExtra(dev.launchpad.android.push.EXTRA_OPEN)?.let { target ->
             intent.removeExtra(dev.launchpad.android.push.EXTRA_OPEN)
             val parts = target.split(":", limit = 3)
@@ -115,8 +117,8 @@ object Links {
                     Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri)
                     else -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
                 }
-                Graph.nav.reset()
-                Graph.nav.share(text, uris)
+                // The web's share target: the launch composer with the shared text and files.
+                Graph.nav.openFromOutside(Route.Composer(text, uris))
             }
             Intent.ACTION_VIEW -> {
                 val data = intent.data?.toString() ?: return

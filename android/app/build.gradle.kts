@@ -95,7 +95,6 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.datastore.preferences)
     implementation(libs.work.runtime)
-    implementation(libs.webkit)
     implementation(libs.core.ktx)
     implementation(libs.fragment)
     implementation(libs.firebase.messaging)
@@ -106,4 +105,6 @@ dependencies {
     implementation(libs.commonmark.gfm.tables)
     implementation(libs.commonmark.gfm.strikethrough)
     implementation(libs.commonmark.autolink)
+    implementation(libs.snakeyaml.engine)
+    testImplementation(libs.junit)
 }

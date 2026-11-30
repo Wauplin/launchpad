@@ -9,89 +9,171 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.launchpad.android.Graph
 
-/** A screen above Now. To add one: a class here, its composable in `AppRoot`'s `when`, and its page in [webPath]. */
-sealed interface Route {
-    /** A bot's thread. */
-    data class Conversation(val botId: String, val thread: String, val title: String = "") : Route
-    /** A bot channel or DM. */
-    data class ChannelChat(val channelId: String, val title: String = "") : Route
-    data class Agent(val sessionId: String, val title: String = "") : Route
-    data class FolioReader(val slug: String, val title: String = "") : Route
-    /** A Today card the phone does not act on (a proposal, a Local PR…): it opens in the browser. */
-    data class Card(val itemId: String, val title: String = "") : Route
-    data object ThisPhone : Route
-    /** ⌕: the loaded conversations, agents and folios of the workspace, by title. */
-    data object Search : Route
-}
-
-/** What another app shared into Launchpad: it waits in the Ask box until sent or cleared. */
-data class Shared(val text: String, val uris: List<Uri>)
-
-/** What the first screen lists: Now, or one full list (the scope chips). */
-enum class Scope(val label: String) { Now("Now"), Chats("Chats"), Agents("Agents"), Folios("Folios") }
+/** The bottom tabs of the phone web shell (web/src/mobile/MobileShell.tsx), in its order. */
+enum class Tab(val label: String) { Today("Today"), Chats("Chats"), Agents("Agents"), More("More") }
 
 /**
- * The back stack (navigation model C: no tab bar). Android back closes the top screen, then returns to Now from a
- * scope list, then leaves the app.
+ * A page above a tab's root. To add one: a class here, its tab in [tabOf], its composable in `Shell`'s `when`, and
+ * its web page in [webPath] (the matrix in android/PARITY.md lists each).
+ */
+sealed interface Route {
+    /** A bot's thread (`/bots/<id>?thread=`). */
+    data class Conversation(val botId: String, val thread: String, val title: String = "") : Route
+    /** A bot channel or DM (`/channels/<id>`). */
+    data class ChannelChat(val channelId: String, val title: String = "") : Route
+    /** Chats → New chat (`/chats?view=start`): a bot to start a thread with. */
+    data object NewChat : Route
+    /** An agent (`/agents?session=`). */
+    data class Agent(val sessionId: String, val title: String = "") : Route
+    /** The launch composer (the web's Composer sheet), with text and files shared from another app. */
+    data class Composer(val text: String = "", val uris: List<Uri> = emptyList(), val projectId: String? = null) : Route
+    data object Folios : Route
+    data class FolioReader(val slug: String, val title: String = "", val page: String? = null) : Route
+    data object Schedules : Route
+    data object Folders : Route
+    data class Folder(val id: String, val title: String = "") : Route
+    data object Topics : Route
+    data class Topic(val id: String, val title: String = "") : Route
+    data object Knowledge : Route
+    data class KnowledgeNote(val path: String) : Route
+    data object Terminals : Route
+    data object Settings : Route
+    data object Setup : Route
+    data object ThisPhone : Route
+    /** A page the app does not render (a Local PR, Files, a settings page Home keeps from devices): it opens in the browser. */
+    data class Browser(val path: String, val title: String) : Route
+}
+
+/** The tab a page belongs to (the web's `pageTitle` and `MORE_PLACES`). */
+fun tabOf(route: Route): Tab = when (route) {
+    is Route.Conversation, is Route.ChannelChat, Route.NewChat -> Tab.Chats
+    is Route.Agent, is Route.Composer -> Tab.Agents
+    is Route.Browser -> Tab.Today
+    else -> Tab.More
+}
+
+/** The list a page opened from outside has under it (web/src/mobile/back.ts `parentOf`). */
+private fun parentOf(route: Route): Route? = when (route) {
+    is Route.FolioReader -> Route.Folios
+    is Route.Folder -> Route.Folders
+    is Route.Topic -> Route.Topics
+    is Route.KnowledgeNote -> Route.Knowledge
+    Route.ThisPhone -> Route.Settings
+    else -> null
+}
+
+/** What another app shared into Launchpad: it opens the launch composer (the web's `share_text` intent). */
+data class Shared(val text: String, val uris: List<Uri>)
+
+/**
+ * The back stack of the phone shell (web/src/mobile/back.ts): one tab at a time, pages above it. A tab tap replaces
+ * the pages above the root, so Back from any tab's root returns to Today, then leaves the app. A second tap on Chats
+ * reopens the last chat. A link or a notification opens its page with its list under it and Today under that.
  */
 class Navigator {
     val stack = mutableStateListOf<Route>()
-    var scope by mutableStateOf(Scope.Now)
-    /** Shared text, links and files for the Ask box (Android's share sheet). */
-    var shared by mutableStateOf<Shared?>(null)
-
-    fun share(text: String, uris: List<Uri>) {
-        shared = Shared(text, uris)
-    }
+    var tab by mutableStateOf(Tab.Today)
+    /** Today: the card a link or a notification names (`/?card=`), opened and scrolled to. */
+    var card by mutableStateOf<String?>(null)
+    /** The Go to a link or ID dialog (More). */
+    var goTo by mutableStateOf(false)
+    /** The workspace sheet. */
+    var workspaces by mutableStateOf(false)
+    private var lastChat: Route? = null
 
     val top: Route? get() = stack.lastOrNull()
 
     fun open(route: Route) {
+        if (route is Route.Conversation || route is Route.ChannelChat) lastChat = route
         if (stack.lastOrNull() != route) stack.add(route)
     }
 
-    /** A notification or a link: its screen with Now under it. */
+    /** A tab tap. True when it did something. */
+    fun select(t: Tab) {
+        if (t == Tab.Chats && tab == Tab.Chats && stack.isEmpty()) {
+            lastChat?.let { open(it); return }
+        }
+        tab = t
+        stack.clear()
+    }
+
+    /** A notification or a link: its page with its list under it, on its tab. */
     fun openFromOutside(route: Route) {
         stack.clear()
-        scope = Scope.Now
-        stack.add(route)
+        tab = tabOf(route)
+        parentOf(route)?.let { stack.add(it) }
+        open(route)
+    }
+
+    /** A Today card (`/?card=`). */
+    fun openCard(id: String) {
+        stack.clear()
+        tab = Tab.Today
+        card = id
     }
 
     /** False: nothing left to close, the app leaves. */
     fun back(): Boolean {
-        if (stack.isNotEmpty()) {
-            stack.removeAt(stack.lastIndex)
-            return true
+        when {
+            goTo -> goTo = false
+            workspaces -> workspaces = false
+            stack.isNotEmpty() -> stack.removeAt(stack.lastIndex)
+            tab != Tab.Today -> tab = Tab.Today
+            else -> return false
         }
-        if (scope != Scope.Now) {
-            scope = Scope.Now
-            return true
-        }
-        return false
+        return true
+    }
+
+    /** Replaces the top page (a page that became another, such as a new chat that became its thread). */
+    fun replace(route: Route) {
+        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+        open(route)
     }
 
     fun reset() {
         stack.clear()
-        scope = Scope.Now
+        tab = Tab.Today
+        card = null
+        goTo = false
+        workspaces = false
+        lastChat = null
     }
 }
 
-/** The web app's page of a route (web/src/app/router.tsx), for the ↗ handoff. */
-fun webPath(route: Route?, workspace: String): String {
+/** The web app's page of a route (web/src/app/router.tsx), for ↗ and the parity matrix. */
+fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
     val ws = Uri.encode(workspace)
+    fun e(s: String) = Uri.encode(s)
     return when (route) {
-        is Route.Conversation -> "/bots/${Uri.encode(route.botId)}?thread=${Uri.encode(route.thread)}&ws=$ws"
-        is Route.ChannelChat -> "/channels/${Uri.encode(route.channelId)}?ws=$ws"
-        is Route.Agent -> "/agents?session=${Uri.encode(route.sessionId)}&ws=$ws"
-        is Route.FolioReader -> "/folios/${Uri.encode(route.slug)}?ws=$ws"
-        is Route.Card -> "/?card=${Uri.encode(route.itemId)}&ws=$ws"
+        is Route.Conversation -> "/bots/${e(route.botId)}?thread=${e(route.thread)}&ws=$ws"
+        is Route.ChannelChat -> "/channels/${e(route.channelId)}?ws=$ws"
+        Route.NewChat -> "/chats?view=start&ws=$ws"
+        is Route.Agent -> "/agents?session=${e(route.sessionId)}&ws=$ws"
+        is Route.Composer -> "/agents?ws=$ws"
+        Route.Folios -> "/folios?ws=$ws"
+        is Route.FolioReader -> "/folios/${e(route.slug)}?ws=$ws" + (route.page?.let { "&page=${e(it)}" } ?: "")
+        Route.Schedules -> "/schedules?ws=$ws"
+        Route.Folders -> "/projects?ws=$ws"
+        is Route.Folder -> "/projects/${e(route.id)}?ws=$ws"
+        Route.Topics -> "/topics?ws=$ws"
+        is Route.Topic -> "/topics/${e(route.id)}?ws=$ws"
+        Route.Knowledge -> "/knowledge?ws=$ws"
+        is Route.KnowledgeNote -> "/knowledge?note=${e(route.path)}&ws=$ws"
+        Route.Terminals -> "/terminals?ws=$ws"
+        Route.Settings -> "/settings?ws=$ws"
+        Route.Setup -> "/setup?ws=$ws"
         Route.ThisPhone -> "/settings/devices?ws=$ws"
-        Route.Search -> "/chats?ws=$ws"
-        null -> "/?ws=$ws"
+        is Route.Browser -> route.path
+        null -> when (tab) {
+            Tab.Today -> "/?ws=$ws"
+            Tab.Chats -> "/chats?ws=$ws"
+            Tab.Agents -> "/agents?ws=$ws"
+            Tab.More -> "/more?ws=$ws"
+        }
     }
 }
 
-/** ↗: opens Home's page in the browser (signed in there as a browser), for everything the phone does not do. */
+/** ↗: opens Home's page in the browser (signed in there as a browser), for the pages the app does not render. */
 fun openInBrowser(context: Context, path: String) {
     val origin = Graph.store.link.value.origin
     if (origin.isEmpty()) return

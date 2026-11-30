@@ -26,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,17 +77,30 @@ fun GlyphButton(glyph: String, description: String, onClick: () -> Unit, modifie
     }
 }
 
-/** The bar of a screen above Now: back, its title, then its own buttons. */
+/** A web icon as a button, with a 48 dp target and a spoken name. */
+@Composable
+fun IconAction(icon: String, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, rotate: Float = 0f, color: Color = LocalLp.current.ink2) {
+    Box(
+        modifier.defaultMinSize(48.dp, 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { LpIcon(icon, Modifier.rotate(rotate), size = 20.dp, color = color) }
+}
+
+/**
+ * A detail page's bar (the web's `PhoneBar`): ‹, the title on up to two lines, the page's own buttons, then the
+ * connection status only while it warns. It replaces the shell's section bar.
+ */
 @Composable
 fun ScreenBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     val c = LocalLp.current
     Column(Modifier.background(c.chrome).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlyphButton("‹", "Back", onBack)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconAction("chev", "Back", onBack, rotate = 90f)
             Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             actions()
+            StatusButton(warningsOnly = true)
         }
-        HorizontalDivider(color = c.line2)
+        HorizontalDivider(color = c.line)
     }
 }
 
@@ -158,3 +173,59 @@ fun since(ms: Double, now: Long = System.currentTimeMillis()): String {
         else -> "${min / (60 * 24)} d"
     }
 }
+
+private val iconPaths = HashMap<String, List<Pair<IconPart, androidx.compose.ui.graphics.Path>>>()
+
+/** A web icon (`ICONS`, the website's sprite) in the text color; decorative: the button or row names it. */
+@Composable
+fun LpIcon(name: String, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 18.dp, color: Color = LocalLp.current.ink3) {
+    val parts = iconPaths.getOrPut(name) {
+        (ICONS[name] ?: emptyList()).map { it to androidx.compose.ui.graphics.vector.PathParser().parsePathString(it.d).toPath() }
+    }
+    androidx.compose.foundation.Canvas(modifier.size(size).clearAndSetSemantics {}) {
+        val k = this.size.minDimension / 16f
+        scale(k, k, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+            for ((p, path) in parts) {
+                if (p.fill) drawPath(path, color)
+                if (p.stroke) drawPath(
+                    path, color,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = p.width,
+                        cap = if (p.round) androidx.compose.ui.graphics.StrokeCap.Round else androidx.compose.ui.graphics.StrokeCap.Butt,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** The web's `Count`: a small number pill; `needs` paints it amber (something waits for you). */
+@Composable
+fun CountPill(n: Int, needs: Boolean = false, modifier: Modifier = Modifier) {
+    if (n <= 0) return
+    val c = LocalLp.current
+    Box(
+        modifier.defaultMinSize(18.dp, 18.dp).clip(RoundedCornerShape(9.dp)).background(if (needs) c.attnSoft else c.sunk).padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(if (n > 99) "99+" else n.toString(), fontSize = Type.tiny, fontWeight = FontWeight.SemiBold, color = if (needs) c.attn else c.ink2, maxLines = 1) }
+}
+
+/** A row of a list of places or records: icon, label, a short state at the end, and a chevron (the web's `Place`). */
+@Composable
+fun PlaceRow(icon: String, label: String, state: String? = null, attn: Boolean = false, chevron: Boolean = true, onClick: () -> Unit) {
+    val c = LocalLp.current
+    Column {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LpIcon(icon)
+            Text(label, Modifier.weight(1f), fontSize = Type.title, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state != null) Text(state, fontSize = Type.body, color = if (attn) c.attn else c.ink3, fontWeight = if (attn) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+            if (chevron) LpIcon("chev", Modifier.rotate(-90f), size = 14.dp)
+        }
+        HorizontalDivider(color = c.line2)
+    }
+}
+

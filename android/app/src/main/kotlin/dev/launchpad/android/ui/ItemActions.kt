@@ -48,7 +48,7 @@ private fun label(action: String, fallback: String) = Actions.get(action)?.label
 /**
  * The buttons of a Today item, acted on in place (design.md "Now", D-SHADE): a question's options and Reply, Start
  * and Dismiss of a card, Reply to a report or a channel that asks, Seen of a finished or failed agent, and Open.
- * Every button runs an action of the action list; Merge and Publish are never here (Open ↗ hands them off).
+ * Every button runs an action of the action list. Local PRs, Outbox messages and Suggestions open in the browser (↗), where their full card is (android/PARITY.md).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -58,7 +58,7 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
     var replying by remember(item.id) { mutableStateOf(false) }
     var question by remember(item.id) { mutableStateOf<AskRow?>(null) }
     val workspace = Graph.repo.workspaceId.value
-    val open = { Graph.nav.open(routeOf(item, sessions)) }
+    val open = { routeOf(item, sessions)?.let { Graph.nav.open(it) } ?: openInBrowser(context, "/?card=${item.id}&ws=$workspace") }
     val session = item.session_id
     if (item.kind == "question" && session != null) LaunchedEffect(item.id, item.at) { question = openQuestion(session) }
     val last = sends.lastOrNull()
@@ -77,12 +77,32 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                     else OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Reply") }
                 }
                 "finished", "failed" -> {
-                    Button(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
+                    val pr = item.grouped.firstOrNull { it.kind == "local_pr" }
+                    if (item.kind == "failed" && session != null) Button(onClick = {
+                        Graph.scope.launch { Sends.action("session.resume", mapOf("id" to session), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
+                    }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("session.resume", "Resume")) }
+                    if (pr != null) Button(onClick = { openInBrowser(context, "/predrafts/${pr.record}?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review Local PR ↗") }
+                    if (item.kind == "finished" && pr == null) Button(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") } else OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
                     if (session != null) OutlinedButton(onClick = {
                         Graph.scope.launch {
                             if (Sends.action("session.seen", mapOf("id" to session))) Snacks.undo.tryEmit(UndoSnack("Marked seen") { Sends.action("session.unread", mapOf("id" to session)) })
                         }
                     }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Seen") }
+                    if (session != null) OutlinedButton(onClick = { Graph.scope.launch { Sends.action("session.archive", mapOf("id" to session), done = "Archived") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("session.archive", "Archive")) }
+                }
+                "local_pr" -> Button(onClick = { openInBrowser(context, "/predrafts/${item.record}?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review ↗") }
+                "outbox", "suggestion", "review_request" -> Button(onClick = { openInBrowser(context, "/?card=${item.id}&ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Review ↗") }
+                "routine" -> Button(onClick = { Graph.nav.open(Route.Schedules) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
+                "oracle" -> {
+                    Button(onClick = { Graph.nav.open(Route.Schedules) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
+                    val ws = item.workspaces.firstOrNull()
+                    if (ws != null) OutlinedButton(onClick = { Graph.scope.launch { Sends.action("oracle.mark-read", mapOf("workspace" to ws, "slug" to item.record), done = "Marked read") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("oracle.mark-read", "Mark read")) }
+                }
+                "runner", "home_update" -> Button(onClick = { openInBrowser(context, "/settings/runners?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open ↗") }
+                "cli_update" -> {
+                    val action = item.action
+                    if (action != null) Button(onClick = { Graph.scope.launch { Sends.action(action, mapOf("id" to item.record), done = "Done") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label(action, "Approve")) }
+                    if (action != "cli-update.dismiss") OutlinedButton(onClick = { Graph.scope.launch { Sends.action("cli-update.dismiss", mapOf("id" to item.record), done = "Marked read") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(if (action == "cli-update.approve") "Skip this version" else "Mark read") }
                 }
                 "proposal" -> when (item.action) {
                     "proposal.reply" -> {
@@ -103,7 +123,8 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                 }
                 "channel_ask" -> {
                     Button(onClick = { replying = true }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Reply") }
-                    OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
+                    OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open channel") }
+                    OutlinedButton(onClick = { Graph.scope.launch { Sends.channelRead(item.record, item.message?.toLong()); Graph.repo.invalidate("today") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Mark read") }
                 }
                 else -> Button(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
             }

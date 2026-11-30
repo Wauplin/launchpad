@@ -118,7 +118,7 @@ class ActionReceiver : BroadcastReceiver() {
     private fun failed(context: Context, intent: Intent, why: String) {
         val id = intent.getStringExtra("id") ?: return
         val n = NotificationCompat.Builder(context, Push.CH_NEEDS_YOU)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_launchpad)
             .setContentTitle(Notifier.label(intent.getStringExtra("notification_kind") ?: ""))
             .setContentText(why)
             .setStyle(NotificationCompat.BigTextStyle().bigText(why))

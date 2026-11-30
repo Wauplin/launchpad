@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -26,12 +25,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.launchpad.android.ui.ConnectScreen
-import dev.launchpad.android.ui.HandoffScreen
 import dev.launchpad.android.ui.LaunchpadTheme
-import dev.launchpad.android.ui.NowScreen
-import dev.launchpad.android.ui.Route
-import dev.launchpad.android.ui.Scope
-import dev.launchpad.android.ui.ThisPhoneScreen
 
 /** The one activity. The Custom Tab of the sign-in returns here (`dev.launchpad.android://signed-in`, which carries nothing). */
 class MainActivity : ComponentActivity() {
@@ -78,7 +72,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Connect when this phone is not a device of a Home; else the back stack over Now. */
+/** Connect when this phone is not a device of a Home; else the phone shell (Today · Chats · Agents · More). */
 @Composable
 fun AppRoot() {
     val linked by Graph.linked.collectAsStateWithLifecycle()
@@ -93,24 +87,7 @@ fun AppRoot() {
     Box(Modifier.fillMaxSize().pointerInput(Unit) {
         awaitPointerEventScope { while (true) { awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); dev.launchpad.android.data.Presence.input() } }
     }) {
-        if (!linked) {
-            ConnectScreen()
-        } else {
-            val nav = Graph.nav
-            val context = LocalContext.current
-            // Back: the top screen, then Now from a scope list, then out of the app (the system's default).
-            BackHandler(enabled = nav.stack.isNotEmpty() || nav.scope != Scope.Now) { nav.back() }
-            when (val route = nav.top) {
-                null -> NowScreen(onAsk = { target, text, files -> dev.launchpad.android.ui.ask(context, target, text, files) })
-                is Route.Conversation -> dev.launchpad.android.ui.ConversationScreen(route)
-                is Route.ChannelChat -> dev.launchpad.android.ui.ChannelScreen(route)
-                is Route.Agent -> dev.launchpad.android.ui.AgentScreen(route)
-                Route.Search -> dev.launchpad.android.ui.SearchScreen()
-                Route.ThisPhone -> ThisPhoneScreen()
-                is Route.FolioReader -> dev.launchpad.android.ui.FolioScreen(route)
-                else -> HandoffScreen(route)
-            }
-        }
+        if (!linked) ConnectScreen() else dev.launchpad.android.ui.Shell()
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 88.dp))
     }
 }

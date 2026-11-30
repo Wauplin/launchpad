@@ -89,6 +89,11 @@ private fun Node.children(): List<Node> {
     return out
 }
 
+/** A page's own link handling (a folio's relative links): true when it opened the link itself. */
+val LocalLinkHandler = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Boolean)?> { null }
+/** Turns a relative image path into a Home path (a folio's `raw` route). */
+val LocalImageBase = androidx.compose.runtime.staticCompositionLocalOf<((String) -> String)?> { null }
+
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier) {
     val doc = remember(text) { parser.parse(text) }
@@ -105,7 +110,8 @@ private fun Block(node: Node, depth: Int = 0) {
     when (node) {
         is Paragraph -> {
             val image = node.children().singleOrNull() as? MdImage
-            if (image != null) RemoteImage(image.destination, image.title ?: "") else InlineText(node)
+            val base = LocalImageBase.current
+            if (image != null) RemoteImage(image.destination.let { d -> if (base != null && !d.contains(":") && !d.startsWith("/")) base(d) else d }, image.title ?: "") else InlineText(node)
         }
         is Heading -> InlineText(node, size = if (node.level <= 2) Type.title else Type.body, weight = FontWeight.SemiBold)
         is BulletList, is OrderedList -> {
@@ -163,8 +169,9 @@ private fun Table(table: TableBlock) {
 private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Type.body, weight: FontWeight = FontWeight.Normal) {
     val c = LocalLp.current
     val context = LocalContext.current
+    val handler = LocalLinkHandler.current
     val styles = TextLinkStyles(SpanStyle(color = c.tealInk, textDecoration = TextDecoration.Underline))
-    val text = remember(node, c) {
+    val text = remember(node, c, handler) {
         buildAnnotatedString {
             fun walk(n: Node) {
                 when (n) {
@@ -175,7 +182,7 @@ private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Typ
                     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { n.children().forEach(::walk) }
                     is Link -> {
                         val url = n.destination
-                        withLink(LinkAnnotation.Clickable(url, styles) { Links.open(context, url) }) { n.children().forEach(::walk) }
+                        withLink(LinkAnnotation.Clickable(url, styles) { if (handler?.invoke(url) != true) Links.open(context, url) }) { n.children().forEach(::walk) }
                     }
                     is MdImage -> append("[image: ${n.title ?: n.destination}]")
                     is SoftLineBreak -> append(" ")

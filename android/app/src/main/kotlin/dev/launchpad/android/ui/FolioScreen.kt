@@ -1,438 +1,859 @@
 package dev.launchpad.android.ui
 
 import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
-import android.view.ViewGroup
-import android.webkit.ConsoleMessage
-import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import dev.launchpad.android.Graph
 import dev.launchpad.android.data.FolioCache
+import dev.launchpad.android.data.FolioDoc
+import dev.launchpad.android.data.FolioDoc.Part
 import dev.launchpad.android.data.FolioPosition
 import dev.launchpad.android.data.LpJson
-import dev.launchpad.android.data.str
-import dev.launchpad.android.net.Conn
+import dev.launchpad.android.gen.FolioDetail
+import dev.launchpad.android.gen.FolioMark
+import dev.launchpad.android.gen.FolioMarkInput
+import dev.launchpad.android.gen.FolioTarget
 import dev.launchpad.android.net.HomeException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import org.json.JSONObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
 import java.io.ByteArrayInputStream
+import java.net.URLEncoder
 
-private const val TAG = "LaunchpadFolio"
+// The native folio reader (web/src/features/folios/FolioReader.tsx and render.tsx): pages, Markdown, the typed
+// blocks of the catalog, marks (verdicts, choices, ticks), comments with replies, Send feedback and the reading
+// position. Charts are drawn natively; Mermaid shows its source with ↗; sketches run in a sandboxed WebView with no
+// network and no data API (android/PARITY.md, decision D-SKETCH).
 
-/**
- * The writes the reader's page may send through the bridge, as (method, pattern of what follows
- * `/api/folios/<ws>/<slug>/`): marks and comments, Send, Ask, the render report and sketch data of this folio. Nothing
- * else of Home's API is reachable from the page: not another folio, not a session, and none of the folio's own
- * heavier actions (write, restore, share, archive, delete), which stay in the browser.
- */
-private val WRITES = listOf(
-    "POST" to Regex("marks"),
-    "POST" to Regex("marks/[A-Za-z0-9_-]+/(reply|resolve)"),
-    "DELETE" to Regex("marks/[A-Za-z0-9_-]+"),
-    "POST" to Regex("send|ask|ask-fix|render"),
-    "PUT" to Regex("data/[^?#]+"),
-    "DELETE" to Regex("data/[^?#]+"),
-)
+private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
-/**
- * The script that gives the page `window.LaunchpadNative` (the contract of web/src/lib/api.ts) on WebViews that can
- * limit a native object to one origin: it only forwards strings to the port, which exists in Home's own frames and
- * not in the sandboxed frames of sketches (their origin is opaque). It holds no secret.
- */
-private const val SHIM = """(function () {
-  if (window.top !== window || window.LaunchpadNative || !window.LaunchpadNativePort) return;
-  var port = window.LaunchpadNativePort;
-  window.LaunchpadNative = {
-    request: function (id, method, path, body) { port.postMessage(JSON.stringify({ k: "request", id: String(id), method: String(method), path: String(path), body: body == null ? "" : String(body) })); },
-    event: function (json) { port.postMessage(JSON.stringify({ k: "event", json: String(json) })); }
-  };
-})();"""
+private val yamlLoad = ThreadLocal.withInitial { Load(LoadSettings.builder().setAllowDuplicateKeys(true).build()) }
 
-/** One open folio: what its page reported, and the WebView that shows Home's own reader (`/folio-embed/`). */
-private class FolioModel(val ws: String, val slug: String, fallbackTitle: String) {
-    val origin: String = Graph.home.origin
-    private val base = "/api/folios/${Uri.encode(ws)}/${Uri.encode(slug)}"
-    private val main = Handler(Looper.getMainLooper())
+/** A typed block's YAML, or null when it does not parse (the block then shows as code). */
+fun yamlOf(body: String): Any? = runCatching { yamlLoad.get()!!.loadFromString(body) }.getOrNull()
 
-    var title by mutableStateOf(fallbackTitle)
-    var rev by mutableIntStateOf(0)
-    var latestRev by mutableIntStateOf(0)
-    var page by mutableStateOf<String?>(null)
-    var pages by mutableStateOf<List<Pair<String, String>>>(emptyList())
-    var unsent by mutableIntStateOf(0)
-    var overlay by mutableIntStateOf(0)
-    var ready by mutableStateOf(false)
-    var error by mutableStateOf<String?>(null)
-    /** Home did not answer: the page shows the saved copy, and its writes fail. */
-    var offline by mutableStateOf(false)
-    private var position = FolioCache.position(ws, slug)
-    var web: WebView? = null
+private fun Any?.map(): Map<*, *> = this as? Map<*, *> ?: emptyMap<Any, Any>()
+private fun Any?.list(): List<*> = this as? List<*> ?: emptyList<Any>()
+private fun Any?.s(): String = when (this) { null -> ""; is Double -> if (this % 1.0 == 0.0) this.toLong().toString() else this.toString(); else -> toString() }
+private operator fun Any?.get(key: String): Any? = (this as? Map<*, *>)?.get(key)
 
-    fun url(dark: Boolean): String {
-        val q = StringBuilder("?ws=${Uri.encode(ws)}&slug=${Uri.encode(slug)}")
-        position.page?.let { q.append("&page=${Uri.encode(it)}") }
-        position.anchor?.let { q.append("&anchor=${Uri.encode(it)}") }
-        q.append("&theme=").append(if (dark) "dark" else "light")
-        return "$origin/folio-embed/index.html$q"
-    }
-
-    /** A command of the contract (`window.__launchpadNative.command(json)`). */
-    fun command(type: String, extra: Map<String, String> = emptyMap()) {
-        val json = JSONObject(mapOf("type" to type) + extra).toString()
-        main.post { web?.evaluateJavascript("window.__launchpadNative&&window.__launchpadNative.command(${JSONObject.quote(json)})", null) }
-    }
-
-    private fun resolve(id: String, status: Int, body: String) {
-        main.post { web?.evaluateJavascript("window.__launchpadNative&&window.__launchpadNative.resolve(${JSONObject.quote(id)},$status,${JSONObject.quote(body)})", null) }
-    }
-
-    // ------------------------------------------------------------ the bridge (page → app)
-
-    private fun writable(method: String, path: String): Boolean {
-        val rest = path.removePrefix("$base/")
-        // No dot segment can climb out of this folio's routes.
-        if (rest.split('/').any { it == ".." || it == "." || it.contains("%2e", true) && it.replace("%2e", ".", true).trim('.').isEmpty() }) return false
-        return rest != path && WRITES.any { (m, pattern) -> m == method && pattern.matches(rest) }
-    }
-
-    /** A write of the page, run with the app's own client: the page never sees the device secret or the token. */
-    fun request(id: String, method: String, path: String, body: String) {
-        val verb = method.uppercase()
-        if (!writable(verb, path)) {
-            Log.w(TAG, "refused $verb $path")
-            resolve(id, 403, """{"error":"The Android app does not send this request for a folio"}""")
-            return
-        }
-        Graph.scope.launch(Dispatchers.IO) {
-            try {
-                val r = Graph.home.raw(verb, path, body.ifEmpty { "{}" }.toByteArray(), "application/json")
-                resolve(id, r.status, String(r.bytes))
-            } catch (e: HomeException) {
-                // Not sent, or no answer: the page shows it as a failed request and repeats nothing by itself.
-                offline = true
-                resolve(id, 0, "")
-            }
-        }
-    }
-
-    fun event(json: String) {
-        val e = runCatching { LpJson.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return
-        fun int(key: String) = (e[key] as? JsonPrimitive)?.doubleOrNull?.toInt()
-        when (e.str("type")) {
-            "state" -> {
-                e.str("title")?.let { title = it }
-                int("rev")?.let { rev = it }
-                int("latest_rev")?.let { latestRev = it }
-                unsent = int("unsent") ?: 0
-                page = e.str("page")
-                pages = (e["pages"] as? JsonArray)?.mapNotNull { p -> p.str("path")?.let { it to (p.str("title") ?: it) } } ?: pages
-                val next = FolioPosition(page, (e["anchor"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull)
-                if (next != position && next.page != null) {
-                    position = next
-                    Graph.scope.launch { FolioCache.setPosition(ws, slug, next) }
-                }
-            }
-            "overlay" -> overlay = int("open") ?: 0
-            "ready" -> { ready = true; error = null }
-            "error" -> error = e.str("message") ?: "The folio did not load"
-            "open" -> e.str("url")?.let { url -> main.post { open(url) } }
-        }
-    }
-
-    /** The message of the origin-limited port (see [SHIM]). */
-    fun message(data: String?) {
-        val m = runCatching { LpJson.parseToJsonElement(data ?: "") as? JsonObject }.getOrNull() ?: return
-        when (m.str("k")) {
-            "request" -> request(m.str("id") ?: return, m.str("method") ?: return, m.str("path") ?: return, m.str("body") ?: "")
-            "event" -> event(m.str("json") ?: return)
-        }
-    }
-
-    /**
-     * Fallback for a WebView too old to limit a native object to one origin: `addJavascriptInterface` shows this
-     * object to every frame, the sandboxed frames of sketches included, so [writable] is the guard: only the writes
-     * of this folio's reader pass.
-     */
-    val legacy = object {
-        @JavascriptInterface
-        fun request(id: String?, method: String?, path: String?, body: String?) {
-            this@FolioModel.request(id ?: return, method ?: return, path ?: return, body ?: "")
-        }
-
-        @JavascriptInterface
-        fun event(json: String?) {
-            this@FolioModel.event(json ?: return)
-        }
-    }
-
-    /** A link of the page: another folio opens here, everything else in the browser. */
-    fun open(url: String) {
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        val scheme = uri.scheme?.lowercase()
-        if (scheme != "https" && scheme != "http" && scheme != "mailto") return
-        val segments = uri.pathSegments
-        if (url.startsWith("$origin/") && segments.size == 2 && segments[0] == "folios") {
-            Graph.nav.open(Route.FolioReader(segments[1]))
-            return
-        }
-        runCatching { Graph.context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { Graph.toast("No app to open this link") }
-    }
-
-    // ------------------------------------------------------------ reads (the WebView's GETs)
-
-    /**
-     * What the page may read: its own files, this folio, and the three lists its reader uses; other GETs of Home's
-     * API pass too (the reader's hooks), but never for a frame of another origin (a sketch's frame sends
-     * `Origin: null` on what it could read).
-     */
-    private fun readable(path: String, headers: Map<String, String>): Boolean {
-        val from = headers.entries.firstOrNull { it.key.equals("Origin", true) }?.value
-        if (from != null && from != origin) return false
-        return path.startsWith("/folio-embed/") || path.startsWith("/api/")
-    }
-
-    private fun answer(status: Int, contentType: String?, bytes: ByteArray): WebResourceResponse {
-        val mime = contentType?.substringBefore(';')?.trim()?.ifEmpty { null } ?: "application/octet-stream"
-        val charset = contentType?.substringAfter("charset=", "")?.substringBefore(';')?.trim()?.ifEmpty { null }
-            ?: if (mime.startsWith("text/") || mime.endsWith("json") || mime.endsWith("javascript")) "utf-8" else null
-        // A WebView answer cannot be a redirect.
-        val code = if (status in 300..399 || status !in 100..599) 502 else status
-        return WebResourceResponse(mime, charset, code, if (code < 400) "OK" else "Error", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(bytes))
-    }
-
-    private fun refused(status: Int) = answer(status, "application/json", """{"error":"Not available in the folio reader"}""".toByteArray())
-
-    /**
-     * Every request of the WebView. A GET to Home is made by the app's client, which adds the device secret and the
-     * Hugging Face token, and kept for offline reading; the answer goes back without them. Any other address is
-     * refused: the reader needs none.
-     */
-    fun intercept(request: WebResourceRequest): WebResourceResponse? {
-        val uri = request.url
-        val scheme = uri.scheme?.lowercase()
-        // data:, blob: and about: stay inside the page.
-        if (scheme != "https" && scheme != "http") return null
-        val port = if (uri.port > 0) ":${uri.port}" else ""
-        if ("$scheme://${uri.host}$port" != origin) return refused(403)
-        // Writes go through the bridge, never from the page itself.
-        if (request.method != "GET" && request.method != "HEAD") return refused(403)
-        val path = uri.encodedPath ?: "/"
-        if (!readable(path, request.requestHeaders)) return refused(404)
-        val full = path + (uri.encodedQuery?.let { "?$it" } ?: "")
-        // Known offline: the saved copy first, so the page does not wait for a timeout on every file.
-        if (offline) FolioCache.get(ws, slug, full)?.let { return answer(200, it.contentType, it.bytes) }
-        return try {
-            val r = runBlocking { Graph.home.raw("GET", full) }
-            if (r.status == 200) FolioCache.put(ws, slug, full, r.contentType, r.bytes)
-            answer(r.status, r.contentType, r.bytes)
-        } catch (e: HomeException) {
-            offline = true
-            FolioCache.get(ws, slug, full)?.let { answer(200, it.contentType, it.bytes) }
-                ?: answer(504, "application/json", """{"error":"Offline: this part of the folio was not saved on the phone"}""".toByteArray())
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context, dark: Boolean, background: Int): WebView {
-        FolioCache.opened(ws, slug)
-        val view = WebView(context)
-        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        view.setBackgroundColor(background)
-        view.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            setSupportMultipleWindows(false)
-            javaScriptCanOpenWindowsAutomatically = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            // The app answers every request itself and keeps its own copy.
-            cacheMode = WebSettings.LOAD_NO_CACHE
-            // Android's font size setting applies to the folio too.
-            textZoom = (context.resources.configuration.fontScale * 100).toInt()
-        }
-        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
-        view.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? = intercept(request)
-
-            // The WebView never leaves the reader: a link opens outside.
-            override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                if (request.hasGesture()) open(request.url.toString())
-                return true
-            }
-
-            override fun onReceivedError(v: WebView, request: WebResourceRequest, e: WebResourceError) {
-                if (request.isForMainFrame) error = "The folio reader did not load (${e.description})"
-            }
-        }
-        view.webChromeClient = object : WebChromeClient() {
-            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Log.w(TAG, "${message.message()} (${message.sourceId()}:${message.lineNumber()})")
-                return true
-            }
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            // Only Home's own origin gets the port, and only its top frame is listened to.
-            WebViewCompat.addWebMessageListener(view, "LaunchpadNativePort", setOf(origin)) { _, message, _, isMainFrame, _ -> if (isMainFrame) message(message.data) }
-            WebViewCompat.addDocumentStartJavaScript(view, SHIM, setOf(origin))
-        } else {
-            view.addJavascriptInterface(legacy, "LaunchpadNative")
-        }
-        web = view
-        // No header and no cookie here: `intercept` adds the credentials outside the WebView.
-        view.loadUrl(url(dark))
-        return view
-    }
-
-    fun reload(dark: Boolean) {
-        error = null
-        ready = false
-        overlay = 0
-        web?.loadUrl(url(dark))
-    }
-
-    fun close() {
-        web?.let {
-            it.stopLoading()
-            it.destroy()
-        }
-        web = null
-    }
+private fun outlineItems(items: List<kotlinx.serialization.json.JsonElement>): List<FolioDoc.Item> = items.mapNotNull { e ->
+    val o = e as? JsonObject ?: return@mapNotNull null
+    fun str(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull ?: ""
+    fun int(k: String) = (o[k] as? JsonPrimitive)?.intOrNull ?: 0
+    FolioDoc.Item(
+        t = str("t"), line = int("line"), end = int("end").takeIf { it > 0 } ?: int("line"), level = int("level"), id = str("id"), text = str("text"),
+        name = str("name"), attrs = str("attrs"), title = str("title"), lang = str("lang"), info = str("info"), depth = int("depth"),
+        closed = (o["closed"] as? JsonPrimitive)?.contentOrNull != "false",
+    )
 }
 
-/**
- * A folio: the app's chrome (title, rev, page chips, the Send bar with the unsent count) around Home's own reader in a
- * WebView. Marks and comments stay unsent until Send, as on the laptop. It reopens at the page and heading read last,
- * and the last rev opened reads offline.
- */
+/** What a page of the reader needs from its folio: marks by target, and how to make one. */
+private class FolioCtx(val ws: String, val slug: String, val page: String, val rev: Int, val marks: List<FolioMark>, val write: (FolioMarkInput) -> Unit, val comment: (String, String?) -> Unit) {
+    /** The owner's current verdict, choice or tick on a target. */
+    fun value(kind: String, target: String): String? = marks.filter { it.kind == kind && it.target == target && it.author.kind == "owner" }.maxByOrNull { it.updated_at }?.value
+    fun comments(target: String): Int = marks.count { it.kind == "comment" && it.target == target && it.resolved_at == null }
+    fun raw(path: String) = "/api/folios/${enc(ws)}/${enc(slug)}/raw/${path.split('/').joinToString("/") { enc(it) }}?rev=$rev"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FolioScreen(route: Route.FolioReader) {
     val c = LocalLp.current
     val context = LocalContext.current
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val folios by Graph.repo.folios.collectAsStateWithLifecycle()
-    val conn by Graph.stream.conn.collectAsStateWithLifecycle()
-    val model = remember(route.slug) {
-        val ws = Graph.repo.workspaceId.value
-        FolioModel(ws, route.slug, route.title.ifEmpty { Graph.repo.folios.value.firstOrNull { it.slug == route.slug }?.title ?: route.slug })
-    }
+    val scope = rememberCoroutineScope()
+    val ws by Graph.repo.workspaceId.collectAsStateWithLifecycle()
+    val slug = route.slug
+    val key = "folio-$ws-$slug"
+    var detail by remember(key) { mutableStateOf(Graph.cache.read(key, FolioDetail.serializer())) }
+    var error by remember(key) { mutableStateOf<String?>(null) }
+    var fresh by remember(key) { mutableStateOf(false) }
+    var nonce by remember { mutableIntStateOf(0) }
+    val ticks by Graph.repo.ticks.collectAsStateWithLifecycle()
+    val saved = remember(key) { FolioCache.position(ws, slug) }
+    var page by rememberSaveable(key) { mutableStateOf(route.page ?: saved.page) }
+    var comments by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var commenting by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var menu by remember { mutableStateOf(false) }
 
-    DisposableEffect(model) { onDispose { model.close() } }
-    // Back closes the page's top sheet (comments, Send) first; then the app's own back leaves the screen.
-    BackHandler(enabled = model.overlay > 0) { model.command("back") }
-    LaunchedEffect(dark, model.ready) { if (model.ready) model.command("theme", mapOf("theme" to if (dark) "dark" else "light")) }
-    // The page has no live stream: the app tells it when a folio changed.
-    LaunchedEffect(model) { Graph.stream.events.collect { if (it.topic == "folios" && model.ready) model.command("refresh") } }
-    LaunchedEffect(conn) {
-        if (conn is Conn.Offline) model.offline = true
-        if (conn is Conn.Live && model.offline) {
-            model.offline = false
-            if (model.ready) model.command("refresh") else model.reload(dark)
+    LaunchedEffect(key, nonce, ticks["folios"]) {
+        try {
+            val d = Graph.home.get("/api/folios/${enc(ws)}/${enc(slug)}", FolioDetail.serializer())
+            detail = d; error = null; fresh = true
+            Graph.cache.write(key, FolioDetail.serializer(), d)
+        } catch (e: HomeException) { error = e.message }
+    }
+    val reload: () -> Unit = { nonce++ }
+    val d = detail
+    val pages = d?.pages.orEmpty()
+    val current = pages.firstOrNull { it.path == page } ?: pages.firstOrNull()
+    val rev = d?.rev?.toInt() ?: 0
+    val unsent = d?.marks.orEmpty().count { it.author.kind == "owner" && it.kind != "reply" && it.sent_at == null }
+    val open = d?.marks.orEmpty().count { it.kind == "comment" && it.resolved_at == null }
+
+    fun write(input: FolioMarkInput) {
+        scope.launch {
+            try {
+                Graph.home.runAction("folio.mark", mapOf("workspace" to ws, "slug" to slug), LpJson.encodeToJsonElement(FolioMarkInput.serializer(), input) as JsonObject)
+                reload()
+            } catch (e: HomeException) {
+                Graph.toast(if (e.uncertain) "No answer from Home: check the folio before marking again" else "Not saved: ${e.message}")
+            }
+        }
+    }
+    val ctx = remember(d, current?.path) {
+        FolioCtx(ws, slug, current?.path ?: "index.md", rev, d?.marks.orEmpty(), ::write) { target, quote -> commenting = target to quote }
+    }
+    val parts = remember(current?.path, current?.text, rev) {
+        current?.let { FolioDoc.parse(it.text, outlineItems(it.outline.items), it.outline.front?.end?.toInt()) } ?: emptyList()
+    }
+    val list = rememberLazyListState()
+    // Reopens where the owner stopped: the heading at the top, kept per folio (an id survives new revs).
+    LaunchedEffect(parts) {
+        val anchor = if (page == saved.page || saved.page == null) saved.anchor else null
+        val i = anchor?.let { a -> parts.indexOfFirst { it is Part.Heading && it.id == a } } ?: -1
+        if (i >= 0) list.scrollToItem(i + 1)
+    }
+    LaunchedEffect(parts, list) {
+        snapshotFlow { list.firstVisibleItemIndex }.distinctUntilChanged().collect { first ->
+            val heading = parts.take((first).coerceAtLeast(0)).lastOrNull { it is Part.Heading } as? Part.Heading
+            if (current != null) FolioCache.setPosition(ws, slug, FolioPosition(current.path, heading?.id, rev))
         }
     }
 
-    val listed = folios.firstOrNull { it.slug == route.slug }
-    val rev = if (model.rev > 0) model.rev else listed?.rev?.toInt() ?: 0
-    Column(Modifier.fillMaxSize().background(c.paper).imePadding()) {
-        ScreenBar(model.title, onBack = { Graph.nav.back() }) {
-            if (rev > 0) Text(if (model.latestRev > rev) "rev $rev of ${model.latestRev}" else "rev $rev", fontSize = Type.tiny, color = c.ink3, modifier = Modifier.padding(horizontal = 4.dp))
+    Column(Modifier.fillMaxSize().background(c.paper)) {
+        ScreenBar(d?.folio?.title ?: route.title.ifBlank { slug }, onBack = { Graph.nav.back() }) {
             Box {
-                GlyphButton("⋯", "More", { menu = true })
+                IconAction("comment", "Comments ($open open)", { comments = true })
+                if (open > 0) CountPill(open, modifier = Modifier.align(Alignment.TopEnd))
+            }
+            Box {
+                IconAction("more", "Actions", { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Comments") }, enabled = model.ready, onClick = { menu = false; model.command("comments") })
-                    DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; model.offline = false; model.reload(dark) })
-                    DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, model.ws)) })
+                    DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; reload() })
+                    DropdownMenuItem(text = { Text("Versions, share, archive ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, ws)) })
                 }
             }
         }
-        if (model.pages.size > 1) {
-            Row(Modifier.fillMaxWidth().background(c.chrome).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((path, title) in model.pages) {
-                    FilterChip(selected = path == model.page, onClick = { if (path != model.page) model.command("page", mapOf("page" to path)) }, label = { Text(title, fontSize = Type.small, maxLines = 1) }, modifier = Modifier.heightIn(min = 44.dp))
-                }
+        val meta = listOfNotNull(d?.folio?.kind, d?.folio?.status, if (rev > 0) "rev $rev" else null, d?.folio?.updated_at?.let { ago(it) }).joinToString(" · ")
+        if (meta.isNotEmpty()) Text(meta, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), fontSize = Type.small, color = c.ink3)
+        if (error != null) Banner(if (d == null) "Could not load the folio: $error" else "Showing the saved copy (rev $rev): $error", "Retry") { reload() }
+        else if (!fresh && d != null) Muted("Saved copy · refreshing…", Modifier.padding(horizontal = 12.dp))
+        if (pages.size > 1) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (p in pages) FilterChip(selected = p.path == current?.path, onClick = { page = p.path; scope.launch { list.scrollToItem(0) } }, label = { Text(p.title, fontSize = Type.small, maxLines = 1) })
+        }
+        HorizontalDivider(color = c.line2)
+        val handler: (String) -> Boolean = handler@{ url ->
+            // A link to another page of this folio (`jobs.md`, `jobs.md#anchor`) or an anchor of this page.
+            if (url.contains(":")) {
+                val origin = Graph.store.link.value.origin
+                val m = Regex("^${Regex.escape(origin)}/folios/([^/?#]+)").find(url)
+                if (m != null) { Graph.nav.open(Route.FolioReader(m.groupValues[1])); return@handler true }
+                return@handler false
             }
+            val path = url.substringBefore('#')
+            val anchor = url.substringAfter('#', "")
+            if (path.isNotEmpty() && pages.any { it.path == path }) page = path
+            if (anchor.isNotEmpty()) scope.launch {
+                kotlinx.coroutines.delay(50)
+                val i = parts.indexOfFirst { it is Part.Heading && it.id == anchor }
+                if (i >= 0) list.animateScrollToItem(i)
+            }
+            true
+        }
+        androidx.compose.runtime.CompositionLocalProvider(LocalLinkHandler provides handler, LocalImageBase provides { p -> ctx.raw(p) }) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (d == null && error == null) item { Muted("Loading the folio…") }
+                itemsIndexed(parts) { _, part -> PartView(part, ctx) }
+            }
+        }
+        if (d != null) Column(Modifier.background(c.chrome).navigationBarsPadding()) {
             HorizontalDivider(color = c.line2)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (unsent > 0) "$unsent mark${if (unsent == 1) "" else "s"} saved on Home, not sent" else "Nothing unsent", Modifier.weight(1f), fontSize = Type.small, color = if (unsent > 0) c.attn else c.ink3)
+                SmallButton("send", "Send feedback", filled = unsent > 0) { sending = true }
+            }
         }
-        if (model.offline) Banner("Offline · the copy saved on this phone; marks are not sent", "Retry now") { Graph.stream.retryNow(); model.offline = false; model.reload(dark) }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { model.web ?: model.create(it, dark, c.paper.toArgb()) }, modifier = Modifier.fillMaxSize())
-            val failed = model.error
-            if (failed != null) {
-                Column(Modifier.fillMaxSize().background(c.paper).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(failed, fontSize = Type.body, color = c.danger)
-                    Button(onClick = { model.offline = false; model.reload(dark) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Try again") }
+    }
+    commenting?.let { (target, quote) ->
+        CommentDialog(quote, { commenting = null }) { text -> write(FolioMarkInput(kind = "comment", page = ctx.page, target = target, quote = quote, text = text)) }
+    }
+    if (comments && d != null) ModalBottomSheet(onDismissRequest = { comments = false }, containerColor = c.paper) {
+        CommentsPanel(d, ws, slug, reload) { m ->
+            comments = false
+            m.page?.let { page = it }
+            scope.launch {
+                kotlinx.coroutines.delay(50)
+                val i = parts.indexOfFirst { p -> targetOf(p) == m.target }
+                if (i >= 0) list.animateScrollToItem(i)
+            }
+        }
+    }
+    if (sending && d != null) ModalBottomSheet(onDismissRequest = { sending = false }, containerColor = c.paper) {
+        SendPanel(ws, slug, unsent) { sending = false; reload() }
+    }
+}
+
+/** The id a part's marks hang on. */
+private fun targetOf(p: Part): String? = when (p) {
+    is Part.Heading -> p.id
+    is Part.Container -> p.attrs["id"]
+    is Part.Fence -> yamlOf(p.body)["id"]?.s()
+    else -> null
+}
+
+@Composable
+private fun CommentDialog(quote: String?, onClose: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Comment") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                quote?.let { Muted("“${it.take(200)}”") }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 100.dp), placeholder = { Text("Saved on Home; sent with Send feedback") })
+            }
+        },
+        confirmButton = { Button(onClick = { onClose(); onSave(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/** A small "comment here" button, with the open comments of its target. */
+@Composable
+private fun CommentButton(ctx: FolioCtx, target: String, quote: String? = null) {
+    val n = ctx.comments(target)
+    Box {
+        IconAction("comment", if (n > 0) "Comment ($n open)" else "Comment", { ctx.comment(target, quote) }, color = if (n > 0) LocalLp.current.tealInk else LocalLp.current.ink3)
+        if (n > 0) CountPill(n, modifier = Modifier.align(Alignment.TopEnd))
+    }
+}
+
+@Composable
+private fun PartView(part: Part, ctx: FolioCtx) {
+    val c = LocalLp.current
+    when (part) {
+        is Part.Markdown -> Markdown(part.text)
+        is Part.Heading -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                part.text, Modifier.weight(1f).padding(top = if (part.level <= 2) 8.dp else 4.dp).semantics { heading() },
+                fontSize = when (part.level) { 1 -> Type.big; 2 -> Type.title; else -> Type.body }, fontWeight = FontWeight.SemiBold, color = c.ink,
+            )
+            if (part.id.isNotEmpty()) CommentButton(ctx, part.id, part.text)
+        }
+        is Part.Container -> ContainerView(part, ctx)
+        is Part.Fence -> FenceView(part, ctx)
+    }
+}
+
+@Composable
+private fun Parts(parts: List<Part>, ctx: FolioCtx) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { for (p in parts) PartView(p, ctx) }
+}
+
+@Composable
+private fun ContainerView(part: Part.Container, ctx: FolioCtx) {
+    val c = LocalLp.current
+    when (part.name) {
+        "callout" -> {
+            val (bg, line) = when (part.attrs["tone"]) {
+                "verdict" -> c.tealSoft to c.teal
+                "warn", "risk" -> c.attnSoft to c.attnLine
+                "info", "note" -> c.workSoft to c.work
+                else -> c.sunk to c.line
+            }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).border(1.dp, line, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (part.title.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(part.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = Type.body, color = c.ink)
+                    part.attrs["id"]?.let { CommentButton(ctx, it, part.title) }
                 }
-            } else if (!model.ready) {
-                Box(Modifier.fillMaxSize().background(c.paper)) { Muted("Loading the folio…", Modifier.padding(16.dp)) }
+                Parts(part.parts, ctx)
             }
         }
-        if (model.unsent > 0 && model.overlay == 0 && model.error == null) {
+        "hero" -> Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides androidx.compose.material3.LocalTextStyle.current.copy(fontSize = Type.title)) { Parts(part.parts, ctx) }
+        }
+        "details" -> {
+            var open by rememberSaveable(part.line) { mutableStateOf("open" in part.attrs) }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, c.line2, RoundedCornerShape(10.dp))) {
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.heightIn(min = 44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LpIcon("chev", Modifier.rotate(if (open) 0f else -90f), size = 12.dp)
+                    Text(part.title.ifBlank { "Details" }, fontWeight = FontWeight.SemiBold, fontSize = Type.body, color = c.ink)
+                }
+                if (open) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) { Parts(part.parts, ctx) }
+            }
+        }
+        "tabs" -> {
+            val sections = FolioDoc.sections(part.parts)
+            var tab by rememberSaveable(part.line) { mutableIntStateOf(0) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sections.forEachIndexed { i, (h, _) -> FilterChip(selected = i == tab, onClick = { tab = i }, label = { Text(h?.text ?: "—", fontSize = Type.small) }) }
+                }
+                sections.getOrNull(tab)?.let { Parts(it.second, ctx) }
+            }
+        }
+        "cards", "columns", "scope" -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (part.title.isNotBlank()) Text(part.title, fontWeight = FontWeight.SemiBold, fontSize = Type.body, color = c.ink)
+            for ((h, body) in FolioDoc.sections(part.parts)) {
+                val tone = when { part.name != "scope" -> c.line2; h?.text.equals("in", true) -> c.ok; else -> c.danger }
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, tone, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (h != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(h.text, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = Type.body, color = c.ink)
+                        if (h.id.isNotEmpty()) CommentButton(ctx, h.id, h.text)
+                    }
+                    Parts(body, ctx)
+                }
+            }
+        }
+        else -> Parts(part.parts, ctx)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ typed blocks
+
+@Composable
+private fun FenceView(part: Part.Fence, ctx: FolioCtx) {
+    val y = if (part.lang in TYPED) yamlOf(part.body) else null
+    when {
+        part.lang == "mermaid" -> MermaidView(part.body, ctx)
+        part.lang !in TYPED || y == null -> CodeBlock(part.body)
+        else -> when (part.lang) {
+            "roadmap" -> Roadmap(y, ctx)
+            "findings" -> Findings(y, ctx)
+            "decision" -> Decision(y, ctx, y["options"].list(), y["question"].s(), y["why"].s())
+            "options" -> Decision(y, ctx, y["items"].list(), y["question"].s(), "")
+            "decisions" -> Grid(listOf("Question", "Decision", "Effect"), y["rows"].list().map { r -> listOf(r["question"].s(), r["decision"].s(), r["effect"].s()) }, null)
+            "status" -> StatusTiles(y)
+            "timeline" -> Steps(y["items"].list().map { it["date"].s() to (it["title"].s() + it["text"].s().let { t -> if (t.isNotEmpty()) "\n$t" else "" }) })
+            "steps" -> Steps(y["items"].list().mapIndexed { i, it -> "${i + 1}" to (it["title"].s() + it["text"].s().let { t -> if (t.isNotEmpty()) "\n$t" else "" }) })
+            "checklist" -> Checklist(y, ctx)
+            "metrics" -> Metrics(y)
+            "table" -> Grid(y["columns"].list().map { it.s() }, y["rows"].list().map { r -> r.list().map { it.s() } }, y["caption"].s().ifEmpty { null })
+            "prompt" -> PromptBlock(y)
+            "sketch" -> SketchView(y, ctx)
+            "chart" -> ChartView(y, ctx)
+            "sources" -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Heading("Sources")
+                for (s in y["items"].list()) Markdown("- [${s["title"].s().ifEmpty { s["url"].s() }}](${s["url"].s()})" + s["text"].s().let { if (it.isNotEmpty()) " — $it" else "" })
+            }
+            else -> CodeBlock(part.body)
+        }
+    }
+}
+
+private val TYPED = setOf("roadmap", "findings", "decision", "options", "decisions", "status", "timeline", "steps", "checklist", "metrics", "table", "prompt", "sketch", "chart", "sources")
+private val VERDICTS = listOf("do" to "Do", "later" to "Later", "wont" to "Won't", "discuss" to "Discuss")
+
+/** Do · Later · Won't · Discuss on an item; the agent's advice is outlined, the owner's verdict filled. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VerdictRow(ctx: FolioCtx, id: String, advice: String?) {
+    val c = LocalLp.current
+    val mine = ctx.value("verdict", id)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for ((v, label) in VERDICTS) FilterChip(
+            selected = mine == v,
+            onClick = { ctx.write(FolioMarkInput(kind = "verdict", page = ctx.page, target = id, value = if (mine == v) "" else v)) },
+            label = { Text(if (advice == v && mine == null) "$label ·" else label, fontSize = Type.small) },
+            modifier = Modifier.heightIn(min = 40.dp),
+        )
+        CommentButton(ctx, id)
+        if (advice != null && advice.isNotEmpty()) Text("advice: $advice", fontSize = Type.tiny, color = c.ink3)
+    }
+}
+
+@Composable
+private fun ItemCard(title: String, meta: String, text: String, content: @Composable () -> Unit) {
+    val c = LocalLp.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, c.line2, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
+        if (meta.isNotBlank()) Text(meta, fontSize = Type.tiny, color = c.ink3)
+        if (text.isNotBlank()) Markdown(text)
+        content()
+    }
+}
+
+@Composable
+private fun Roadmap(y: Any?, ctx: FolioCtx) {
+    val c = LocalLp.current
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (w in y["waves"].list()) {
+            Text(listOf(w["title"].s(), w["size"].s()).filter { it.isNotEmpty() }.joinToString(" · "), fontSize = Type.body, fontWeight = FontWeight.Bold, color = c.tealInk)
+            if (w["text"].s().isNotEmpty()) Markdown(w["text"].s())
+            for (it in w["items"].list()) {
+                val id = it["id"].s()
+                ItemCard(it["title"].s(), listOfNotNull(id, it["size"].s().ifEmpty { null }, it["status"].s().ifEmpty { null }, it["deps"].list().takeIf { d -> d.isNotEmpty() }?.joinToString(", ", "after ") { d -> d.s() }).joinToString(" · "), it["text"].s()) {
+                    if (id.isNotEmpty()) VerdictRow(ctx, id, it["advice"].s().ifEmpty { null })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Findings(y: Any?, ctx: FolioCtx) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (it in y["items"].list()) {
+            val id = it["id"].s()
+            ItemCard(it["title"].s(), listOf(id, it["severity"].s(), it["where"].s()).filter { s -> s.isNotEmpty() }.joinToString(" · "), it["text"].s() + it["fix"].s().let { f -> if (f.isNotEmpty()) "\n\n**Fix:** $f" else "" }) {
+                if (id.isNotEmpty()) VerdictRow(ctx, id, it["advice"].s().ifEmpty { null })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Decision(y: Any?, ctx: FolioCtx, options: List<*>, question: String, why: String) {
+    val c = LocalLp.current
+    val id = y["id"].s()
+    val mine = ctx.value("choice", id)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(question, Modifier.weight(1f), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
+            if (id.isNotEmpty()) CommentButton(ctx, id, question)
+        }
+        if (why.isNotEmpty()) Markdown(why)
+        for (o in options) {
+            val oid = o["id"].s()
+            val on = mine == oid
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, if (on) c.teal else c.line2, RoundedCornerShape(8.dp)).background(if (on) c.tealSoft else c.paper)
+                    .clickable(enabled = id.isNotEmpty(), role = Role.RadioButton) { ctx.write(FolioMarkInput(kind = "choice", page = ctx.page, target = id, value = if (on) "" else oid)) }
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(o["label"].s() + if (o["recommended"] == true) "  · recommended" else "", fontSize = Type.body, fontWeight = FontWeight.Medium, color = if (on) c.tealInk else c.ink)
+                if (o["text"].s().isNotEmpty()) Text(o["text"].s(), fontSize = Type.small, color = c.ink2)
+                val pros = o["pros"].list().map { it.s() }
+                val cons = o["cons"].list().map { it.s() }
+                if (pros.isNotEmpty()) Text("+ " + pros.joinToString(" · "), fontSize = Type.small, color = c.ok)
+                if (cons.isNotEmpty()) Text("− " + cons.joinToString(" · "), fontSize = Type.small, color = c.danger)
+                if (o["cost"].s().isNotEmpty()) Text(o["cost"].s(), fontSize = Type.tiny, color = c.ink3)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Checklist(y: Any?, ctx: FolioCtx) {
+    val c = LocalLp.current
+    Column {
+        for (it in y["items"].list()) {
+            val id = it["id"].s()
+            val mine = ctx.value("check", id)
+            val checked = mine?.let { v -> v == "true" } ?: (it["done"] == true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked, { v -> if (id.isNotEmpty()) ctx.write(FolioMarkInput(kind = "check", page = ctx.page, target = id, value = v.toString())) }, enabled = id.isNotEmpty())
+                Text(it["text"].s(), Modifier.weight(1f), fontSize = Type.body, color = c.ink)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusTiles(y: Any?) {
+    val c = LocalLp.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (t in y["tiles"].list()) {
+            val tone = when (t["state"].s()) { "done", "ok", "good" -> c.ok; "warn" -> c.attn; "todo" -> c.ink3; "blocked", "risk", "bad" -> c.danger; else -> c.work }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.line2, RoundedCornerShape(8.dp)).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Dot(tone, Modifier.padding(top = 4.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t["area"].s(), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
+                    if (t["text"].s().isNotEmpty()) Text(t["text"].s(), fontSize = Type.small, color = c.ink2)
+                }
+                Text(t["state"].s(), fontSize = Type.tiny, color = tone)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Steps(items: List<Pair<String, String>>) {
+    val c = LocalLp.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((mark, text) in items) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(mark, Modifier.widthIn(min = 28.dp), fontSize = Type.small, fontWeight = FontWeight.SemiBold, color = c.tealInk)
+            Markdown(text, Modifier.weight(1f))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Metrics(y: Any?) {
+    val c = LocalLp.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (m in y["items"].list()) {
+            val tone = when (m["tone"].s()) { "good" -> c.ok; "warn" -> c.attn; "bad" -> c.danger; else -> c.ink }
+            Column(Modifier.widthIn(min = 140.dp, max = 220.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, c.line2, RoundedCornerShape(10.dp)).padding(10.dp)) {
+                Text(m["label"].s(), fontSize = Type.tiny, color = c.ink3)
+                Text(m["value"].s(), fontSize = Type.big, fontWeight = FontWeight.Bold, color = tone)
+                if (m["text"].s().isNotEmpty()) Text(m["text"].s(), fontSize = Type.small, color = c.ink2)
+            }
+        }
+    }
+}
+
+/** A table that scrolls sideways. */
+@Composable
+private fun Grid(columns: List<String>, rows: List<List<String>>, caption: String?) {
+    val c = LocalLp.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        caption?.let { Text(it, fontSize = Type.small, fontWeight = FontWeight.SemiBold, color = c.ink2) }
+        Column(Modifier.horizontalScroll(rememberScrollState()).border(1.dp, c.line2, RoundedCornerShape(8.dp))) {
+            val all = listOf(columns) + rows
+            for ((i, r) in all.withIndex()) {
+                if (i == 0 && columns.isEmpty()) continue
+                Row(Modifier.background(if (i == 0) c.chrome else c.paper)) {
+                    for (cell in r) Text(cell, Modifier.width(140.dp).padding(8.dp), fontSize = Type.small, fontWeight = if (i == 0) FontWeight.SemiBold else FontWeight.Normal, color = c.ink)
+                }
+                HorizontalDivider(color = c.line2)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromptBlock(y: Any?) {
+    val c = LocalLp.current
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(y["title"].s().ifEmpty { "Prompt" }, Modifier.weight(1f), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
+            SmallButton("copy", "Copy") {
+                context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("Prompt", y["text"].s()))
+                Graph.toast("Copied")
+            }
+        }
+        CodeBlock(y["text"].s().trimEnd())
+    }
+}
+
+/** Mermaid stays a scope decision (D-MERMAID): its source, and the drawn diagram in the browser. */
+@Composable
+private fun MermaidView(body: String, ctx: FolioCtx) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        CodeBlock(body.trimEnd())
+        TextButton(onClick = { openInBrowser(context, "/folios/${enc(ctx.slug)}?page=${enc(ctx.page)}&ws=${enc(ctx.ws)}") }) { Text("See the diagram ↗", fontSize = Type.small) }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ charts
+
+/** Bar and line charts drawn natively (rows, or a CSV file of the folio: `csv: data/x.csv`). */
+@Composable
+private fun ChartView(y: Any?, ctx: FolioCtx) {
+    val c = LocalLp.current
+    var columns by remember(y) { mutableStateOf(y["columns"].list().map { it.s() }) }
+    var rows by remember(y) { mutableStateOf(y["rows"].list().map { r -> r.list() }) }
+    val csv = y["csv"].s().ifEmpty { y["data"].s() }
+    if (csv.endsWith(".csv")) LaunchedEffect(csv) {
+        runCatching { Graph.home.raw("GET", "/api/folios/${enc(ctx.ws)}/${enc(ctx.slug)}/file?path=${enc(csv)}") }.getOrNull()?.takeIf { it.status < 400 }?.let { r ->
+            val lines = String(r.bytes).lines().filter { it.isNotBlank() }.map { it.split(',').map { s -> s.trim().trim('"') } }
+            if (lines.isNotEmpty()) { columns = lines.first(); rows = lines.drop(1) }
+        }
+    }
+    val series = columns.drop(1)
+    val palette = listOf(c.teal, c.work, c.attn, c.danger, c.ok, c.ink3)
+    val values = rows.map { r -> r.drop(1).map { it.s().toDoubleOrNull() ?: 0.0 } }
+    val max = (values.flatten().maxOrNull() ?: 1.0).coerceAtLeast(1e-9)
+    val unit = y["unit"].s()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        y["title"].s().takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink) }
+        if (series.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            series.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.CenterVertically) { Dot(palette[i % palette.size]); Text(" $s", fontSize = Type.tiny, color = c.ink2) } }
+        }
+        if (y["type"].s() == "line") {
+            Canvas(Modifier.fillMaxWidth().height(160.dp).border(1.dp, c.line2, RoundedCornerShape(8.dp)).padding(8.dp)) {
+                if (values.size < 2) return@Canvas
+                for (si in series.indices) {
+                    val path = Path()
+                    values.forEachIndexed { i, v ->
+                        val x = size.width * i / (values.size - 1)
+                        val yv = size.height * (1 - (v.getOrElse(si) { 0.0 } / max).toFloat())
+                        if (i == 0) path.moveTo(x, yv) else path.lineTo(x, yv)
+                    }
+                    drawPath(path, palette[si % palette.size], style = Stroke(width = 4f))
+                }
+                drawLine(c.line, Offset(0f, size.height), Offset(size.width, size.height))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(rows.firstOrNull()?.firstOrNull().s(), fontSize = Type.tiny, color = c.ink3)
+                Text(rows.lastOrNull()?.firstOrNull().s(), fontSize = Type.tiny, color = c.ink3)
+            }
+        } else for ((i, r) in rows.withIndex()) {
+            Column {
+                Text(r.firstOrNull().s(), fontSize = Type.small, color = c.ink2)
+                for ((si, v) in values[i].withIndex()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(12.dp)) {
+                        Box(Modifier.fillMaxWidth((v / max).toFloat().coerceIn(0.01f, 1f)).height(12.dp).clip(RoundedCornerShape(3.dp)).background(palette[si % palette.size]))
+                    }
+                    Text(" ${v.s()}${if (unit.isNotEmpty()) " $unit" else ""}", Modifier.widthIn(min = 64.dp), fontSize = Type.tiny, color = c.ink2)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ sketches
+
+private const val SKETCH_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'"
+
+/** The sketch kit of web/src/lib/folioSketch.ts (`SKETCH_KIT_CSS`). */
+private const val SKETCH_KIT = """*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;background:var(--color-paper);color:var(--color-ink);font:13px/1.45 var(--font-ui);}
+body{padding:12px}
+.lp-bar{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-bottom:1px solid var(--color-line);background:var(--color-chrome);font-weight:600}
+.lp-row{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 12px;border-bottom:1px solid var(--color-line-2)}
+.lp-card{border:1px solid var(--color-line);border-radius:10px;background:var(--color-paper);padding:10px 12px}
+.lp-panel{border:1px solid var(--color-line);border-radius:10px;background:var(--color-chrome);padding:8px}
+.lp-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--color-line);border-radius:6px;background:var(--color-paper);color:var(--color-ink);font:inherit}
+.lp-btn.primary{background:var(--color-teal);border-color:var(--color-teal);color:var(--color-paper)}
+.lp-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--color-line);border-radius:999px;font-size:12px;color:var(--color-ink-2)}
+.lp-chip.on{border-color:var(--color-teal);color:var(--color-teal-ink);background:var(--color-teal-soft)}
+.lp-pill{display:inline-block;padding:0 6px;border-radius:999px;font-size:11px;background:var(--color-sunk);color:var(--color-ink-2)}
+.lp-pill.attn{background:var(--color-attn-soft);color:var(--color-attn)}
+.lp-muted{color:var(--color-ink-3);font-size:12px}
+.lp-title{font-size:15px;font-weight:600}
+.lp-stack{display:grid;gap:8px}
+.lp-grow{flex:1;min-width:0}
+input,textarea,select{font:inherit;color:inherit;background:var(--color-paper);border:1px solid var(--color-line);border-radius:6px;padding:4px 8px}"""
+
+private fun hex(c: Color) = "#%06x".format(c.value.toLong().shr(32).toInt() and 0xFFFFFF)
+
+/** The sketch document: the CSP, the theme's values, the kit, a `folio.data` that refuses (no data API on the phone), then the sketch. */
+private fun sketchDoc(html: String, c: LpColors): String {
+    val vars = listOf("paper" to c.paper, "chrome" to c.chrome, "sunk" to c.sunk, "ink" to c.ink, "ink-2" to c.ink2, "ink-3" to c.ink3, "line" to c.line, "line-2" to c.line2, "teal" to c.teal, "teal-ink" to c.tealInk, "teal-soft" to c.tealSoft, "attn" to c.attn, "attn-soft" to c.attnSoft, "danger" to c.danger)
+        .joinToString(";") { (k, v) -> "--color-$k:${hex(v)}" } + ";--font-ui:system-ui,sans-serif;--font-mono:monospace"
+    val data = "<script>window.folio={data:{get:function(){return Promise.reject(new Error('Not on the phone'))},set:function(){return Promise.reject(new Error('Not on the phone'))},delete:function(){return Promise.reject(new Error('Not on the phone'))},list:function(){return Promise.resolve([])}}};</script>"
+    val head = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"$SKETCH_CSP\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>:root{$vars}$SKETCH_KIT</style>$data"
+    return if (Regex("<html[\\s>]", RegexOption.IGNORE_CASE).containsMatchIn(html)) "<!doctype html>$head${html.replace(Regex("<!doctype[^>]*>", RegexOption.IGNORE_CASE), "")}"
+    else "<!doctype html><html><head>$head</head><body>$html</body></html>"
+}
+
+/**
+ * A sketch (D-SKETCH): its HTML in a WebView that loads nothing from the network (every request is refused), has no
+ * file or content access and no bridge to the app; `folio.data` answers that it is not available on the phone.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SketchView(y: Any?, ctx: FolioCtx) {
+    val c = LocalLp.current
+    val id = y["id"].s()
+    var html by remember(y) { mutableStateOf(y["html"].s().ifEmpty { null }) }
+    val src = y["src"].s()
+    if (html == null && src.isNotEmpty()) LaunchedEffect(src) {
+        runCatching { Graph.home.raw("GET", "/api/folios/${enc(ctx.ws)}/${enc(ctx.slug)}/file?path=${enc(src)}&rev=${ctx.rev}") }.getOrNull()?.takeIf { it.status < 400 }?.let { html = String(it.bytes) }
+    }
+    val phone = y["frame"].s() != "laptop"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(y["title"].s().ifEmpty { "Sketch" }, Modifier.weight(1f), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
+            if (id.isNotEmpty()) CommentButton(ctx, id, y["title"].s())
+        }
+        val doc = html?.let { sketchDoc(it, c) }
+        Box(Modifier.fillMaxWidth().height(if (phone) 480.dp else 320.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, c.line, RoundedCornerShape(12.dp))) {
+            if (doc == null) Muted("Loading the sketch…", Modifier.padding(12.dp))
+            else AndroidView(factory = { context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.blockNetworkLoads = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.domStorageEnabled = false
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                            val scheme = request?.url?.scheme?.lowercase()
+                            return if (scheme == "data" || scheme == "blob" || scheme == "about") null else WebResourceResponse("text/plain", "utf-8", 403, "Refused", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = true
+                    }
+                }
+            }, update = { it.loadDataWithBaseURL(null, doc, "text/html", "utf-8", null) }, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ comments and Send
+
+/** Comments (the web's CommentsPanel): open ones first, each with its replies, Reply, Resolve, and Delete for an unsent one. */
+@Composable
+private fun CommentsPanel(d: FolioDetail, ws: String, slug: String, reload: () -> Unit, jump: (FolioMark) -> Unit) {
+    val c = LocalLp.current
+    val comments = d.marks.filter { it.kind == "comment" }.sortedWith(compareBy<FolioMark> { it.resolved_at != null }.thenByDescending { it.created_at })
+    val replies = d.marks.filter { it.kind == "reply" }.groupBy { it.parent }
+    var replying by remember { mutableStateOf<FolioMark?>(null) }
+    val params = mapOf("workspace" to ws, "slug" to slug)
+    suspend fun run(action: String, p: Map<String, String>, input: JsonObject?) {
+        try { Graph.home.runAction(action, p, input); reload() } catch (e: HomeException) { Graph.toast(e.message ?: "Not saved") }
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Text("Comments", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink)
+        if (comments.isEmpty()) EmptyState("comment", "No comment yet. Tap a comment button on a heading or an item.")
+        for (m in comments) {
             HorizontalDivider(color = c.line2)
-            Row(Modifier.fillMaxWidth().background(c.chrome).navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (model.unsent == 1) "1 unsent mark" else "${model.unsent} unsent marks", Modifier.weight(1f), fontSize = Type.body, color = c.attn, fontWeight = FontWeight.Medium)
-                Button(onClick = { model.command("send") }, enabled = !model.offline, modifier = Modifier.heightIn(min = 48.dp)) { Text("Send") }
+            Column(Modifier.fillMaxWidth().clickable { jump(m) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(listOfNotNull(m.author.name.ifEmpty { m.author.kind }, m.page, m.target, ago(m.created_at), if (m.sent_at == null && m.author.kind == "owner") "not sent" else null, if (m.resolved_at != null) "resolved" else null).joinToString(" · "), fontSize = Type.tiny, color = c.ink3)
+                m.quote?.let { Text("“${it.take(160)}”", fontSize = Type.small, color = c.ink3) }
+                Text(m.text ?: "", fontSize = Type.body, color = c.ink)
+                for (r in replies[m.id].orEmpty()) Column(Modifier.padding(start = 12.dp)) {
+                    Text("${r.author.name.ifEmpty { r.author.kind }} · ${ago(r.created_at)}", fontSize = Type.tiny, color = c.ink3)
+                    Text(r.text ?: "", fontSize = Type.small, color = c.ink2)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallButton(null, "Reply") { replying = m }
+                    SmallButton(null, if (m.resolved_at == null) "Resolve" else "Reopen") {
+                        Graph.scope.launch { run("folio.resolve", params + ("id" to m.id.toLong().toString()), if (m.resolved_at == null) buildJsonObject {} else buildJsonObject { put("open", true) }) }
+                    }
+                    if (m.sent_at == null && m.author.kind == "owner") SmallButton("trash", "Delete") { Graph.scope.launch { run("folio.unmark", params + ("id" to m.id.toLong().toString()), null) } }
+                }
             }
         }
+    }
+    replying?.let { m ->
+        CommentDialog(m.text, { replying = null }) { text -> Graph.scope.launch { run("folio.reply", params + ("id" to m.id.toLong().toString()), buildJsonObject { put("text", text) }) } }
+    }
+}
+
+/** Send feedback (the web's Targets): a line of your own, then where: the folio's recipients, or a new chat with a bot. */
+@Composable
+private fun SendPanel(ws: String, slug: String, unsent: Int, done: () -> Unit) {
+    val c = LocalLp.current
+    val bots by Graph.repo.bots.collectAsStateWithLifecycle()
+    var note by remember { mutableStateOf("") }
+    var targets by remember { mutableStateOf<List<FolioTarget>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var newThread by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        try { targets = Graph.home.get("/api/folios/${enc(ws)}/${enc(slug)}/targets", ListSerializer(FolioTarget.serializer())) } catch (e: HomeException) { error = e.message }
+    }
+    fun send(body: JsonObject) {
+        busy = true
+        Graph.scope.launch {
+            try {
+                val input = buildJsonObject { body.forEach { (k, v) -> put(k, v) }; if (note.isNotBlank()) put("note", note.trim()) }
+                Graph.home.runAction("folio.send-feedback", mapOf("workspace" to ws, "slug" to slug), input)
+                Graph.toast("Feedback sent")
+                done()
+            } catch (e: HomeException) {
+                Graph.toast(if (e.uncertain) "No answer from Home: check the chat before sending again" else e.message ?: "Not sent")
+            } finally { busy = false }
+        }
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Send feedback", fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink)
+        Muted("Saved on Home. Nothing is sent until you choose where: ${if (unsent > 0) "$unsent mark${if (unsent == 1) "" else "s"}" else "nothing unsent yet"}.")
+        OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().heightIn(min = 64.dp), placeholder = { Text("A line of your own (optional)") })
+        if (targets == null && error == null) Muted("Loading recipients…")
+        error?.let { Text(it, fontSize = Type.small, color = c.danger) }
+        targets.orEmpty().forEachIndexed { i, t ->
+            TargetRow(t.label, t.detail, first = i == 0, enabled = !busy) {
+                send(buildJsonObject { put("kind", t.kind); t.bot_id?.let { put("bot_id", it) }; t.thread_id?.let { put("thread_id", it) }; t.session_id?.let { put("session_id", it) } })
+            }
+        }
+        if (!newThread) TargetRow("New chat…", "A bot, with the agents of this folio as context", first = false, enabled = !busy) { newThread = true }
+        else {
+            Muted("Start a new chat with:")
+            val mine = bots.filter { it.workspace_id == ws }
+            if (mine.isEmpty()) Muted("This workspace has no bot.")
+            for (b in mine) TargetRow(b.settings.name.ifBlank { b.slug }, "", first = false, enabled = !busy) { send(buildJsonObject { put("kind", "new_thread"); put("bot_id", b.id) }) }
+        }
+    }
+}
+
+@Composable
+private fun TargetRow(label: String, detail: String, first: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val c = LocalLp.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, if (first) c.teal else c.line2, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) Text(detail, fontSize = Type.small, color = c.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (first) LpIcon("send", size = 14.dp, color = c.tealInk)
     }
 }

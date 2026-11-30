@@ -48,6 +48,8 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
     private val _workspaceId = MutableStateFlow("")
     private val _refreshing = MutableStateFlow(false)
     private val _loaded = MutableStateFlow(false)
+    private val _stale = MutableStateFlow(true)
+    private val _ticks = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     val workspaces: StateFlow<List<Workspace>> = _workspaces
     val projects: StateFlow<List<Project>> = _projects
@@ -64,6 +66,10 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
     val refreshing: StateFlow<Boolean> = _refreshing
     /** Something was read, from the cache or from Home. */
     val loaded: StateFlow<Boolean> = _loaded
+    /** What the screens show was not confirmed by Home since this start or the last failed refresh (a saved copy). */
+    val stale: StateFlow<Boolean> = _stale
+    /** How many bus events each topic had: pages that read their own records refresh when their topic moves. */
+    val ticks: StateFlow<Map<String, Int>> = _ticks
 
     private var jobs: List<Job> = emptyList()
     private val pending = LinkedHashSet<String>()
@@ -96,14 +102,16 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
         }
     }
 
-    private suspend fun <T> fetch(key: String, path: String, serializer: KSerializer<T>, into: MutableStateFlow<T>) {
-        try {
+    private suspend fun <T> fetch(key: String, path: String, serializer: KSerializer<T>, into: MutableStateFlow<T>): Boolean {
+        return try {
             val value = home.get(path, serializer)
             into.value = value
             _loaded.value = true
             cache.write(key, serializer, value)
+            true
         } catch (_: HomeException) {
             // The connection state says why; the cached list stays readable.
+            false
         }
     }
 
@@ -119,7 +127,7 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
             "sessions" -> fetch("sessions", "/api/sessions", ListSerializer(Session.serializer()), _sessions)
             "bots" -> fetch("bots", "/api/bots", ListSerializer(Bot.serializer()), _bots)
             "channels" -> fetch("channels", "/api/channels", ListSerializer(Channel.serializer()), _channels)
-            "today" -> fetch("today", "/api/today", Today.serializer(), _today)
+            "today" -> if (fetch("today", "/api/today", Today.serializer(), _today)) _stale.value = false
             "threads" -> if (ws.isNotEmpty()) {
                 try {
                     val value = home.get("/api/chat-threads?workspace=$q&archived=0", ChatThreads.serializer()).threads
@@ -147,6 +155,7 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
     /** Reloads everything the screens show (pull to refresh, `resync`, coming back online). */
     suspend fun refresh() {
         _refreshing.value = true
+        _stale.value = true
         try {
             // The workspace first: two lists depend on it.
             refreshKey("workspaces")
@@ -179,6 +188,8 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
 
     /** What each topic means is web/src/lib/ws.ts. */
     private fun onEvent(ev: BusEvent) {
+        val root = ev.topic.substringBefore('/')
+        _ticks.value = _ticks.value + (root to ((_ticks.value[root] ?: 0) + 1))
         when {
             ev.topic == "today" -> invalidate("today")
             ev.topic == "sessions" -> if (ev.type == "updated") {
@@ -208,6 +219,8 @@ class Repository(private val home: HomeClient, private val stream: EventStream, 
         _channels.value = emptyList(); _today.value = Today(); _threads.value = emptyList(); _folios.value = emptyList()
         _workspaceId.value = ""
         _loaded.value = false
+        _stale.value = true
+        _ticks.value = emptyMap()
         cache.wipe()
     }
 
