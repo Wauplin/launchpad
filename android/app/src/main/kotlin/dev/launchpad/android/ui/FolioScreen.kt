@@ -185,15 +185,26 @@ fun FolioScreen(route: Route.FolioReader) {
         current?.let { FolioDoc.parse(it.text, outlineItems(it.outline.items), it.outline.front?.end?.toInt()) } ?: emptyList()
     }
     val list = rememberLazyListState()
-    // Reopens where the owner stopped: the heading at the top, kept per folio (an id survives new revs).
+    // Reopens where the owner stopped, once per opening: the heading at the top, kept per folio (an id survives new revs).
+    var restored by remember(key) { mutableStateOf(false) }
     LaunchedEffect(parts) {
+        if (restored || parts.isEmpty()) return@LaunchedEffect
+        restored = true
         val anchor = if (page == saved.page || saved.page == null) saved.anchor else null
         val i = anchor?.let { a -> parts.indexOfFirst { it is Part.Heading && it.id == a } } ?: -1
-        if (i >= 0) list.scrollToItem(i + 1)
+        if (i >= 0) list.scrollToItem(i)
+    }
+    // A comment to jump to once its page is shown.
+    var jumpTo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(parts, jumpTo) {
+        val target = jumpTo ?: return@LaunchedEffect
+        val i = parts.indexOfFirst { p -> targetOf(p) == target }
+        jumpTo = null
+        if (i >= 0) list.animateScrollToItem(i)
     }
     LaunchedEffect(parts, list) {
         snapshotFlow { list.firstVisibleItemIndex }.distinctUntilChanged().collect { first ->
-            val heading = parts.take((first).coerceAtLeast(0)).lastOrNull { it is Part.Heading } as? Part.Heading
+            val heading = parts.take(first.coerceAtLeast(0) + 1).lastOrNull { it is Part.Heading } as? Part.Heading
             if (current != null) FolioCache.setPosition(ws, slug, FolioPosition(current.path, heading?.id, rev))
         }
     }
@@ -259,11 +270,7 @@ fun FolioScreen(route: Route.FolioReader) {
         CommentsPanel(d, ws, slug, reload) { m ->
             comments = false
             m.page?.let { page = it }
-            scope.launch {
-                kotlinx.coroutines.delay(50)
-                val i = parts.indexOfFirst { p -> targetOf(p) == m.target }
-                if (i >= 0) list.animateScrollToItem(i)
-            }
+            jumpTo = m.target
         }
     }
     if (sending && d != null) ModalBottomSheet(onDismissRequest = { sending = false }, containerColor = c.paper) {
@@ -406,7 +413,7 @@ private fun FenceView(part: Part.Fence, ctx: FolioCtx) {
             "steps" -> Steps(y["items"].list().mapIndexed { i, it -> "${i + 1}" to (it["title"].s() + it["text"].s().let { t -> if (t.isNotEmpty()) "\n$t" else "" }) })
             "checklist" -> Checklist(y, ctx)
             "metrics" -> Metrics(y)
-            "table" -> Grid(y["columns"].list().map { it.s() }, y["rows"].list().map { r -> r.list().map { it.s() } }, y["caption"].s().ifEmpty { null })
+            "table" -> TableView(y, ctx)
             "prompt" -> PromptBlock(y)
             "sketch" -> SketchView(y, ctx)
             "chart" -> ChartView(y, ctx)
@@ -618,6 +625,23 @@ private fun MermaidView(body: String, ctx: FolioCtx) {
     }
 }
 
+/** A CSV file of the folio (a table's or a chart's `src`), at the rev shown, as rows of cells. */
+private suspend fun csvOf(ctx: FolioCtx, src: String): List<List<String>>? =
+    runCatching { Graph.home.raw("GET", "/api/folios/${enc(ctx.ws)}/${enc(ctx.slug)}/file?path=${enc(src)}&rev=${ctx.rev}") }.getOrNull()?.takeIf { it.status < 400 }
+        ?.let { r -> String(r.bytes).lines().filter { it.isNotBlank() }.map { it.split(',').map { s -> s.trim().trim('"') } } }
+
+/** A table: its rows, or a CSV file of the folio (`src`, first line the columns). */
+@Composable
+private fun TableView(y: Any?, ctx: FolioCtx) {
+    var columns by remember(y) { mutableStateOf(y["columns"].list().map { it.s() }) }
+    var rows by remember(y) { mutableStateOf(y["rows"].list().map { r -> r.list().map { it.s() } }) }
+    val src = y["src"].s()
+    if (src.isNotEmpty()) LaunchedEffect(src, ctx.rev) {
+        csvOf(ctx, src)?.let { lines -> if (lines.isNotEmpty()) { if (columns.isEmpty()) columns = lines.first(); rows = lines.drop(1) } }
+    }
+    Grid(columns, rows, y["caption"].s().ifEmpty { null })
+}
+
 // ------------------------------------------------------------------------------------------------ charts
 
 /** Bar and line charts drawn natively (rows, or a CSV file of the folio: `csv: data/x.csv`). */
@@ -626,12 +650,9 @@ private fun ChartView(y: Any?, ctx: FolioCtx) {
     val c = LocalLp.current
     var columns by remember(y) { mutableStateOf(y["columns"].list().map { it.s() }) }
     var rows by remember(y) { mutableStateOf(y["rows"].list().map { r -> r.list() }) }
-    val csv = y["csv"].s().ifEmpty { y["data"].s() }
-    if (csv.endsWith(".csv")) LaunchedEffect(csv) {
-        runCatching { Graph.home.raw("GET", "/api/folios/${enc(ctx.ws)}/${enc(ctx.slug)}/file?path=${enc(csv)}") }.getOrNull()?.takeIf { it.status < 400 }?.let { r ->
-            val lines = String(r.bytes).lines().filter { it.isNotBlank() }.map { it.split(',').map { s -> s.trim().trim('"') } }
-            if (lines.isNotEmpty()) { columns = lines.first(); rows = lines.drop(1) }
-        }
+    val src = y["src"].s()
+    if (src.isNotEmpty()) LaunchedEffect(src, ctx.rev) {
+        csvOf(ctx, src)?.let { lines -> if (lines.isNotEmpty()) { columns = lines.first(); rows = lines.drop(1) } }
     }
     val series = columns.drop(1)
     val palette = listOf(c.teal, c.work, c.attn, c.danger, c.ok, c.ink3)
@@ -749,7 +770,10 @@ private fun SketchView(y: Any?, ctx: FolioCtx) {
                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?) = true
                     }
                 }
-            }, update = { it.loadDataWithBaseURL(null, doc, "text/html", "utf-8", null) }, modifier = Modifier.fillMaxSize())
+            }, update = { view ->
+                // Only a new document reloads the sketch (a mark elsewhere must not reset it).
+                if (view.tag != doc) { view.tag = doc; view.loadDataWithBaseURL(null, doc, "text/html", "utf-8", null) }
+            }, modifier = Modifier.fillMaxSize())
         }
     }
 }

@@ -81,7 +81,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Web | Android | Status |
 | --- | --- | --- |
 | Prompt with draft kept, attachments | `LaunchComposer` (draft `composer-<ws>`) | Native |
-| Folder, When done, Profile, Permissions, Model, Effort, presets | `LaunchComposer` | Partial: Model and Effort are free text (no model list), no Provider |
+| Folder, When done (Keep, Local PR, Merge, Draft PR, Open PR, Read-only), Profile, Permissions, Model, Effort, presets | `LaunchComposer` | Partial: Model and Effort are free text (no model list), no Provider |
 | Run in / From (branch, worktree, Local PR, PR), Into, Runner, Tools, Cost limit, context (refs, files, traces, topics, folios, skills) | — | ↗ Browser (More ↗) |
 | Paid usage | Always off | Native (never remembered) |
 | Launch now | `POST /api/sessions` with an idempotency key, never repeated after an uncertain answer | Native |
@@ -91,11 +91,11 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 
 | Web place | Android | Status |
 | --- | --- | --- |
-| Schedules (failed count) | `SchedulesScreen`: Routines (Run now, Pause/Resume), Launches (Start now, Cancel), Oracles (Run, Pause/Resume) | Partial: routine, launch and oracle editors, history and versions ↗ Browser |
+| Schedules (failed count) | `SchedulesScreen`: Routines (Run now, Pause/Resume), Launches (Start now, Cancel), Oracles (Test now, Pause/Resume) | Partial: routine, launch and oracle editors, history and versions ↗ Browser |
 | Folders | `FoldersScreen`, `FolderScreen` (details, its agents, Launch here) | Partial: Add folder, folder settings and Files ↗ Browser |
-| Folios (unsent count) | `FoliosScreen` (Active, Archived) | Partial: Shared tab ↗ Browser |
+| Folios (unsent count) | `FoliosScreen` (Active, Archived through `?archived=true`) | Partial: Shared tab ↗ Browser |
 | Topics | `TopicsScreen` (New topic), `TopicScreen` (sessions, Rename, Delete) | Native |
-| Knowledge (new count) | `KnowledgeScreen` (notes, marks seen), `KnowledgeNoteScreen` (Markdown, `[[links]]`) | Partial: editing, history, search, memories ↗ Browser |
+| Knowledge (new count) | `KnowledgeScreen` (notes, Mark seen up to the newest change), `KnowledgeNoteScreen` (Markdown, `[[links]]`) | Partial: editing, history, search, memories ↗ Browser |
 | Terminals (Home only) | `TerminalsScreen`: list, Close; typing ↗ | Partial: terminal input and streaming ↗ Browser (D-TERM) |
 | Go to a link or ID | `GoToDialog` → `/api/refs/resolve` | Native |
 | Settings | `SettingsScreen`: Appearance (device-local theme), This phone (notifications, updates, sign out) | Partial: Workspace, Presets, GitHub, Profiles, Usage, Runners, Credentials, Slack, Connections and Devices ↗ Browser (Devices is closed to device clients by Home) |
@@ -108,8 +108,8 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Pages (front matter `pages:`), page links `jobs.md#id`, links to other folios | `FolioScreen` page chips, `LocalLinkHandler` | Native |
 | Markdown, images from the folio (`raw`) | `Markdown` with `LocalImageBase` | Native |
 | Containers callout, hero, cards, columns, tabs, details, scope | `ContainerView` | Native |
-| Typed blocks roadmap, findings, decision, options, decisions, status, timeline, steps, checklist, metrics, table, prompt, sources | `FenceView` (YAML through snakeyaml-engine) | Native |
-| Chart (bar, line; rows or CSV) | `ChartView` (Canvas) | Partial: bar and line only |
+| Tables read their CSV `src` too. Typed blocks roadmap, findings, decision, options, decisions, status, timeline, steps, checklist, metrics, table, prompt, sources | `FenceView` (YAML through snakeyaml-engine) | Native |
+| Chart (bar, line; rows or a CSV `src`) | `ChartView` (Canvas) | Partial: bar and line only |
 | Mermaid | Source and "See the diagram ↗" | ↗ Browser (D-MERMAID) |
 | Sketch (HTML in a sandboxed frame, kit classes, data API) | `SketchView`: sandboxed WebView, the kit and theme, no network, no bridge; `folio.data` refuses | Partial (D-SKETCH) |
 | Marks: verdicts (Do, Later, Won't, Discuss), choices, ticks, comments with quote | `VerdictRow`, `Decision`, `Checklist`, `CommentDialog` (`folio.mark`) | Partial: comments target headings, blocks and items, not a selected text range |

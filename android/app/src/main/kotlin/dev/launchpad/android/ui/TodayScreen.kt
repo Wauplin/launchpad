@@ -95,7 +95,9 @@ fun TodayScreen() {
         val rows = if (view == "done") done else items
         val i = rows.indexOfFirst { it.id == id }
         // Headings come before rows under All: scroll near it.
-        if (i >= 0) { list.scrollToItem(i); nav.card = null }
+        if (i >= 0) list.scrollToItem(i)
+        // Found, or Home's fresh list does not have it (handled or gone): the link is done.
+        if (i >= 0 || !repo.stale.value) nav.card = null
     }
 
     Column(Modifier.fillMaxSize()) {

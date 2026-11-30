@@ -80,18 +80,20 @@ class Navigator {
     /** The workspace sheet. */
     var workspaces by mutableStateOf(false)
     private var lastChat: Route? = null
+    private var lastChatWorkspace = ""
 
     val top: Route? get() = stack.lastOrNull()
 
     fun open(route: Route) {
-        if (route is Route.Conversation || route is Route.ChannelChat) lastChat = route
+        if (route is Route.Conversation || route is Route.ChannelChat) { lastChat = route; lastChatWorkspace = Graph.repo.workspaceId.value }
         if (stack.lastOrNull() != route) stack.add(route)
     }
 
     /** A tab tap. True when it did something. */
     fun select(t: Tab) {
         if (t == Tab.Chats && tab == Tab.Chats && stack.isEmpty()) {
-            lastChat?.let { open(it); return }
+            // Only a chat of the workspace shown (the web checks the same).
+            lastChat?.takeIf { lastChatWorkspace == Graph.repo.workspaceId.value }?.let { open(it); return }
         }
         tab = t
         stack.clear()

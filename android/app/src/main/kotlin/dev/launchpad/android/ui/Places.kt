@@ -185,8 +185,11 @@ fun MoreScreen() {
 fun FoliosScreen() {
     val c = LocalLp.current
     val folios by Graph.repo.folios.collectAsStateWithLifecycle()
+    val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
     var archived by rememberSaveable { mutableStateOf(false) }
-    val shown = remember(folios, archived) { folios.filter { (it.archived_at != null) == archived }.sortedByDescending { it.updated_at } }
+    // Home lists archived folios apart (`?archived=true`); the shared list holds the active ones.
+    val old = if (archived) rememberRead("folios-archived-$workspace", "/api/folios/${enc(workspace)}?archived=true", ListSerializer(dev.launchpad.android.gen.Folio.serializer()), "folios").value.orEmpty() else emptyList()
+    val shown = remember(folios, old, archived) { (if (archived) old else folios.filter { it.archived_at == null }).sortedByDescending { it.updated_at } }
     Page("Folios") {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -220,8 +223,10 @@ fun SchedulesScreen() {
     var tab by rememberSaveable { mutableStateOf("routines") }
     val crons = rememberRead("crons", "/api/launch/crons", ListSerializer(CronAgent.serializer()), "crons")
     val launches = rememberRead("schedules", "/api/launch/schedules", ListSerializer(ScheduledLaunch.serializer()), "schedules")
-    val oracles = rememberRead("oracles-$workspace", "/api/oracles/${enc(workspace)}", ListSerializer(Oracle.serializer()), "oracles")
+    val oracles = rememberRead("oracles-$workspace", "/api/oracles/${enc(workspace)}", ListSerializer(OracleItem.serializer()), "oracles")
     val mineBots = bots.filter { it.workspace_id == workspace }.map { it.id }.toSet()
+    val today by Graph.repo.today.collectAsStateWithLifecycle()
+    val failing = remember(today, workspace) { dev.launchpad.android.data.todayOf(today, workspace).filter { it.kind == "routine" }.map { it.record }.toSet() }
     Page("Schedules", actions = { TextButton(onClick = { openInBrowser(context, "/schedules?tab=$tab&ws=$workspace") }) { Text("↗", fontSize = Type.title) } }) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -235,10 +240,11 @@ fun SchedulesScreen() {
                 val list = crons.value.orEmpty().filter { it.spec.workspace_id == workspace || (it.bot_id != null && it.bot_id in mineBots) }
                 if (crons.value != null && list.isEmpty()) item { EmptyState("clock", "No routine in this workspace.") }
                 items(list, key = { it.id }) { r ->
-                    val failed = r.last_outcome == "failed" || r.last_outcome == "error"
+                    // A failed last run is a Today item of kind routine on Home's side (its record is the routine).
+                    val failed = failing.contains(r.id)
                     RecordRow(
                         "clock", r.title.ifBlank { r.spec.text.lineSequence().firstOrNull() ?: "Routine" },
-                        listOfNotNull(r.schedule.takeIf { it.isNotBlank() }, r.next_run_at?.let { "next ${when_(it)}" }, r.last_outcome?.let { "last: $it" }).joinToString(" · "),
+                        listOfNotNull(r.schedule.takeIf { it.isNotBlank() }, r.next_run_at?.let { "next ${when_(it)}" }, r.last_outcome?.takeIf { it.isNotBlank() }).joinToString(" · "),
                         if (r.paused) "Paused" else if (failed) "Failed" else "", attn = failed,
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
@@ -263,12 +269,13 @@ fun SchedulesScreen() {
             }
             else -> {
                 item { ReadState(oracles, "oracles") }
-                val list = oracles.value.orEmpty()
+                val list = oracles.value.orEmpty().map { it.oracle }
                 if (oracles.value != null && list.isEmpty()) item { EmptyState("eye", "No oracle in this workspace.") }
                 items(list, key = { it.slug }) { o ->
                     RecordRow("eye", o.meta?.title?.takeIf { it.isNotBlank() } ?: o.slug, o.meta?.description ?: "", if (o.paused) "Paused" else if (o.problems.isNotEmpty()) "Broken" else "", attn = o.problems.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                            if (o.problems.isEmpty()) SmallButton("play", "Run") { Graph.scope.launch { Sends.action("oracle.run", mapOf("workspace" to workspace, "slug" to o.slug), buildJsonObject {}, done = "Ran") } }
+                            // The web's Test now: runs it again with the parameters of its last evaluation.
+                            if (o.problems.isEmpty()) SmallButton("play", "Test now") { Graph.scope.launch { if (Sends.action("oracle.test", mapOf("workspace" to workspace, "slug" to o.slug), buildJsonObject {}, done = "Tested")) oracles.reload() } }
                             SmallButton(null, if (o.paused) "Resume" else "Pause") { Graph.scope.launch { Sends.action(if (o.paused) "oracle.resume" else "oracle.pause", mapOf("workspace" to workspace, "slug" to o.slug)); oracles.reload() } }
                         }
                     }
@@ -398,6 +405,10 @@ fun NameDialog(title: String, initial: String, confirm: String, onClose: () -> U
 
 // ------------------------------------------------------------------------------------------------ Knowledge
 
+/** One row of `GET /api/oracles/{ws}` (`oracle_views::ListItem`): the oracle and its last outcomes. */
+@kotlinx.serialization.Serializable
+private data class OracleItem(val oracle: Oracle = Oracle())
+
 @kotlinx.serialization.Serializable
 private data class KbNotes(val workspace_id: String = "", val version: Double = 0.0, val files: List<Entry> = emptyList(), val seen: Double = 0.0)
 
@@ -407,11 +418,21 @@ fun KnowledgeScreen() {
     val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val notes = rememberRead("kb-$workspace", "/api/knowledge/${enc(workspace)}", KbNotes.serializer(), "kb")
-    LaunchedEffect(notes.value?.version) {
-        // Opening Knowledge marks its changes seen, like the web page.
-        if (notes.value != null && !notes.stale) runCatching { Graph.home.write("POST", "/api/knowledge/${enc(workspace)}/seen") }
-    }
-    Page("Knowledge", actions = { TextButton(onClick = { openInBrowser(context, "/knowledge?ws=$workspace") }) { Text("↗", fontSize = Type.title) } }) {
+    val unseen = rememberRead("knowledge-unseen", "/api/knowledge/unseen", MapSerializer(String.serializer(), Int.serializer()), "kb")
+    val newCount = unseen.value?.get(workspace) ?: 0
+    Page("Knowledge", actions = {
+        // The web's Mark seen: up to the newest change (`{change}`), which clears More's count.
+        if (newCount > 0) SmallButton("check", "Mark $newCount seen") {
+            Graph.scope.launch {
+                try {
+                    val changes = (Graph.home.getJson("/api/knowledge/${enc(workspace)}/changes") as? kotlinx.serialization.json.JsonObject)?.get("changes") as? kotlinx.serialization.json.JsonArray
+                    val newest = (changes?.firstOrNull() as? kotlinx.serialization.json.JsonObject)?.get("id")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() }
+                    if (newest != null) { Graph.home.write("POST", "/api/knowledge/${enc(workspace)}/seen", buildJsonObject { put("change", newest) }); unseen.reload() }
+                } catch (e: HomeException) { Graph.toast(e.message ?: "Not saved") }
+            }
+        }
+        TextButton(onClick = { openInBrowser(context, "/knowledge?ws=$workspace") }) { Text("↗", fontSize = Type.title) }
+    }) {
         item { ReadState(notes, "the knowledge base") }
         val files = notes.value?.files.orEmpty().filter { it.path.endsWith(".md") }.sortedWith(compareBy<Entry> { it.path != "INDEX.md" }.thenBy { it.path })
         if (notes.value != null && files.isEmpty()) item { EmptyState("book", "No note yet.") }
@@ -517,7 +538,8 @@ fun SetupScreen() {
     Page("Setup", actions = { TextButton(onClick = { openInBrowser(context, "/setup") }) { Text("↗", fontSize = Type.title) } }) {
         item { ReadState(list, "the checklist") }
         items(list.value?.items.orEmpty(), key = { it.id }) { s ->
-            RecordRow(if (s.state == "done") "check" else "info", s.title, s.why, s.state, attn = s.state != "done" && s.importance == "required", onClick = { openInBrowser(context, "/setup") })
+            val done = s.state == "ready" || s.state == "unverified"
+            RecordRow(if (done) "check" else "info", s.title, s.why, s.state, attn = !done && s.importance == "required", onClick = { openInBrowser(context, "/setup") })
         }
     }
 }

@@ -65,7 +65,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** The choices of When done for a new worktree (web/src/features/launch/worktreeChoices.ts). */
-val WHEN_DONE = listOf("keep" to "Keep the branch", "local_pr" to "Local PR", "merge" to "Merge into its base", "read_only" to "Read-only")
+val WHEN_DONE = listOf("keep" to "Keep the branch", "local_pr" to "Local PR", "merge" to "Merge into its base", "draft_pr" to "Draft PR on GitHub", "open_pr" to "Open PR on GitHub", "read_only" to "Read-only")
 val PERMISSIONS = listOf("yolo" to "Full access", "auto" to "Auto", "approvals" to "Ask for approvals")
 
 /** Profiles (`GET /api/config`) and agent presets (`GET /api/settings/shared`), cached for the next start. */

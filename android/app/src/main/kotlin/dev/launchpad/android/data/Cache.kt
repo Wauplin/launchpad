@@ -23,7 +23,12 @@ class Cache(context: Context) {
     fun scope(origin: String, account: String) {
         if (origin.isEmpty()) return
         val next = File(root, scopeName(origin, account)).apply { mkdirs() }
-        root.listFiles()?.filter { it.isFile }?.forEach { it.renameTo(File(next, it.name)) }
+        // Once: the flat files of the app before scopes (its drafts). Later, nothing is ever written at the root.
+        val migrated = File(root, ".scoped")
+        if (!migrated.exists()) {
+            root.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.forEach { it.renameTo(File(next, it.name)) }
+            runCatching { migrated.createNewFile() }
+        }
         dir = next
     }
 
@@ -37,6 +42,8 @@ class Cache(context: Context) {
     fun readText(key: String): String? = runCatching { file(key).readText() }.getOrNull()
 
     suspend fun writeText(key: String, text: String) = withContext(Dispatchers.IO) {
+        // Not linked (signed out, or a fetch that ends after sign-out): nothing is kept.
+        if (dir == root) return@withContext
         runCatching {
             val target = file(key)
             val tmp = File(target.parentFile, target.name + ".tmp")
@@ -56,8 +63,8 @@ class Cache(context: Context) {
 
     /** Sign out or a removed device: every Home's folder goes. */
     suspend fun wipe() = withContext(Dispatchers.IO) {
-        root.listFiles()?.forEach { it.deleteRecursively() }
         dir = root
+        root.listFiles()?.filter { it.name != ".scoped" }?.forEach { it.deleteRecursively() }
         Unit
     }
 
