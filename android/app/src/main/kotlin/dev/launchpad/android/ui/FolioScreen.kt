@@ -94,12 +94,20 @@ import kotlinx.serialization.json.put
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 import java.io.ByteArrayInputStream
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import dev.launchpad.android.data.Quote
+import dev.launchpad.android.data.sketchPrefix
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
 
 // The native folio reader (web/src/features/folios/FolioReader.tsx and render.tsx): pages, Markdown, the typed
 // blocks of the catalog, marks (verdicts, choices, ticks), comments with replies, Send feedback and the reading
-// position. Charts are drawn natively; Mermaid shows its source with ↗; sketches run in a sandboxed WebView with no
-// network and no data API (android/PARITY.md, decision D-SKETCH).
+// position, comments on selected text, Ask and Problems (FolioExtras.kt). Charts are drawn natively; Mermaid with the
+// website's Mermaid in a sandboxed WebView; sketches run in a sandboxed WebView with no network whose only way out
+// is the data API of their own key prefix (android/PARITY.md, decision D-SKETCH).
 
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -125,7 +133,13 @@ private fun outlineItems(items: List<kotlinx.serialization.json.JsonElement>): L
 }
 
 /** What a page of the reader needs from its folio: marks by target, and how to make one. */
-private class FolioCtx(val ws: String, val slug: String, val page: String, val rev: Int, val marks: List<FolioMark>, val write: (FolioMarkInput) -> Unit, val comment: (String, String?) -> Unit) {
+private class FolioCtx(
+    val ws: String, val slug: String, val page: String, val rev: Int, val marks: List<FolioMark>, val write: (FolioMarkInput) -> Unit, val comment: (String, String?) -> Unit,
+    /** Long-press on a Markdown part: its text and the target a comment on a quote of it hangs on. */
+    val select: (String, String?) -> Unit = { _, _ -> },
+    /** The target of each Markdown part: the closest block id, else the heading before it. */
+    val sectionOf: Map<Part, String?> = emptyMap(),
+) {
     /** The owner's current verdict, choice or tick on a target. */
     fun value(kind: String, target: String): String? = marks.filter { it.kind == kind && it.target == target && it.author.kind == "owner" }.maxByOrNull { it.updated_at }?.value
     fun comments(target: String): Int = marks.count { it.kind == "comment" && it.target == target && it.resolved_at == null }
@@ -152,6 +166,11 @@ fun FolioScreen(route: Route.FolioReader) {
     var sending by remember { mutableStateOf(false) }
     var commenting by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var menu by remember { mutableStateOf(false) }
+    // Selected text (long-press on a paragraph), a comment on a quote of it, Ask and Problems.
+    var selecting by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var quoting by remember { mutableStateOf<Pair<String?, Quote>?>(null) }
+    var asking by remember { mutableStateOf<Pair<String?, String?>?>(null) }
+    var problems by remember { mutableStateOf(false) }
 
     LaunchedEffect(key, nonce, ticks["folios"]) {
         try {
@@ -178,11 +197,11 @@ fun FolioScreen(route: Route.FolioReader) {
             }
         }
     }
-    val ctx = remember(d, current?.path) {
-        FolioCtx(ws, slug, current?.path ?: "index.md", rev, d?.marks.orEmpty(), ::write) { target, quote -> commenting = target to quote }
-    }
     val parts = remember(current?.path, current?.text, rev) {
         current?.let { FolioDoc.parse(it.text, outlineItems(it.outline.items), it.outline.front?.end?.toInt()) } ?: emptyList()
+    }
+    val ctx = remember(d, current?.path, parts) {
+        FolioCtx(ws, slug, current?.path ?: "index.md", rev, d?.marks.orEmpty(), ::write, { target, quote -> commenting = target to quote }, { text, target -> selecting = text to target }, sectionsOf(parts))
     }
     val list = rememberLazyListState()
     // Reopens where the owner stopped, once per opening: the heading at the top, kept per folio (an id survives new revs).
@@ -218,6 +237,9 @@ fun FolioScreen(route: Route.FolioReader) {
             Box {
                 IconAction("more", "Actions", { menu = true })
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Ask") }, onClick = { menu = false; asking = null to null })
+                    if (d?.problems?.isNotEmpty() == true) DropdownMenuItem(text = { Text("Problems (${d.problems.size})") }, onClick = { menu = false; problems = true })
+                    DropdownMenuItem(text = { Text("Launch") }, onClick = { menu = false; Graph.nav.open(Route.Composer(text = "Folio: /folios/$slug" + (current?.path?.let { "?page=$it" } ?: ""))) })
                     DropdownMenuItem(text = { Text("Refresh") }, onClick = { menu = false; reload() })
                     DropdownMenuItem(text = { Text("Versions, share, archive ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, ws)) })
                 }
@@ -276,6 +298,59 @@ fun FolioScreen(route: Route.FolioReader) {
     if (sending && d != null) ModalBottomSheet(onDismissRequest = { sending = false }, containerColor = c.paper) {
         SendPanel(ws, slug, unsent) { sending = false; reload() }
     }
+    selecting?.let { (text, target) ->
+        ModalBottomSheet(onDismissRequest = { selecting = null }, containerColor = c.paper) {
+            SelectTextPanel(text, onComment = { q -> selecting = null; quoting = target to q }, onAsk = { q -> selecting = null; asking = target to q.quote })
+        }
+    }
+    quoting?.let { (target, q) ->
+        ModalBottomSheet(onDismissRequest = { quoting = null }, containerColor = c.paper) {
+            CommentEditor(target, q.quote, onCancel = { quoting = null }) { text ->
+                quoting = null
+                write(FolioMarkInput(kind = "comment", page = ctx.page, target = target?.takeIf { it.isNotEmpty() }, quote = q.quote, prefix = q.prefix, suffix = q.suffix, text = text))
+            }
+        }
+    }
+    asking?.let { (section, quote) ->
+        if (d != null) ModalBottomSheet(onDismissRequest = { asking = null }, containerColor = c.paper) {
+            AskPanel(ws, slug, d.folio.title, rev, current?.path, section, quote) { asking = null }
+        }
+    }
+    if (problems && d != null) ModalBottomSheet(onDismissRequest = { problems = false }, containerColor = c.paper) {
+        ProblemsPanel(d, ws, slug) { problems = false }
+    }
+}
+
+/** The target of every Markdown part of a page: the closest block id around it, else the last heading before it. */
+private fun sectionsOf(parts: List<Part>): Map<Part, String?> {
+    val out = java.util.IdentityHashMap<Part, String?>()
+    var heading: String? = null
+    fun walk(list: List<Part>, block: String?) {
+        for (p in list) when (p) {
+            is Part.Heading -> heading = p.id.ifEmpty { heading }
+            is Part.Markdown -> out[p] = block ?: heading
+            is Part.Container -> walk(p.parts, p.attrs["id"] ?: block)
+            is Part.Fence -> {}
+        }
+    }
+    walk(parts, null)
+    return out
+}
+
+/** A long press that leaves taps (links) and scrolls alone. */
+private fun Modifier.onLongPress(action: () -> Unit): Modifier = pointerInput(action) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var ended = false
+        val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                val ch = e.changes.firstOrNull { it.id == down.id } ?: break
+                if (!ch.pressed || (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) { ended = true; break }
+            }
+        }
+        if (held == null && !ended) action()
+    }
 }
 
 /** The id a part's marks hang on. */
@@ -317,7 +392,7 @@ private fun CommentButton(ctx: FolioCtx, target: String, quote: String? = null) 
 private fun PartView(part: Part, ctx: FolioCtx) {
     val c = LocalLp.current
     when (part) {
-        is Part.Markdown -> Markdown(part.text)
+        is Part.Markdown -> Box(Modifier.onLongPress { ctx.select(plainText(part.text), ctx.sectionOf[part]) }) { Markdown(part.text) }
         is Part.Heading -> Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 part.text, Modifier.weight(1f).padding(top = if (part.level <= 2) 8.dp else 4.dp).semantics { heading() },
@@ -400,7 +475,7 @@ private fun ContainerView(part: Part.Container, ctx: FolioCtx) {
 private fun FenceView(part: Part.Fence, ctx: FolioCtx) {
     val y = if (part.lang in TYPED) yamlOf(part.body) else null
     when {
-        part.lang == "mermaid" -> MermaidView(part.body, ctx)
+        part.lang == "mermaid" -> MermaidDiagram(part.body)
         part.lang !in TYPED || y == null -> CodeBlock(part.body)
         else -> when (part.lang) {
             "roadmap" -> Roadmap(y, ctx)
@@ -615,16 +690,6 @@ private fun PromptBlock(y: Any?) {
     }
 }
 
-/** Mermaid stays a scope decision (D-MERMAID): its source, and the drawn diagram in the browser. */
-@Composable
-private fun MermaidView(body: String, ctx: FolioCtx) {
-    val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        CodeBlock(body.trimEnd())
-        TextButton(onClick = { openInBrowser(context, "/folios/${enc(ctx.slug)}?page=${enc(ctx.page)}&ws=${enc(ctx.ws)}") }) { Text("See the diagram ↗", fontSize = Type.small) }
-    }
-}
-
 /** A CSV file of the folio (a table's or a chart's `src`), at the rev shown, as rows of cells. */
 private suspend fun csvOf(ctx: FolioCtx, src: String): List<List<String>>? =
     runCatching { Graph.home.raw("GET", "/api/folios/${enc(ctx.ws)}/${enc(ctx.slug)}/file?path=${enc(src)}&rev=${ctx.rev}") }.getOrNull()?.takeIf { it.status < 400 }
@@ -722,21 +787,22 @@ input,textarea,select{font:inherit;color:inherit;background:var(--color-paper);b
 
 private fun hex(c: Color) = "#%06x".format(c.value.toLong().shr(32).toInt() and 0xFFFFFF)
 
-/** The sketch document: the CSP, the theme's values, the kit, a `folio.data` that refuses (no data API on the phone), then the sketch. */
-private fun sketchDoc(html: String, c: LpColors): String {
+/** The sketch document: the CSP, the theme's values, the kit, `folio.data` over the app's bridge (its prefix only), then the sketch. */
+private fun sketchDoc(html: String, c: LpColors, prefix: String): String {
     val vars = listOf("paper" to c.paper, "chrome" to c.chrome, "sunk" to c.sunk, "ink" to c.ink, "ink-2" to c.ink2, "ink-3" to c.ink3, "line" to c.line, "line-2" to c.line2, "teal" to c.teal, "teal-ink" to c.tealInk, "teal-soft" to c.tealSoft, "attn" to c.attn, "attn-soft" to c.attnSoft, "danger" to c.danger)
         .joinToString(";") { (k, v) -> "--color-$k:${hex(v)}" } + ";--font-ui:system-ui,sans-serif;--font-mono:monospace"
-    val data = "<script>window.folio={data:{get:function(){return Promise.reject(new Error('Not on the phone'))},set:function(){return Promise.reject(new Error('Not on the phone'))},delete:function(){return Promise.reject(new Error('Not on the phone'))},list:function(){return Promise.resolve([])}}};</script>"
+    val data = sketchBridgeScript(prefix)
     val head = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"$SKETCH_CSP\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>:root{$vars}$SKETCH_KIT</style>$data"
     return if (Regex("<html[\\s>]", RegexOption.IGNORE_CASE).containsMatchIn(html)) "<!doctype html>$head${html.replace(Regex("<!doctype[^>]*>", RegexOption.IGNORE_CASE), "")}"
     else "<!doctype html><html><head>$head</head><body>$html</body></html>"
 }
 
 /**
- * A sketch (D-SKETCH): its HTML in a WebView that loads nothing from the network (every request is refused), has no
- * file or content access and no bridge to the app; `folio.data` answers that it is not available on the phone.
+ * A sketch (D-SKETCH): its HTML in a WebView that loads nothing from the network (every request is refused) and has
+ * no file or content access. Its only bridge to the app is `folio.data` (SketchBridge): the folio's data API, for the
+ * keys of the sketch's own prefix, checked like the web reader does.
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 private fun SketchView(y: Any?, ctx: FolioCtx) {
     val c = LocalLp.current
@@ -752,7 +818,8 @@ private fun SketchView(y: Any?, ctx: FolioCtx) {
             Text(y["title"].s().ifEmpty { "Sketch" }, Modifier.weight(1f), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink)
             if (id.isNotEmpty()) CommentButton(ctx, id, y["title"].s())
         }
-        val doc = html?.let { sketchDoc(it, c) }
+        val prefix = sketchPrefix(y["data"]?.s(), src.ifEmpty { null }, id.ifEmpty { null })
+        val doc = html?.let { sketchDoc(it, c, prefix) }
         Box(Modifier.fillMaxWidth().height(if (phone) 480.dp else 320.dp).clip(RoundedCornerShape(12.dp)).border(1.dp, c.line, RoundedCornerShape(12.dp))) {
             if (doc == null) Muted("Loading the sketch…", Modifier.padding(12.dp))
             else AndroidView(factory = { context ->
@@ -762,6 +829,8 @@ private fun SketchView(y: Any?, ctx: FolioCtx) {
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.domStorageEnabled = false
+                    val self = this
+                    addJavascriptInterface(SketchBridge({ self }, ctx.ws, ctx.slug, prefix, readOnly = false), "LpSketch")
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                             val scheme = request?.url?.scheme?.lowercase()
@@ -793,7 +862,7 @@ private fun CommentsPanel(d: FolioDetail, ws: String, slug: String, reload: () -
     }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Text("Comments", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() }, fontSize = Type.title, fontWeight = FontWeight.SemiBold, color = c.ink)
-        if (comments.isEmpty()) EmptyState("comment", "No comment yet. Tap a comment button on a heading or an item.")
+        if (comments.isEmpty()) EmptyState("comment", "No comment yet. Tap a comment button on a heading or an item, or long-press a paragraph to comment on part of its text.")
         for (m in comments) {
             HorizontalDivider(color = c.line2)
             Column(Modifier.fillMaxWidth().clickable { jump(m) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
