@@ -60,8 +60,8 @@ fn notice(workspace: &str) -> String {
     )
 }
 
-fn off() -> anyhow::Error {
-    anyhow::anyhow!("recall is off on this Home (the owner turns it on in Settings → Recall, or an admin session with `launchpad recall enable`)")
+fn not_home() -> anyhow::Error {
+    anyhow::anyhow!("recall lives on Home")
 }
 
 /// A session as a hit names it: reference, title, bot, harness, status.
@@ -80,13 +80,15 @@ fn of_bot(s: &Session, bot: &str) -> bool {
 
 /// `launchpad recall <query>`: the answer as text.
 pub async fn search(app: &App, ws: &str, q: &Search) -> Result<String> {
-    ensure!(index::enabled(app), off());
+    ensure!(index::on_home(app), not_home());
     let query = q.q.trim();
     ensure!(!query.is_empty(), "give what to look for: launchpad recall \"<query>\"");
+    // A Home without the program or its weights says so first ("recall is not available: …").
+    funes::ready(app, false)?;
     let k = q.k.unwrap_or(DEFAULT_K).clamp(1, MAX_K);
     let dir = workspace_dir(app, ws)?;
     let workspace = launchpad_core::workspace::get(app, ws).await.map(|w| w.name).unwrap_or_else(|_| ws.to_string());
-    ensure!(dir.join("ledger.db").exists() && dir.join("funes").join("memory").exists(), "nothing is indexed for workspace {workspace:?} yet: an admin session or the owner runs `launchpad recall backfill`, and `launchpad recall status` shows its progress");
+    ensure!(dir.join("ledger.db").exists() && dir.join("funes").join("memory").exists(), "nothing is indexed for workspace {workspace:?} yet: Home indexes it in the background (`launchpad recall status` shows its progress; an admin session or the owner starts it at once with `launchpad recall backfill`)");
     let ledger = Ledger::open(&dir)?;
     // Filtered hits are dropped after Funes ranked them, so it is asked for more than `k`.
     let wanted = if q.bot.is_some() { MAX_K + 4 } else { k + 4 };
@@ -193,7 +195,7 @@ pub struct Get {
 /// `launchpad recall get <session> [--seq n | --from a --to b]`: the turns of a session around an event, read from
 /// the stored events (the same conversion as the index), as text.
 pub async fn get(app: &App, ws: &str, g: &Get) -> Result<String> {
-    ensure!(index::enabled(app), off());
+    ensure!(index::on_home(app), not_home());
     let sessions = workspace_sessions(app, ws).await?;
     let s = sessions.iter().find(|s| s.id == g.session).with_context(|| format!("no session {} in this workspace", g.session))?;
     if let Some(reason) = left_out(&app.config.get().home.recall, s) {
@@ -254,21 +256,15 @@ pub async fn status(app: &App, ws: &str) -> Result<Value> {
     let config = app.config.get().home.recall;
     let dir = workspace_dir(app, ws)?;
     let bin = funes::binary(app);
-    let problem = if !config.enabled {
-        Some("recall is off (Settings → Recall, or `launchpad recall enable` with admin access)".to_string())
-    } else {
-        funes::ready(app, true).err().map(|e| format!("{e:#}"))
-    };
+    let problem = funes::ready(app, true).err().map(|e| format!("{e:#}"));
     let mut out = json!({
         "workspace": ws,
-        "enabled": config.enabled,
         "available": problem.is_none(),
         "problem": problem,
         "funes": bin.as_ref().map(|b| b.display().to_string()),
         "models": { funes::EMBEDDER: funes::model_revision(app, funes::EMBEDDER), funes::RERANKER: funes::model_revision(app, funes::RERANKER) },
         "include_archived": config.include_archived,
         "hidden_sessions": config.hidden.len(),
-        "kept_indexed": config.backfill.iter().any(|w| w == ws),
         "converter": crate::convert::CONVERTER_VERSION,
     });
     // Home's records against the ledger: what a backfill would still do.
@@ -284,7 +280,7 @@ pub async fn status(app: &App, ws: &str) -> Result<Value> {
     });
     if !dir.join("ledger.db").exists() {
         out["index"] = Value::Null;
-        out["note"] = json!("nothing is indexed for this workspace yet: `launchpad recall backfill`");
+        out["note"] = json!("nothing is indexed for this workspace yet: Home indexes it in the background (or at once with `launchpad recall backfill`)");
         return Ok(out);
     }
     let ledger = Ledger::open(&dir)?;

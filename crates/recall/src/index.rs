@@ -2,9 +2,10 @@
 //!
 //! - After a turn (`turn_ended`, `turn_saved`): the session is marked, and the worker indexes what is new in it.
 //! - Backfill (`recall.backfill`): every stored session of a workspace, in the background. The ledger makes it
-//!   idempotent (a session's cursor moves only after Funes accepted its turns) and resumable; the workspace then
-//!   stays in `home.recall.backfill`, so Home continues after a restart and indexes again when the memory is gone
-//!   (the memory is derived and not in Home's backups).
+//!   idempotent (a session's cursor moves only after Funes accepted its turns) and resumable. The worker catches up
+//!   every workspace on its own, so Home continues after a restart and indexes again when the memory is gone (the
+//!   memory is derived and not in Home's backups).
+//! - Always on: there is no switch. Without the `funes` program or its weights, nothing is indexed, quietly.
 //! - One writer at a time for all of Home (`Service::writer`): Funes allows one per memory, and Home's CPU is small.
 //!
 //! Nothing here can fail a turn, a backup or Home's start: every error ends in the log, the ledger or the report.
@@ -50,8 +51,9 @@ pub fn service(app: &App) -> std::sync::Arc<Service> {
     app.extras.get::<Service>()
 }
 
-pub fn enabled(app: &App) -> bool {
-    app.paths.role == launchpad_core::role::Role::Home && app.config.get().home.recall.enabled
+/// Recall lives on Home, and is always on there.
+pub fn on_home(app: &App) -> bool {
+    app.paths.role == launchpad_core::role::Role::Home
 }
 
 /// A workspace's folder: `<data>/recall/<workspace>` with `funes/` (its `FUNES_HOME`), `ledger.db` and `spool/`.
@@ -251,8 +253,8 @@ async fn index_sessions(app: &App, ws: &str, sessions: &[Session], counts: &mut 
     let svc = service(app);
     let mut i = 0;
     while i < sessions.len() {
-        if !enabled(app) || launchpad_core::maintenance::active() {
-            bail!("recall is off or Home is in maintenance");
+        if launchpad_core::maintenance::active() {
+            bail!("Home is in maintenance");
         }
         let _writer = svc.writer.lock().await;
         let (dir, ledger) = open_for_writing(app, ws)?;
@@ -327,7 +329,7 @@ async fn index_sessions(app: &App, ws: &str, sessions: &[Session], counts: &mut 
 
 /// A turn of this session ended, or its work reached Home: the worker indexes it.
 pub fn mark(app: &App, session: &Session) {
-    if !enabled(app) {
+    if !on_home(app) {
         return;
     }
     let svc = service(app);
@@ -373,7 +375,7 @@ async fn index_marked(app: &App) {
 /// The report of a workspace's last backfill, kept in its ledger.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Backfill {
-    /// `running`, `done`, `interrupted` (Home stopped, recall was switched off or the memory was busy: it continues
+    /// `running`, `done`, `interrupted` (Home stopped or the memory was busy: it continues
     /// on its own) or `failed`.
     pub state: String,
     pub started_at: i64,
@@ -480,7 +482,7 @@ async fn backfill(app: &App, ws: &str, catch_up: bool) -> Result<()> {
             report.error = Some("the memory was busy; Home continues on its own".into());
         }
         Err(e) => {
-            report.state = if enabled(app) && !launchpad_core::maintenance::active() { "failed".into() } else { "interrupted".into() };
+            report.state = if !launchpad_core::maintenance::active() { "failed".into() } else { "interrupted".into() };
             report.error = Some(format!("{e:#}"));
         }
     }
@@ -500,18 +502,8 @@ pub async fn reset(app: &App, ws: &str) -> Result<()> {
     Ok(())
 }
 
-/// Keeps `ws` in `home.recall.backfill`: its whole history stays indexed.
-pub fn keep_indexed(app: &App, ws: &str) -> Result<()> {
-    app.config.update(|c| {
-        if !c.home.recall.backfill.iter().any(|w| w == ws) {
-            c.home.recall.backfill.push(ws.to_string());
-        }
-        Ok(())
-    })
-}
-
-/// Home: the worker. Indexes marked sessions shortly after their turn, and every quarter of an hour catches up the
-/// workspaces of `home.recall.backfill` (an interrupted backfill, a memory lost in a restart, a missed turn).
+/// Home: the worker. Indexes marked sessions shortly after their turn, and every quarter of an hour catches up every
+/// workspace (history not indexed yet, an interrupted backfill, a memory lost in a restart, a missed turn).
 pub fn spawn(app: &App) {
     if app.paths.role != launchpad_core::role::Role::Home {
         return;
@@ -524,8 +516,8 @@ pub fn spawn(app: &App) {
             let _ = tokio::time::timeout(Duration::from_secs(60), svc.wake.notified()).await;
             // A turn's last events and its end arrive together: leave them a moment.
             tokio::time::sleep(Duration::from_secs(5)).await;
-            // Off, or the program or its weights are missing: nothing is indexed, quietly (`recall status` says why).
-            if !enabled(&app) || launchpad_core::maintenance::active() || funes::ready(&app, false).is_err() {
+            // The program or its weights are missing: nothing is indexed, quietly (`recall status` says why).
+            if launchpad_core::maintenance::active() || funes::ready(&app, false).is_err() {
                 svc.dirty.lock().unwrap().clear();
                 continue;
             }
@@ -533,11 +525,8 @@ pub fn spawn(app: &App) {
             // Two minutes after Home's start, then every 15 minutes.
             if tokio::time::Instant::now() >= catch_up {
                 catch_up = tokio::time::Instant::now() + Duration::from_secs(15 * 60);
-                let existing: HashSet<String> = launchpad_core::workspace::list(&app).await.map(|l| l.into_iter().map(|w| w.id).collect()).unwrap_or_default();
-                for ws in app.config.get().home.recall.backfill {
-                    if existing.contains(&ws) {
-                        start_backfill(&app, &ws, true);
-                    }
+                for ws in launchpad_core::workspace::list(&app).await.unwrap_or_default() {
+                    start_backfill(&app, &ws.id, true);
                 }
             }
         }

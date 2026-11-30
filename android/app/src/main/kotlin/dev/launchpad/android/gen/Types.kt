@@ -202,7 +202,6 @@ data class BotLaunch(
     val reason: String? = null,
     val note: String? = null,
     val permission_mode: PermissionMode? = null,
-    val recall: Boolean? = null,
 )
 
 @Serializable
@@ -238,7 +237,6 @@ data class BotSettings(
     val max_threads: Double? = null,
     val avatar_seed: String? = null,
     val color: String? = null,
-    val recall: Boolean? = null,
 )
 
 @Serializable
@@ -2589,10 +2587,8 @@ data class RateLimit(
 
 @Serializable
 data class RecallConfig(
-    val enabled: Boolean = false,
     val include_archived: Boolean = false,
     val hidden: List<String> = emptyList(),
-    val backfill: List<String> = emptyList(),
 )
 
 @Serializable

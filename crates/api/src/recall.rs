@@ -1,7 +1,7 @@
 //! Recall on Home (`launchpad_recall`): the search over a workspace's past sessions, its status, and the admin
 //! actions of the action list (`recall.set`, `recall.backfill`, `recall.rebuild`). Runners forward every
 //! `/api/recall…` request to Home, which checks an agent's workspace (`agent_auth::within_workspace`): every access
-//! level reads, in its own workspace; a bot's session only when its bot.toml has `recall = true`.
+//! level reads, in its own workspace. Recall is always on: there is no switch, for Home or for a bot.
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -36,15 +36,10 @@ async fn home(s: &Ctx, ws: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// A bot's session reads recall only when its bot has it on; `--mine` names that bot. Returns the caller's bot.
-async fn caller_bot(s: &Ctx, agent: &Option<Extension<AgentSession>>) -> Result<Option<String>, ApiError> {
-    let Some(session) = agent.as_ref().and_then(|a| s.app.sessions.get(&a.0.0)) else { return Ok(None) };
-    let Some(bot) = session.launch_spec.bot else { return Ok(None) };
-    let on = launchpad_core::bots::get(&s.app, &bot.id).await.is_ok_and(|b| b.settings.recall);
-    if !on {
-        return Err(ApiError::new(axum::http::StatusCode::FORBIDDEN, format!("recall is not enabled for the bot {}: the owner, or an admin session, sets `recall = true` in its bot.toml (`launchpad bot update {} --body-file f.json` with {{\"set\": {{\"recall\": true}}}})", bot.name, bot.id)));
-    }
-    Ok(Some(bot.id))
+/// The calling session's bot, which `--mine` names.
+fn caller_bot(s: &Ctx, agent: &Option<Extension<AgentSession>>) -> Option<String> {
+    let session = agent.as_ref().and_then(|a| s.app.sessions.get(&a.0.0))?;
+    session.launch_spec.bot.map(|b| b.id)
 }
 
 /// The search's query string. It lists the fields of `query::Search` itself, without `#[serde(flatten)]`: query
@@ -75,17 +70,15 @@ impl SearchQuery {
 
 async fn search(State(s): State<Ctx>, Path(ws): Path<String>, agent: Option<Extension<AgentSession>>, Query(q): Query<SearchQuery>) -> ApiResult<Value> {
     home(&s, &ws).await?;
-    let bot = caller_bot(&s, &agent).await?;
     let (mut search, mine) = q.split();
     if mine {
-        search.bot = Some(bot.ok_or_else(|| ApiError::bad_request("--mine is for a bot's session; name a bot with --bot <slug>"))?);
+        search.bot = Some(caller_bot(&s, &agent).ok_or_else(|| ApiError::bad_request("--mine is for a bot's session; name a bot with --bot <slug>"))?);
     }
     Ok(Json(json!({ "text": query::search(&s.app, &ws, &search).await.map_err(bad)? })))
 }
 
-async fn read(State(s): State<Ctx>, Path(ws): Path<String>, agent: Option<Extension<AgentSession>>, Query(q): Query<query::Get>) -> ApiResult<Value> {
+async fn read(State(s): State<Ctx>, Path(ws): Path<String>, Query(q): Query<query::Get>) -> ApiResult<Value> {
     home(&s, &ws).await?;
-    caller_bot(&s, &agent).await?;
     Ok(Json(json!({ "text": query::get(&s.app, &ws, &q).await.map_err(bad)? })))
 }
 
@@ -101,7 +94,6 @@ async fn config(State(s): State<Ctx>) -> ApiResult<RecallConfig> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetConfig {
-    enabled: Option<bool>,
     include_archived: Option<bool>,
     hidden: Option<Vec<String>>,
 }
@@ -124,9 +116,6 @@ async fn set_config(State(s): State<Ctx>, agent: Option<Extension<AgentSession>>
         .config
         .update(|c| {
             let r = &mut c.home.recall;
-            if let Some(v) = b.enabled {
-                r.enabled = v;
-            }
             if let Some(v) = b.include_archived {
                 r.include_archived = v;
             }
@@ -146,10 +135,8 @@ struct BackfillBody {
     dry_run: bool,
 }
 
-fn must_be_on(s: &Ctx) -> Result<(), ApiError> {
-    if !index::enabled(&s.app) {
-        return Err(ApiError::bad_request("recall is off: turn it on first (Settings → Recall, or `launchpad recall enable`)"));
-    }
+/// Refuses with "recall is not available: …" on a Home without the `funes` program or its weights.
+fn must_be_available(s: &Ctx) -> Result<(), ApiError> {
     launchpad_recall::funes::ready(&s.app, false).map(|_| ()).map_err(bad)
 }
 
@@ -162,20 +149,18 @@ async fn backfill(State(s): State<Ctx>, Path(ws): Path<String>, body: Option<Jso
     if dry_run {
         return Ok(Json(json!({ "dry_run": true, "started": false, "plan": plan })));
     }
-    must_be_on(&s)?;
-    index::keep_indexed(&s.app, &ws).map_err(bad)?;
+    must_be_available(&s)?;
     let started = index::start_backfill(&s.app, &ws, false);
     Ok(Json(json!({ "dry_run": false, "started": started, "already_running": !started, "plan": plan })))
 }
 
 async fn rebuild(State(s): State<Ctx>, Path(ws): Path<String>) -> ApiResult<Value> {
     home(&s, &ws).await?;
-    must_be_on(&s)?;
+    must_be_available(&s)?;
     if index::backfill_running(&s.app, &ws) {
         return Err(ApiError::bad_request("a backfill of this workspace runs now: wait for it (`launchpad recall status`), then rebuild"));
     }
     index::reset(&s.app, &ws).await.map_err(bad)?;
-    index::keep_indexed(&s.app, &ws).map_err(bad)?;
     let plan = index::plan(&s.app, &ws).await.map_err(bad)?;
     let started = index::start_backfill(&s.app, &ws, false);
     Ok(Json(json!({ "started": started, "plan": plan })))

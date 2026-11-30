@@ -2,13 +2,10 @@
 
 /**
  * Recall (`launchpad_recall`): a search index over the past sessions of each workspace, built on Home with the
- * `funes` program. Derived from the stored events and rebuildable; never an authority.
+ * `funes` program. Derived from the stored events and rebuildable; never an authority. Always on for every agent and
+ * bot: older config files' `enabled` and `backfill` keys are ignored and dropped at the next save.
  */
 export type RecallConfig = { 
-/**
- * Off by default: Home indexes nothing and `launchpad recall` answers that recall is off.
- */
-enabled: boolean, 
 /**
  * Also index archived sessions. Off: archiving a session hides it from recall at once, and a rebuild leaves
  * it out.
@@ -17,9 +14,4 @@ include_archived: boolean,
 /**
  * Sessions hidden from recall (session IDs): never returned, and left out by the next rebuild.
  */
-hidden: Array<string>, 
-/**
- * Workspaces (IDs) whose whole history is kept indexed (`recall.backfill` adds them): Home continues their
- * backfill after a restart and indexes them again when their memory is gone.
- */
-backfill: Array<string>, };
+hidden: Array<string>, };

@@ -68,20 +68,16 @@ pub struct HomeConfig {
 }
 
 /// Recall (`launchpad_recall`): a search index over the past sessions of each workspace, built on Home with the
-/// `funes` program. Derived from the stored events and rebuildable; never an authority.
+/// `funes` program. Derived from the stored events and rebuildable; never an authority. Always on for every agent and
+/// bot: older config files' `enabled` and `backfill` keys are ignored and dropped at the next save.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Default)]
 #[serde(default)]
 pub struct RecallConfig {
-    /// Off by default: Home indexes nothing and `launchpad recall` answers that recall is off.
-    pub enabled: bool,
     /// Also index archived sessions. Off: archiving a session hides it from recall at once, and a rebuild leaves
     /// it out.
     pub include_archived: bool,
     /// Sessions hidden from recall (session IDs): never returned, and left out by the next rebuild.
     pub hidden: Vec<String>,
-    /// Workspaces (IDs) whose whole history is kept indexed (`recall.backfill` adds them): Home continues their
-    /// backfill after a restart and indexes them again when their memory is gone.
-    pub backfill: Vec<String>,
 }
 
 /// Burst: HF Jobs that Home starts as runners when no runner takes a launch, or on Continue on Burst.
@@ -464,6 +460,10 @@ mod tests {
     fn removed_sections_still_load() {
         let config: Config = toml::from_str("[commands]\nbrowser = \"xdg-open\"\n\n[agents]\nnotify = false\n\n[github]\npoll_interval_seconds = 60\n").unwrap();
         assert_eq!(config, Config::default());
+        // Recall is always on: its removed switches load and are dropped, the kept settings stay.
+        let config: Config = toml::from_str("[home.recall]\nenabled = false\nbackfill = [\"w1\"]\ninclude_archived = true\nhidden = [\"s1\"]\n").unwrap();
+        assert!(config.home.recall.include_archived && config.home.recall.hidden == ["s1"]);
+        assert!(!toml::to_string(&config).unwrap().contains("enabled = false"));
     }
 
     #[test]

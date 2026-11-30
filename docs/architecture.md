@@ -192,7 +192,7 @@ flowchart LR
 
 - `convert.rs` turns the normalized events of finished turns into Funes turns: a message is a `user` turn (another sender is named in its first line), the agent's work until the next message is one or more `assistant` turns of at most 24 blocks. A turn's ID is `lp<seq>` of its first event.
 - `ledger.rs` records, per session, the event sequence indexed through and the next Funes `seq` (Funes wants a dense counter), and per turn the Home sequences that turn a hit into `lp:session/<id>/<seq>`. A row moves only after `funes index` succeeded.
-- `index.rs` runs one writer at a time for all of Home: after each turn for the session that ended it, and as a backfill over a workspace (`recall.backfill`), which the worker continues every 15 minutes for the workspaces of `home.recall.backfill`.
+- `index.rs` runs one writer at a time for all of Home: after each turn for the session that ended it, and as a backfill over a workspace, which the worker starts or continues every 15 minutes for every workspace (`recall.backfill` starts it at once).
 - `query.rs` answers `launchpad recall`: it runs `funes recall`, maps each hit to Home's records, drops hits of archived, hidden or foreign sessions, and prints them under a fixed notice with every excerpt fenced. `recall get` reads `state.db`, not Funes.
 - `funes.rs` finds the program (`LAUNCHPAD_FUNES`, else `PATH`) and the weights (`LAUNCHPAD_FUNES_HF_HOME`) and runs it with a cleared environment, offline.
 

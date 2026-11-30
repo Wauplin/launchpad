@@ -4,16 +4,15 @@ Recall is a search index over the past sessions of a workspace: what earlier age
 
 Recall is **derived evidence**. The knowledge base, bot memory, `BOT.md` and repository instructions stay the authority and win every conflict. Nothing is promoted from recall on its own: to keep a finding, an agent writes a note with its `lp:session/…` source.
 
-Recall is off by default.
+Recall is always on, for every agent and bot: there is no switch for Home or for a bot. Every session that has the Launchpad CLI is told how to search, in its Launchpad instructions.
 
-## Turn it on
+## What Home needs
 
-1. Home needs the `funes` program and its two models. Home's image has them (see [Home's image](#homes-image)). On another Home, put `funes` on `PATH` (or set `LAUNCHPAD_FUNES`) and the model snapshots in a Hugging Face cache named by `LAUNCHPAD_FUNES_HF_HOME`.
-2. Settings → Home and runners → Recall → On. An admin session runs `launchpad recall enable` (`launchpad recall disable` turns it off). The setting is `home.recall.enabled` in Home's `config.toml`.
-3. Enable it for each bot that should search: `recall = true` in its `bot.toml`. An admin session runs `launchpad bot update <bot-id> --body-file f.json` with `{"set": {"recall": true}}`. The bot's next sessions are told when to use recall; sessions that already run may search at once.
-4. Index the history: Backfill in the same Settings card, or `launchpad recall backfill` (admin access).
+Home needs the `funes` program and its two models. Home's image has them (see [Home's image](#homes-image)). On another Home, put `funes` on `PATH` (or set `LAUNCHPAD_FUNES`) and the model snapshots in a Hugging Face cache named by `LAUNCHPAD_FUNES_HF_HOME`.
 
-From then on Home indexes each finished turn a few seconds after it ends.
+A Home without the program or the models works as before, without recall: it indexes nothing, `launchpad recall` answers `recall is not available: …` with what is missing, and `launchpad recall status` (and Settings → Home and runners → Recall) shows `available: false` with the same `problem`. Nothing else is affected: Home starts, and sessions run.
+
+Home indexes each finished turn a few seconds after it ends, and indexes the stored history of every workspace in the background (two minutes after its start, then every 15 minutes for what is missing).
 
 ## Search
 
@@ -29,15 +28,15 @@ launchpad recall status
 - Hits are ranked by relevance, not by date. Use `--since` for the latest word on a subject.
 - `--oneline` lists one line per hit, for a few hundred tokens: use it to choose what to read.
 - `recall get` reads the stored events themselves, with the same conversion as the index.
-- The search is limited to the caller's workspace. Read access is enough; a bot's session also needs `recall = true` in its `bot.toml`.
+- The search is limited to the caller's workspace. Read access is enough, for an agent and for a bot.
 - Home answers one search at a time. On a slow Home, an answer that takes too long comes back without reranking, and says so.
 
 ## Backfill
 
-`launchpad recall backfill [--dry-run]` (admin access, or the Backfill button) indexes every stored session of the workspace in the background on Home.
+Home backfills every workspace on its own. `launchpad recall backfill [--dry-run]` (admin access, or the Backfill button) starts it at once: it indexes every stored session of the workspace in the background on Home.
 
 - It skips what is already indexed and continues after an interruption: a ledger beside the index records, per session, the event it is indexed through.
-- The workspace then stays in `home.recall.backfill`: Home continues an interrupted backfill by itself, and indexes the workspace again when its index is gone. The index is not part of Home's backups, so a Home in a Space builds it again after each restart, in the background.
+- Home continues an interrupted backfill by itself, and indexes a workspace again when its index is gone. The index is not part of Home's backups, so a Home in a Space builds it again after each restart, in the background.
 - `--dry-run` only counts what it would do.
 
 `launchpad recall status` shows the result. Its numbers:

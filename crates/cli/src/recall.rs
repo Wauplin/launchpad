@@ -1,7 +1,7 @@
 //! `launchpad recall …`: search the past sessions of this session's workspace (`/api/recall/{workspace}…` on Home).
 //! Results are derived evidence: the knowledge base, bot memory, BOT.md and repository instructions win every
-//! conflict. Reads need read access (a bot's session also `recall = true` in its bot.toml); `backfill`, `rebuild`,
-//! `enable` and `disable` need admin access.
+//! conflict. Recall is always on, for every agent and bot: reads need read access; `backfill` and `rebuild` need admin
+//! access. A Home without the `funes` program or its weights answers that recall is not available.
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use launchpad_core::paths::Paths;
@@ -64,7 +64,8 @@ enum RecallCommand {
     /// Whether recall works, how far this workspace's index is (sessions and turns indexed, newest indexed turn,
     /// size), what it left out and why, and the last backfill's report (JSON).
     Status,
-    /// Index every stored session of the workspace, in the background on Home (admin access). Skips what is already
+    /// Index every stored session of the workspace now, in the background on Home (admin access; Home also does it
+    /// on its own). Skips what is already
     /// indexed and continues after an interruption; `recall status` shows its progress.
     Backfill {
         /// Only count what it would do.
@@ -74,21 +75,11 @@ enum RecallCommand {
     /// Delete the workspace's recall memory and build it again from the stored sessions (admin access): the only way
     /// it forgets archived or hidden sessions.
     Rebuild,
-    /// Turn recall on for Home (admin access).
-    Enable,
-    /// Turn recall off for Home (admin access): nothing is indexed or answered; the memories stay.
-    Disable,
 }
 
 pub async fn command(paths: &Paths, args: RecallArgs) -> Result<()> {
     let RecallArgs { workspace, command, search } = args;
     let print = |v: &Value| println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
-    if let Some(RecallCommand::Enable | RecallCommand::Disable) = &command {
-        let client = crate::Client::new(paths)?;
-        let on = matches!(command, Some(RecallCommand::Enable));
-        print(&client.json("PATCH", "/api/recall/config", Some(json!({ "enabled": on }))).await?);
-        return Ok(());
-    }
     let (client, ws) = crate::oracle::scoped(paths, workspace).await?;
     let base = format!("/api/recall/{}", url_segment(&ws));
     let text = |v: Value| println!("{}", v["text"].as_str().unwrap_or_default().trim_end());
@@ -122,7 +113,6 @@ pub async fn command(paths: &Paths, args: RecallArgs) -> Result<()> {
         Some(RecallCommand::Status) => print(&client.json("GET", &format!("{base}/status"), None).await?),
         Some(RecallCommand::Backfill { dry_run }) => print(&client.json("POST", &format!("{base}/backfill"), Some(json!({ "dry_run": dry_run }))).await?),
         Some(RecallCommand::Rebuild) => print(&client.json("POST", &format!("{base}/rebuild"), Some(json!({}))).await?),
-        Some(RecallCommand::Enable | RecallCommand::Disable) => unreachable!("handled above"),
     }
     Ok(())
 }

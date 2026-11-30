@@ -76,9 +76,9 @@ fn oracle_read(method: &Method, path: &str) -> bool {
 }
 
 /// `launchpad recall …` reads (GET `/api/recall/{workspace}/search|get|status`): every access level, in the session's
-/// own workspace (`within_workspace`); Home also checks that a bot's session has `recall` on in its bot.toml.
+/// own workspace (`within_workspace`). Recall is always on, for every agent and bot.
 /// Backfill, rebuild and the settings are admin actions (`recall.*`); the settings (`/api/recall/config`, Home-wide:
-/// they name hidden sessions and workspaces of every workspace) are read by admin access only.
+/// they name hidden sessions of every workspace) are read by admin access only.
 fn recall_read(method: &Method, path: &str) -> bool {
     let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     *method == Method::GET && p.len() == 4 && p[..2] == ["api", "recall"] && !p[2].is_empty() && matches!(p[3], "search" | "get" | "status")
@@ -976,6 +976,10 @@ mod tests {
             // Admin edits a channel's name and purpose itself; it is no longer an owner-only click.
             assert_eq!(r.contains("`launchpad channel edit <id|name> [--name <name>] [--purpose <text>]`"), access == LaunchpadAccess::Admin, "{access:?}");
             assert!(!r.contains("rename a named channel or change its purpose;") && !r.contains("channel rename <id>"), "{access:?}");
+            // Recall is always on: every level is told how to search, admin also the maintenance commands.
+            assert!(r.contains("`launchpad recall \"<what you look for>\" [--k 8]") && r.contains("derived evidence"), "{access:?}");
+            assert_eq!(r.contains("`launchpad recall backfill [--dry-run]`"), access == LaunchpadAccess::Admin, "{access:?}");
+            assert!(!r.contains("recall enable") && !r.contains("recall = true"), "{access:?}");
             // Oracles: every level runs them, propose and admin test drafts and propose cards, admin saves.
             assert!(r.contains("`launchpad oracle run <slug>"), "{access:?}");
             assert_eq!(r.contains("`launchpad oracle test --file"), access >= LaunchpadAccess::Propose, "{access:?}");

@@ -8,7 +8,8 @@
 //! - `index`: the indexer after turns, the backfill and the rebuild.
 //! - `query`: `launchpad recall`, `recall get`, `recall status`.
 //!
-//! Off by default (`home.recall.enabled`). Rules: docs/invariants/recall.md.
+//! Always on, for every agent and bot; unavailable (never an error for anything else) on a Home without the
+//! `funes` program or its weights. Rules: docs/invariants/recall.md.
 pub mod convert;
 pub mod funes;
 pub mod index;
