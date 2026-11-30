@@ -2,6 +2,7 @@ package dev.launchpad.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -135,14 +136,16 @@ fun ConversationScreen(route: Route.Conversation) {
 
     Column(Modifier.fillMaxSize().background(c.paper)) {
         ScreenBar(if (status.isEmpty()) title else "$title · $status", onBack = { Graph.nav.back() }) {
-            IconAction("more", "More", { menu = true })
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                if (session != null) DropdownMenuItem(text = { Text("Trace") }, onClick = { menu = false; Graph.nav.open(Route.Agent(session.id, title)) })
-                // The thread menu of the web's bot page: rename and archive this thread.
-                DropdownMenuItem(text = { Text("Rename thread") }, onClick = { menu = false; renaming = true })
-                DropdownMenuItem(text = { Text("Archive thread") }, onClick = { menu = false; archiving = true })
-                DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
-                DropdownMenuItem(text = { Text("Bot settings ↗") }, onClick = { menu = false; openInBrowser(context, "/bots/${route.botId}/settings?ws=$workspace") })
+            Box {
+                IconAction("more", "More", { menu = true })
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (session != null) DropdownMenuItem(text = { Text("Trace") }, onClick = { menu = false; Graph.nav.open(Route.Agent(session.id, title)) })
+                    // The thread menu of the web's bot page: rename and archive this thread.
+                    DropdownMenuItem(text = { Text("Rename thread") }, onClick = { menu = false; renaming = true })
+                    DropdownMenuItem(text = { Text("Archive thread") }, onClick = { menu = false; archiving = true })
+                    DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
+                    DropdownMenuItem(text = { Text("Bot settings ↗") }, onClick = { menu = false; openInBrowser(context, "/bots/${route.botId}/settings?ws=$workspace") })
+                }
             }
         }
         if (archiving) androidx.compose.material3.AlertDialog(

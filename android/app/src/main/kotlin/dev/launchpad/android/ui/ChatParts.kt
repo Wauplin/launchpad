@@ -31,7 +31,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,8 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -236,8 +233,8 @@ suspend fun uploadUri(context: Context, uri: Uri): FileAttachment = withContext(
 }
 
 /**
- * The message box of a conversation: its draft is kept on the phone (`draftKey`) until sent, it has focus when the
- * screen opens, attachments are uploaded as they are picked. `onSend` returns true once the send is handed over.
+ * The message box of a conversation: its draft is kept on the phone (`draftKey`) until sent, it takes focus (and the keyboard)
+ * only when tapped, attachments are uploaded as they are picked. `onSend` returns true once the send is handed over.
  */
 @Composable
 fun Composer(
@@ -246,7 +243,6 @@ fun Composer(
     onSend: suspend (String, List<FileAttachment>) -> Boolean,
     enabled: Boolean = true,
     attachments: Boolean = true,
-    focus: Boolean = true,
     extra: @Composable () -> Unit = {},
 ) {
     val c = LocalLp.current
@@ -256,8 +252,6 @@ fun Composer(
     val files = remember(draftKey) { mutableStateListOf<FileAttachment>() }
     var uploading by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
-    val focuser = remember { FocusRequester() }
-    LaunchedEffect(draftKey) { if (focus) runCatching { focuser.requestFocus() } }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         for (uri in uris) scope.launch {
             uploading++
@@ -281,7 +275,7 @@ fun Composer(
                     scope.launch { Graph.cache.writeText("draft-$draftKey", it) }
                 },
                 placeholder = { Text(placeholder, fontSize = Type.body) },
-                modifier = Modifier.weight(1f).widthIn(min = 120.dp).focusRequester(focuser),
+                modifier = Modifier.weight(1f).widthIn(min = 120.dp),
                 maxLines = 6, shape = RoundedCornerShape(12.dp), enabled = enabled,
             )
             Button(

@@ -2,6 +2,7 @@ package dev.launchpad.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -87,33 +88,35 @@ fun AgentScreen(route: Route.Agent) {
     Column(Modifier.fillMaxSize().background(c.paper)) {
         ScreenBar(title, onBack = { Graph.nav.back() }) {
             if (s != null && s.isRunning) TextButton(onClick = { stopping = true }) { Text("Stop", color = c.danger) }
-            IconAction("more", "More", { menu = true })
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Changes ↗") }, onClick = { menu = false; openInBrowser(context, "/agents?session=${route.sessionId}&view=changes&ws=$workspace") })
-                DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
-                if (s != null && s.isBot) DropdownMenuItem(text = { Text("Open the chat") }, onClick = { menu = false; Graph.nav.open(Route.Conversation(s.launch_spec.bot?.id ?: "", s.launch_spec.bot?.thread?.ifEmpty { "main" } ?: "main", title)) })
-                if (s != null && s.status != "closed" && !s.isRunning) DropdownMenuItem(text = { Text("Mark unread") }, onClick = {
-                    menu = false
-                    scope.launch { Sends.action("session.unread", mapOf("id" to s.id), done = "Marked unread") }
-                })
-                // The session menu of the web's AgentsView (SessionPane): the actions that need no extra page.
-                if (s != null && (s.status == "error" || s.status == "interrupted")) DropdownMenuItem(text = { Text("Resume") }, onClick = {
-                    menu = false
-                    scope.launch { Sends.action("session.resume", mapOf("id" to s.id), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
-                })
-                if (s != null && s.status == "quota_paused") DropdownMenuItem(text = { Text("Resume on subscription") }, onClick = {
-                    menu = false
-                    scope.launch { Sends.action("session.resume-subscription", mapOf("id" to s.id), done = "Resumed") }
-                })
-                if (s != null) DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
-                if (s != null && s.status != "closed") DropdownMenuItem(text = { Text("Archive") }, onClick = {
-                    menu = false
-                    scope.launch { if (Sends.action("session.archive", mapOf("id" to s.id), done = "Archived")) Graph.nav.back() }
-                })
-                if (s != null && s.status == "closed") DropdownMenuItem(text = { Text("Unarchive") }, onClick = {
-                    menu = false
-                    scope.launch { Sends.action("session.unarchive", mapOf("id" to s.id), done = "Unarchived") }
-                })
+            Box {
+                IconAction("more", "More", { menu = true })
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Changes ↗") }, onClick = { menu = false; openInBrowser(context, "/agents?session=${route.sessionId}&view=changes&ws=$workspace") })
+                    DropdownMenuItem(text = { Text("Open in browser ↗") }, onClick = { menu = false; openInBrowser(context, webPath(route, workspace)) })
+                    if (s != null && s.isBot) DropdownMenuItem(text = { Text("Open the chat") }, onClick = { menu = false; Graph.nav.open(Route.Conversation(s.launch_spec.bot?.id ?: "", s.launch_spec.bot?.thread?.ifEmpty { "main" } ?: "main", title)) })
+                    if (s != null && s.status != "closed" && !s.isRunning) DropdownMenuItem(text = { Text("Mark unread") }, onClick = {
+                        menu = false
+                        scope.launch { Sends.action("session.unread", mapOf("id" to s.id), done = "Marked unread") }
+                    })
+                    // The session menu of the web's AgentsView (SessionPane): the actions that need no extra page.
+                    if (s != null && (s.status == "error" || s.status == "interrupted")) DropdownMenuItem(text = { Text("Resume") }, onClick = {
+                        menu = false
+                        scope.launch { Sends.action("session.resume", mapOf("id" to s.id), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
+                    })
+                    if (s != null && s.status == "quota_paused") DropdownMenuItem(text = { Text("Resume on subscription") }, onClick = {
+                        menu = false
+                        scope.launch { Sends.action("session.resume-subscription", mapOf("id" to s.id), done = "Resumed") }
+                    })
+                    if (s != null) DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
+                    if (s != null && s.status != "closed") DropdownMenuItem(text = { Text("Archive") }, onClick = {
+                        menu = false
+                        scope.launch { if (Sends.action("session.archive", mapOf("id" to s.id), done = "Archived")) Graph.nav.back() }
+                    })
+                    if (s != null && s.status == "closed") DropdownMenuItem(text = { Text("Unarchive") }, onClick = {
+                        menu = false
+                        scope.launch { Sends.action("session.unarchive", mapOf("id" to s.id), done = "Unarchived") }
+                    })
+                }
             }
         }
         if (renaming && s != null) NameDialog("Rename agent", s.title, "Rename", { renaming = false }) { name ->
@@ -146,7 +149,6 @@ fun AgentScreen(route: Route.Agent) {
             placeholder = if (answering) "Answer…" else "Reply…",
             enabled = s != null && s.status != "closed",
             attachments = !answering,
-            focus = false,
             onSend = { text, files ->
                 if (answering) Graph.scope.launch { track(outgoing, Sends.answer(route.sessionId, ask!!.requestId, List(ask.questions.size) { text })) }
                 else Graph.scope.launch { track(outgoing, Sends.sessionInput(route.sessionId, text, files)) { Graph.repo.invalidate("sessions") } }
