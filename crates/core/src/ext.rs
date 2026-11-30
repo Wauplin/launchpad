@@ -32,6 +32,13 @@ pub trait Extensions: Send + Sync {
     async fn update_wake(&self, _app: &App, _session_id: &str, _text: String) -> Result<String> {
         anyhow::bail!("no scheduler")
     }
+    /// Home: files of the crates above the core that a backup carries (Recall's indexes,
+    /// `launchpad_recall::snapshot`). Each inner list is one consistent set, listed whole or left out; each file is
+    /// restored at `<data>/<name>` after the rest of a backup. `fresh`: the backup takes a new copy of `state.db`;
+    /// `in_destination`: the SHA-256 of every object the destination holds. Never fails a backup.
+    async fn backup_files(&self, _app: &App, _when: crate::home_backup::When, _fresh: bool, _in_destination: &std::collections::HashSet<String>) -> Vec<Vec<crate::home_backup::ExtraFile>> {
+        vec![]
+    }
     /// Instructions added to a session's initial prompt about agent-written GitHub text and connections.
     fn suggestion_instruction(&self, _app: &App, _session_id: &str) -> Option<String> {
         None

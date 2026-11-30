@@ -302,6 +302,8 @@ pub async fn status(app: &App, ws: &str) -> Result<Value> {
         "lag_minutes": (totals.newest_turn > 0 && newest_event > totals.newest_turn && plan.sessions_indexed > 0).then(|| (newest_event - totals.newest_turn) / 60_000),
         "size_bytes": size,
         "created": ledger.meta("created_at")?.and_then(|v| v.parse::<i64>().ok()).map(when),
+        // When this index came back from a Home backup (`snapshot`), instead of being built again.
+        "restored": ledger.meta("restored_at")?.and_then(|v| v.parse::<i64>().ok()).map(when),
     });
     let mut backfill = serde_json::to_value(index::last_backfill(&ledger))?;
     if backfill.is_object() {

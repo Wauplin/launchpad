@@ -15,6 +15,9 @@ impl launchpad_core::ext::Extensions for Extensions {
         launchpad_channels::conversation::turn_ended(app, session);
         launchpad_recall::turn_finished(app, session);
     }
+    async fn backup_files(&self, app: &App, when: launchpad_core::home_backup::When, fresh: bool, in_destination: &std::collections::HashSet<String>) -> Vec<Vec<launchpad_core::home_backup::ExtraFile>> {
+        launchpad_recall::snapshot::backup_files(app, when, fresh, in_destination).await
+    }
     fn turn_saved(&self, app: &App, session: &Session) {
         crons::turn_saved(app, session);
         launchpad_recall::turn_finished(app, session);

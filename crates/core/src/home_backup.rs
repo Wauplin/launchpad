@@ -13,6 +13,8 @@
 //! on restore. Everything else stays plain, so the bucket can be browsed and deduplicated.
 //!
 //! Other files a restore needs go in as objects too: uploads (`uploads/<sha256>`, `data_files`). Plain folder blobs and handoff files are listed as `plain/<sha256>` and fetched on first use.
+//! Files of the crates above the core (`Extensions::backup_files`: Recall's indexes) are listed as `data/<path>`
+//! and restored at `<data>/<path>` after the rest, best effort: a missing or failing one never fails a restore.
 //!
 //! Retention (`prune`, after each complete backup, one at a time with backups): keep the newest backup, the one
 //! before it, the newest one at least an hour old, and the newest one at least 1, 2, …, 10 days old (`retained`);
@@ -237,6 +239,21 @@ pub struct Object {
     pub sha256: String,
     pub size: u64,
 }
+
+/// A file the crates above the core add to a backup (`Extensions::backup_files`), listed as `data/<name>` and
+/// restored at `<data>/<name>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtraFile {
+    /// A relative path under Home's data folder.
+    pub name: String,
+    pub sha256: String,
+    pub size: u64,
+    /// A copy of the file to upload, deleted once read; None when the destination holds the object already.
+    pub upload: Option<PathBuf>,
+}
+
+/// Object names of `ExtraFile`s.
+const EXTRA: &str = "data/";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Manifest {
@@ -514,7 +531,7 @@ pub async fn run(app: &App, when: When) -> Result<bool> {
     if when != When::Always && !fresh && !git_changed {
         return Ok(false);
     }
-    let written = backup(app, &store, fresh, base).await;
+    let written = backup(app, &store, when, fresh, base).await;
     let written = match written {
         Ok(w) => w,
         Err(e) => {
@@ -647,7 +664,7 @@ pub async fn checkpoint(app: &App) -> Result<String> {
     let backups = app.home_backups.clone();
     let _one = backups.running.lock().await;
     let base = backups.base.lock().unwrap().clone();
-    let (key, manifest) = backup(app, &store, true, base).await?;
+    let (key, manifest) = backup(app, &store, When::Always, true, base).await?;
     verify_base(app, &store, &key, &manifest, Verify::Downloaded, CHECKPOINT_WITHIN).await?;
     backups.info.lock().unwrap().verify_error = None;
     tracing::info!("home backup: final checkpoint {key} verified");
@@ -656,7 +673,7 @@ pub async fn checkpoint(app: &App) -> Result<String> {
 
 /// Writes one backup and returns its manifest key and bytes: a new copy of `state.db` when `fresh`, else `base`
 /// again.
-async fn backup(app: &App, store: &Store, mut fresh: bool, base: Option<Base>) -> Result<(String, Vec<u8>)> {
+async fn backup(app: &App, store: &Store, when: When, mut fresh: bool, base: Option<Base>) -> Result<(String, Vec<u8>)> {
     let backups = &app.home_backups;
     let existing: std::collections::HashSet<String> = store.list(&app.env, &format!("{ROOT}/blobs/sha256")).await?.into_iter().collect();
     // The last copy must still be in the destination to be listed again.
@@ -664,6 +681,8 @@ async fn backup(app: &App, store: &Store, mut fresh: bool, base: Option<Base>) -
     fresh |= base.is_none();
     let mut objects = vec![];
     let mut copied = None;
+    // Before the copy of `state.db`, so a restored index never runs ahead of the database restored with it.
+    let extra = extra_files(app, store, when, fresh, &existing).await?;
     if fresh {
         let snap = snapshot(app).await?;
         let hash = hex::encode(Sha256::digest(&snap.bytes));
@@ -732,6 +751,7 @@ async fn backup(app: &App, store: &Store, mut fresh: bool, base: Option<Base>) -
         let listed: std::collections::HashSet<String> = objects.iter().map(|o| o.sha256.clone()).collect();
         objects.extend(b.objects.iter().filter(|o| o.name != "state.db" && !listed.contains(&o.sha256)).cloned());
     }
+    objects.extend(extra);
     let now = now_ms();
     let manifest = Manifest { format: 1, created_at: now, commit: crate::commit().into(), objects };
     let written = manifest_key(now);
@@ -746,6 +766,61 @@ async fn backup(app: &App, store: &Store, mut fresh: bool, base: Option<Base>) -
     let at = backups.base.lock().unwrap().as_ref().map(|b| b.at);
     backups.info.lock().unwrap().last_complete_at = at;
     Ok((written, bytes))
+}
+
+/// The files of the crates above the core (`Extensions::backup_files`), uploaded when the destination lacks them.
+/// A set with a file that is neither in the destination nor readable is left out whole; only a failing upload fails
+/// the backup (the destination fails for every object then).
+async fn extra_files(app: &App, store: &Store, when: When, fresh: bool, existing: &std::collections::HashSet<String>) -> Result<Vec<Object>> {
+    let prefix = blob_key("");
+    let hashes: std::collections::HashSet<String> = existing.iter().filter_map(|k| k.strip_prefix(&prefix)).map(str::to_string).collect();
+    let sets = crate::ext::extensions().backup_files(app, when, fresh, &hashes).await;
+    let mut objects = vec![];
+    let mut uploaded = std::collections::HashSet::new();
+    let mut failed: Option<anyhow::Error> = None;
+    for set in sets {
+        let mut listed = vec![];
+        let mut whole = true;
+        for f in &set {
+            let present = hashes.contains(&f.sha256) || uploaded.contains(&f.sha256);
+            if !present && failed.is_none() && whole {
+                match &f.upload {
+                    Some(path) => match tokio::fs::read(path).await {
+                        Ok(data) if hex::encode(Sha256::digest(&data)) == f.sha256 => match store.put(&app.env, &blob_key(&f.sha256), data).await {
+                            Ok(()) => {
+                                uploaded.insert(f.sha256.clone());
+                            }
+                            Err(e) => failed = Some(e),
+                        },
+                        _ => whole = false,
+                    },
+                    None => whole = false,
+                }
+            }
+            listed.push(Object { name: format!("{EXTRA}{}", f.name), sha256: f.sha256.clone(), size: f.size });
+        }
+        for f in &set {
+            if let Some(path) = &f.upload {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+        }
+        if !whole {
+            tracing::warn!("home backup: a set of {} files ({}) is left out: a file is neither in the destination nor readable", set.len(), set.first().map_or("", |f| f.name.as_str()));
+        } else if failed.is_none() {
+            objects.extend(listed);
+        }
+    }
+    match failed {
+        Some(e) => Err(e.context("upload the files of the crates above the core")),
+        None => Ok(objects),
+    }
+}
+
+/// Where a restore writes an `ExtraFile` (`data/<path>`): a relative path of plain names under the data folder.
+fn extra_path(data_dir: &Path, name: &str) -> Option<PathBuf> {
+    let rel = Path::new(name.strip_prefix(EXTRA)?);
+    let plain = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    (plain && rel.components().next().is_some()).then(|| data_dir.join(rel))
 }
 
 /// Home's files outside `state.db` that a restore needs, by object name: uploads (`uploads/<sha256>`: the
@@ -1372,8 +1447,35 @@ pub async fn restore_if_empty(paths: &crate::paths::Paths, env: &UserEnv) -> Res
             map_secrets(&path, |s| open_secret(key.as_ref(), s)).inspect_err(|_| { let _ = std::fs::remove_file(&path); })?;
         }
     }
+    restore_extra(paths, &store, env, &key, &m).await;
     tracing::info!("restored the Home backup {key}");
     Ok(Some(m.created_at))
+}
+
+/// The files of the crates above the core (`data/<path>`), one at a time, after `state.db`: best effort, since
+/// each crate checks its own files before it uses them (`launchpad_recall::snapshot::import`) and builds them again
+/// otherwise. A failure is logged and never fails the restore.
+async fn restore_extra(paths: &crate::paths::Paths, store: &Store, env: &UserEnv, key: &str, m: &Manifest) {
+    let (mut written, mut failed) = (0, 0);
+    for o in m.objects.iter().filter(|o| o.name.starts_with(EXTRA)) {
+        let result = match extra_path(&paths.data_dir, &o.name) {
+            Some(path) => match get_blob(store, env, &o.sha256).await {
+                Ok(data) => write_atomic(&path, &data),
+                Err(e) => Err(e),
+            },
+            None => Err(anyhow::anyhow!("not a path under the data folder")),
+        };
+        match result {
+            Ok(()) => written += 1,
+            Err(e) => {
+                failed += 1;
+                tracing::warn!("home backup: backup {key}: {} is not restored: {e:#}", o.name);
+            }
+        }
+    }
+    if written + failed > 0 {
+        tracing::info!("home backup: restored {written} files of the crates above the core ({failed} failed)");
+    }
 }
 
 /// The newest complete backup and the files a restore writes now, or None when the destination has no backup.
@@ -1387,7 +1489,7 @@ async fn fetch_newest(paths: &crate::paths::Paths, store: &Store, env: &UserEnv)
     };
     // Complete: every object is there. Only the files restored now are downloaded (and their hashes checked);
     // Home Git bundles and plain blobs are fetched, and checked, when first needed (`restore_bundle`, `fetch_blob`).
-    if let Some(o) = m.objects.iter().find(|o| !existing.contains(&blob_key(&o.sha256))) {
+    if let Some(o) = m.objects.iter().find(|o| !o.name.starts_with(EXTRA) && !existing.contains(&blob_key(&o.sha256))) {
         bail!("backup {key} is incomplete: object {} is missing", o.name);
     }
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![];
@@ -1449,6 +1551,15 @@ pub fn spawn(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extra_files_restore_only_under_the_data_folder() {
+        let data = Path::new("/data");
+        assert_eq!(extra_path(data, "data/recall/snapshot/ws1/funes/memory/a.lance"), Some(PathBuf::from("/data/recall/snapshot/ws1/funes/memory/a.lance")));
+        for bad in ["data/../state.db", "data//etc/passwd", "data/", "recall/x", "state.db"] {
+            assert_eq!(extra_path(data, bad), None, "{bad}");
+        }
+    }
 
     const NOW: i64 = 1_800_000_000_000;
     const MIN: i64 = 60_000;

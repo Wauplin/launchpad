@@ -178,7 +178,7 @@ Each evaluation records its callers and what each did with the answer. Cursors b
 
 ## Recall
 
-Recall (`crates/recall`) is a derived search index over past sessions; see [Recall](recall.md) and [its invariants](invariants/recall.md). It lives on Home only, in `<data>/recall/ws/<workspace>`: `funes/` (the `FUNES_HOME` of that workspace's Funes memory, a Lance dataset), `ledger.db` (SQLite) and `spool/`. Nothing of it is in `state.db` or in Home's backups.
+Recall (`crates/recall`) is a derived search index over past sessions; see [Recall](recall.md) and [its invariants](invariants/recall.md). It lives on Home only, in `<data>/recall/ws/<workspace>`: `funes/` (the `FUNES_HOME` of that workspace's Funes memory, a Lance dataset), `ledger.db` (SQLite) and `spool/`. Nothing of it is in `state.db`. Home's backups carry it as files (`snapshot.rs`, through `Extensions::backup_files`: objects `data/recall/snapshot/<workspace>/…`, restored to that folder and moved into place at start once checked).
 
 ```mermaid
 flowchart LR

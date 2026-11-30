@@ -2,7 +2,7 @@
 //! and its output.
 //!
 //! Home runs it as a one-shot child per call, never as a service: `funes index <turns file>` to add turns and
-//! `funes recall` to search. Only these two: `funes status` asks the network for a newer release. Each workspace has its own `FUNES_HOME`, so the workspace boundary is a folder, not a
+//! `funes recall` to search, plus `funes --version` once (`version`). Only these: `funes status` asks the network for a newer release. Each workspace has its own `FUNES_HOME`, so the workspace boundary is a folder, not a
 //! filter. The child gets a cleared environment: no Hugging Face token, its own `HOME`, the model cache of the image
 //! (`HF_HOME`, `HF_HUB_CACHE`, offline) and no telemetry (`DO_NOT_TRACK`). Funes' own integrations, hooks and Hub
 //! push are never used.
@@ -62,6 +62,20 @@ pub fn ready(app: &App, rerank: bool) -> Result<PathBuf> {
         }
     }
     Ok(bin)
+}
+
+/// `funes --version` (local, offline), read once: a memory written by another Funes is not reused (`snapshot::Compat`).
+/// None without the program.
+pub fn version(app: &App) -> Option<String> {
+    static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let bin = binary(app)?;
+    VERSION
+        .get_or_init(|| {
+            let out = std::process::Command::new(bin).arg("--version").env_clear().env("PATH", "/usr/local/bin:/usr/bin:/bin").env("HF_HUB_OFFLINE", "1").env("DO_NOT_TRACK", "1").env("FUNES_NO_TELEMETRY", "1").env("NO_COLOR", "1").stdin(Stdio::null()).output().ok()?;
+            let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            (out.status.success() && !v.is_empty()).then_some(v)
+        })
+        .clone()
 }
 
 pub struct Output {

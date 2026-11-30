@@ -3,8 +3,8 @@
 //! - After a turn (`turn_ended`, `turn_saved`): the session is marked, and the worker indexes what is new in it.
 //! - Backfill (`recall.backfill`): every stored session of a workspace, in the background. The ledger makes it
 //!   idempotent (a session's cursor moves only after Funes accepted its turns) and resumable. The worker catches up
-//!   every workspace on its own, so Home continues after a restart and indexes again when the memory is gone (the
-//!   memory is derived and not in Home's backups).
+//!   every workspace on its own, so Home continues after a restart, from the memory Home's backups brought back
+//!   (`snapshot`), and indexes again when the memory is gone or cannot be reused.
 //! - Always on: there is no switch. Without the `funes` program or its weights, nothing is indexed, quietly.
 //! - One writer at a time for all of Home (`Service::writer`): Funes allows one per memory, and Home's CPU is small.
 //!
@@ -20,9 +20,10 @@ use launchpad_core::model::{Session, SessionStatus};
 use launchpad_core::util::now_ms;
 use serde::{Deserialize, Serialize};
 
-use crate::convert::{self, CONVERTER_VERSION};
+use crate::convert;
 use crate::funes;
 use crate::ledger::{Ledger, TurnRow};
+use crate::snapshot::{self, Compat};
 
 /// A session that does not run is final once quiet for this long: its end without a `turn_end` (stopped, failed)
 /// is indexed too.
@@ -40,7 +41,7 @@ pub struct Service {
     /// Sessions with a finished turn to index, with how often they were tried.
     dirty: Mutex<HashMap<String, u32>>,
     wake: tokio::sync::Notify,
-    writer: tokio::sync::Mutex<()>,
+    pub(crate) writer: tokio::sync::Mutex<()>,
     /// One search at a time for all of Home: each loads both models (about 0.9 GB), and Home's CPU is small.
     pub(crate) reader: tokio::sync::Mutex<()>,
     /// Workspaces whose backfill runs now.
@@ -89,24 +90,29 @@ pub fn left_out(config: &launchpad_core::config::RecallConfig, s: &Session) -> O
     }
 }
 
-/// Opens a workspace's ledger for writing. A memory built by another converter, or whose Funes files are gone,
-/// starts again from nothing: its turn IDs would not match what this converter emits.
+/// Opens a workspace's ledger for writing. A memory built by another converter (its turn IDs would not match what
+/// this converter emits), embedder or Funes (`snapshot::Compat`), or whose Funes files are gone, starts again from
+/// nothing.
 fn open_for_writing(app: &App, ws: &str) -> Result<(PathBuf, Ledger)> {
     let dir = workspace_dir(app, ws)?;
-    let version = CONVERTER_VERSION.to_string();
+    let compat = Compat::current(app);
     if dir.join("ledger.db").exists() {
         let ledger = Ledger::open(&dir)?;
-        let stale = ledger.meta("converter")?.is_some_and(|v| v != version);
+        let stale = Compat::of_ledger(&ledger)?.mismatch(&compat);
         let lost = ledger.totals()?.turns > 0 && !dir.join("funes").join("memory").exists();
-        if stale || lost {
-            tracing::info!("recall: the memory of workspace {ws} starts again ({})", if stale { "another converter version" } else { "its Funes files are gone" });
+        if stale.is_some() || lost {
+            tracing::info!("recall: the memory of workspace {ws} starts again ({})", stale.map_or("its Funes files are gone".to_string(), |why| format!("built with {why}")));
             std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
         }
     }
     let ledger = Ledger::open(&dir)?;
     if ledger.meta("converter")?.is_none() {
-        ledger.set_meta("converter", &version)?;
         ledger.set_meta("created_at", &now_ms().to_string())?;
+    }
+    // Known values only, so an older ledger learns them and a later change is seen.
+    let recorded = Compat::of_ledger(&ledger)?;
+    if ledger.meta("converter")?.is_none() || (recorded.embedder.is_none() && compat.embedder.is_some()) || (recorded.funes.is_none() && compat.funes.is_some()) {
+        compat.record(&ledger)?;
     }
     Ok((dir, ledger))
 }
@@ -499,6 +505,7 @@ pub async fn reset(app: &App, ws: &str) -> Result<()> {
     if dir.exists() {
         tokio::fs::remove_dir_all(&dir).await.with_context(|| format!("removing {}", dir.display()))?;
     }
+    snapshot::forget(app, ws);
     Ok(())
 }
 
@@ -510,6 +517,15 @@ pub fn spawn(app: &App) {
     }
     let app = app.clone();
     tokio::spawn(async move {
+        // The memories a restore brought back, before anything writes.
+        {
+            let svc = service(&app);
+            let _writer = svc.writer.lock().await;
+            let a = app.clone();
+            if let Err(e) = tokio::task::spawn_blocking(move || snapshot::import_all(&a)).await {
+                tracing::warn!("recall: bringing back the backup's indexes: {e}");
+            }
+        }
         let svc = service(&app);
         let mut catch_up = tokio::time::Instant::now() + Duration::from_secs(120);
         loop {

@@ -36,7 +36,8 @@ launchpad recall status
 Home backfills every workspace on its own. `launchpad recall backfill [--dry-run]` (admin access, or the Backfill button) starts it at once: it indexes every stored session of the workspace in the background on Home.
 
 - It skips what is already indexed and continues after an interruption: a ledger beside the index records, per session, the event it is indexed through.
-- Home continues an interrupted backfill by itself, and indexes a workspace again when its index is gone. The index is not part of Home's backups, so a Home in a Space builds it again after each restart, in the background.
+- Home continues an interrupted backfill by itself, and indexes a workspace again when its index is gone. Home's backups carry each workspace's index with what it holds, so a Home that restarts in a Space, updates or restores a backup brings the index back and indexes only the turns that are new since (`recall status` shows when, under `index.restored`). An index from another converter, embedder revision or Funes version, or one a restore brought back incomplete, is not used: Home logs why and builds it again in the background.
+- Backups upload only what changed: each file of an index is stored once by its content (Funes data files never change), and the minute timer takes a workspace's index at most every 30 minutes, only when it moved; a planned stop, Back up now and Update Home take it whenever it moved.
 - `--dry-run` only counts what it would do.
 
 `launchpad recall status` shows the result. Its numbers:
@@ -74,7 +75,7 @@ The weights add about 0.75 GB to the image and the program about 0.22 GB. A sear
 
 ## Limits
 
-- The index is rebuilt after each restart of a Home in a Space (it is not in the backups).
+- An index restored with Home can be up to 30 minutes older than the database restored with it: the turns in between are indexed again after the start, not lost.
 - Funes has no per-bot scope: `--bot` and `--mine` filter the hits after ranking.
 - The repository filter of Funes is not used: Home has no checkout of the sessions' folders.
 - Models are English first (`bge-small-en`).

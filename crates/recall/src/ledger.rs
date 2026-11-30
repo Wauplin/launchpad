@@ -158,6 +158,23 @@ impl Ledger {
         Ok(())
     }
 
+    /// Changes whenever the ledger records something (a commit, a skip, an error, a new ledger): a snapshot is taken
+    /// again only when it moved (`snapshot`).
+    pub fn mark(&self) -> Result<String> {
+        let c = self.conn()?;
+        let (n, cursors, updated, failures): (i64, i64, i64, i64) = c.query_row("SELECT COUNT(*), COALESCE(SUM(cursor), 0), COALESCE(MAX(updated_at), 0), COALESCE(SUM(failures), 0) FROM session", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let turns: i64 = c.query_row("SELECT COUNT(*) FROM turn", [], |r| r.get(0))?;
+        let created = self.meta("created_at")?.unwrap_or_default();
+        Ok(format!("{created}:{n}:{cursors}:{updated}:{failures}:{turns}"))
+    }
+
+    /// A consistent copy of the ledger at `target` (SQLite's own `VACUUM INTO`), whatever else writes meanwhile.
+    pub fn copy_to(&self, target: &Path) -> Result<()> {
+        let _ = std::fs::remove_file(target);
+        self.conn()?.execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()]).with_context(|| format!("copying the ledger to {}", target.display()))?;
+        Ok(())
+    }
+
     /// The indexed turn of a session at Funes `seq`.
     pub fn turn(&self, id: &str, fseq: i64) -> Result<Option<TurnRow>> {
         let row = self.conn()?.query_row("SELECT fseq, lp_seq, lp_end, ts FROM turn WHERE session_id = ?1 AND fseq = ?2", params![id, fseq], |r| {
