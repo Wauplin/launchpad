@@ -32,6 +32,8 @@ sealed interface Route {
     data object Schedules : Route
     data object Folders : Route
     data class Folder(val id: String, val title: String = "") : Route
+    /** A folder's Files (`/projects/<id>/code`): read-only. */
+    data class Files(val projectId: String, val title: String = "") : Route
     data object Topics : Route
     data class Topic(val id: String, val title: String = "") : Route
     data object Knowledge : Route
@@ -58,6 +60,7 @@ fun tabOf(route: Route): Tab = when (route) {
 private fun parentOf(route: Route): Route? = when (route) {
     is Route.FolioReader -> Route.Folios
     is Route.Folder -> Route.Folders
+    is Route.Files -> Route.Folder(route.projectId, route.title)
     is Route.Topic -> Route.Topics
     is Route.KnowledgeNote -> Route.Knowledge
     Route.ThisPhone -> Route.Settings
@@ -159,6 +162,7 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
         Route.Schedules -> "/schedules?ws=$ws"
         Route.Folders -> "/projects?ws=$ws"
         is Route.Folder -> "/projects/${e(route.id)}?ws=$ws"
+        is Route.Files -> "/projects/${e(route.projectId)}/code?ws=$ws"
         Route.Topics -> "/topics?ws=$ws"
         is Route.Topic -> "/topics/${e(route.id)}?ws=$ws"
         Route.Knowledge -> "/knowledge?ws=$ws"

@@ -335,7 +335,7 @@ fun FolderScreen(route: Route.Folder) {
                     (it.gh_repo ?: it.remote_url)?.let { r -> Field("Remote", r) }
                     if (!it.plain) Field("When done", WHEN_DONE.firstOrNull { w -> w.first == it.when_done }?.second ?: it.when_done.ifBlank { "Keep the branch" })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SmallButton("file", "Files ↗") { openInBrowser(context, "/projects/${enc(route.id)}/code?ws=$workspace") }
+                        SmallButton("file", "Files") { Graph.nav.open(Route.Files(route.id, route.title)) }
                         SmallButton("sliders", "Settings ↗") { openInBrowser(context, "/projects/${enc(route.id)}?ws=$workspace") }
                     }
                 }

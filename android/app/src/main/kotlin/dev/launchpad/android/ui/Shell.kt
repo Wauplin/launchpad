@@ -128,6 +128,7 @@ fun Shell() {
                 Route.Schedules -> SchedulesScreen()
                 Route.Folders -> FoldersScreen()
                 is Route.Folder -> FolderScreen(top)
+                is Route.Files -> FilesScreen(top)
                 Route.Topics -> TopicsScreen()
                 is Route.Topic -> TopicScreen(top)
                 Route.Knowledge -> KnowledgeScreen()
