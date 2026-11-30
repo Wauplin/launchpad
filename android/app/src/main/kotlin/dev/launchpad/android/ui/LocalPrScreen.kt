@@ -348,8 +348,8 @@ fun LocalPrScreen(route: Route.LocalPr) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(remote, { remote = it }, Modifier.fillMaxWidth(), label = { Text("Remote branch name") }, singleLine = true)
-                CheckRow("As a GitHub draft", draft, true) { draft = it }
-                CheckRow("From my fork", fork, p.pushed_head == null) { fork = it }
+                LocalPrCheck("As a GitHub draft", draft, true) { draft = it }
+                LocalPrCheck("From my fork", fork, p.pushed_head == null) { fork = it }
                 Muted("From my fork: push to your fork of origin and open the PR from it, when you cannot push to origin.")
             }
         },
@@ -413,7 +413,7 @@ private fun BannerBox(background: Color, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun CheckRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private fun LocalPrCheck(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, role = Role.Checkbox) { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
         Text(label, Modifier.padding(start = 8.dp), fontSize = Type.body)

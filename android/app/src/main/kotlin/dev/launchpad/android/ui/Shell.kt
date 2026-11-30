@@ -139,6 +139,12 @@ fun Shell() {
                 Route.Setup -> SetupScreen()
                 Route.ThisPhone -> ThisPhoneScreen()
                 is Route.LocalPr -> LocalPrScreen(top)
+                Route.WorkspaceSettings -> WorkspaceSettingsScreen()
+                Route.Presets -> PresetsScreen()
+                Route.Runners -> RunnersScreen()
+                Route.Usage -> UsageScreen()
+                Route.Profiles -> ProfilesScreen()
+                Route.Connections -> ConnectionsScreen()
                 is Route.Browser -> HandoffScreen(top)
             }
         }

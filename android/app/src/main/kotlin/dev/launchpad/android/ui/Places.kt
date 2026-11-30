@@ -473,38 +473,6 @@ fun kbLinks(text: String): String = Regex("\\[\\[([^\\]|]+)(\\|([^\\]]+))?]]").r
 // ------------------------------------------------------------------------------------------------ Settings and setup
 
 /** The settings pages of the web app; Appearance and This phone are on the phone, the others open in the browser. */
-private val SETTINGS = listOf(
-    Triple("sliders", "Workspace", "/settings/workspace"), Triple("preset", "Presets", "/settings/presets"), Triple("pr", "GitHub", "/settings/github"),
-    Triple("agents", "Profiles", "/settings/profiles"), Triple("spark", "Usage", "/settings/usage"), Triple("term", "Home and runners", "/settings/runners"),
-    Triple("gear", "Credentials", "/settings/credentials"), Triple("comment", "Slack", "/settings/slack"), Triple("link", "Connections", "/settings/connections"),
-    Triple("window", "Devices", "/settings/devices"),
-)
-
-/** Settings (web/src/features/settings/SettingsView.tsx). */
-@Composable
-fun SettingsScreen() {
-    val context = LocalContext.current
-    val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
-    val settings by Graph.store.settings.collectAsStateWithLifecycle()
-    Page("Settings") {
-        item { Heading("On this phone") }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Appearance", fontSize = Type.small, color = LocalLp.current.ink3)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for ((id, label) in listOf("system" to "System", "light" to "Light", "dark" to "Dark")) FilterChip(
-                        selected = settings.theme == id, onClick = { Graph.scope.launch { Graph.store.setSettings(Graph.store.settings.value.copy(theme = id)) } },
-                        label = { Text(label, fontSize = Type.small) },
-                    )
-                }
-            }
-        }
-        item { PlaceRow("window", "This phone", "Notifications, sign out") { Graph.nav.open(Route.ThisPhone) } }
-        item { Heading("On Home (browser)") }
-        items(SETTINGS, key = { it.third }) { (icon, label, path) -> PlaceRow(icon, "$label ↗") { openInBrowser(context, "$path?ws=$workspace") } }
-    }
-}
-
 /** Finish setup (web/src/features/setup/SetupView.tsx): what is left; each step is done in the browser. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

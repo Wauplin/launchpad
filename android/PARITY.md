@@ -4,7 +4,7 @@ The phone website (`web/src/mobile/`, the features it renders with `usePhone()`)
 
 Status words: **Native** (drawn in Compose, same behavior), **Partial** (native, with the listed gaps), **↗ Browser** (opens the exact web page in the browser, signed in there), **Missing** (not available on Android yet).
 
-Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on a device: see [Verification](#verification).
+Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothing below was checked on a device: see [Verification](#verification).
 
 ## Shell (`web/src/mobile/MobileShell.tsx`, `back.ts`, `PhoneHeader.tsx`)
 
@@ -17,7 +17,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Section bar: workspace button with the other workspaces' waiting count, centered section title, page end buttons, status | `SectionBar`, `TabEnd`, `StatusButton` | Native |
 | Detail bar (`PhoneBar`): ‹, title on two lines, ⋯, status only while it warns | `ScreenBar` (`ui/Components.kt`) | Native |
 | Workspace sheet: workspaces with their counts, current one checked, New workspace | `WorkspaceSheet` (`workspace.create`) | Native |
-| Server status popover | `StatusButton`: state, Space, last data, Refresh now | Partial: no runner list or Home update details (↗ Settings → Home and runners) |
+| Server status popover | `StatusButton`: state, Space, last data, Refresh now | Partial: no runner list or Home update details in the popover (they are in Settings → Home and runners) |
 | Maintenance banner (Home updating) | `ConnectionBar` (Updating) | Native |
 | Cold start on a link: Today, then the page's list, then the page | `Navigator.openFromOutside` (`parentOf`) | Native |
 | Overlays own one Back entry (`useBackClose`) | Sheets, dialogs and menus close on Back (Compose `BackHandler`, Material sheets) | Native |
@@ -36,7 +36,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Done: what was handled in the last 30 days, with where it went | `DoneRow` | Native |
 | Pull to refresh | `PullToRefreshBox` | Native |
 | Question: options to answer in place, Reply | `ItemActions` (`session.answer`) | Native |
-| Finished: Open, Seen (with Undo), Archive; Merge / Fix merge / Changes | Open, Seen, Archive native; its Local PR opens the native Local PR page | Partial: the session branch's Merge, Fix merge and Changes ↗ Browser |
+| Finished: Open, Seen (with Undo), Archive; Merge / Fix merge / Changes | Open, Seen, Archive native; its Local PR opens the native Local PR page + `BranchActions`: the branch line, Merge (when safe from a card, `worktree.merge` at the head shown, the action's confirmation), Fix (`worktree.fix-merge`) when a merge stopped | Partial: Changes ↗ Browser |
 | Failed: Resume (`session.resume` continue_turn), Open, Seen, Archive | `ItemActions` | Native |
 | Local PR: Review | Opens `LocalPrScreen` (below) | Native |
 | Proposal: Start / Send / Create…, Dismiss, Reply to a report, Mark read | `proposal.start`, `proposal.dismiss`, `proposal.reply` | Partial: the proposal card body (spec preview, Start all) ↗ Browser |
@@ -45,7 +45,7 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Review request: Open | ↗ GitHub page | ↗ Browser |
 | Routine failed: Open | Opens Schedules | Native |
 | Oracle failed: Open, Test, Pause, Mark read | Open (Schedules), Mark read (`oracle.mark-read`) | Partial: Test and Pause are on the oracle row in Schedules |
-| Runner / Home update: Open | ↗ `/settings/runners` | ↗ Browser |
+| Runner / Home update: Open | Opens `RunnersScreen` | Native |
 | Agent CLI update: Approve / Retry / Mark read, Skip this version | `cli-update.*` | Native |
 | Channel ask: Reply in place, Open channel, Mark read | `channel.post`, `channel.read` | Native |
 
@@ -115,7 +115,14 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 | Terminals (Home only): this workspace's terminals with status, Close (the web's confirmation for TUIs and running commands) or Remove, Close all, New terminal (the folder menu of `/api/terminals/folders`) | `TerminalsScreen`, `NewShellSheet` (`ui/TerminalScreen.kt`) | Native |
 | A terminal: live output and typing (reset/resume, acknowledgements, `?offset=` reconnect, size owner and Use this size), key bar (Tab, Esc, Ctrl, arrows, Copy, Paste, Clear, ^C, ^R, More), Restart here, exited banner | `TerminalScreen`, `TerminalLink` (OkHttp WebSocket), xterm.js in a sandboxed WebView (D-TERM) | Partial: links in the output are not tappable; no hardware-keyboard copy and paste shortcuts |
 | Go to a link or ID | `GoToDialog` → `/api/refs/resolve` | Native |
-| Settings | `SettingsScreen`: Appearance (device-local theme), This phone (notifications, updates, sign out) | Partial: Workspace, Presets, GitHub, Profiles, Usage, Runners, Credentials, Slack, Connections and Devices ↗ Browser (Devices is closed to device clients by Home) |
+| Settings: the phone's groups and row states (Workspace, Agents, Machines & access, This device, Help, Setup) | `ui/SettingsScreen.kt` | Native (Devices left out: Home refuses it to device clients) |
+| Settings → Workspace: name (`workspace.rename`), folders and bots, Delete (the web's texts; the last one cannot be deleted) | `WorkspaceSettingsScreen` | Partial: tool and MCP defaults, New bot ↗ |
+| Settings → Presets: name, text, Bots, Agent composer, Move up/down, Delete, New preset (`settings.set`) | `PresetsScreen` | Native (Move up/down in ⋯) |
+| Settings → Home and runners: Home update (Check, Update with "Then update the runners", Cancel), pending runners (Approve, Refuse), runners (badges, Remove, Update with progress, Check network), Agent CLI updates | `RunnersScreen` | Partial: Add a runner (its install command), Exit routes, Burst and Recall ↗ |
+| Settings → Usage: month, Agents · Tokens · Cost, per day and per harness × profile | `UsageScreen` | Native (read-only) |
+| Settings → Profiles: list, default model and effort (`profile.set`) | `ProfilesScreen` | Partial: new profiles, environment, logins, billing and limits ↗ |
+| Settings → Connections: outgoing (add, delete), incoming hooks (create with the secret shown once, copy, delete) | `ConnectionsScreen` | Native |
+| Settings → Credentials and tools, Slack, GitHub, Onboarding | ↗ | ↗ Browser (tokens stay out of the app) |
 | Finish setup (steps left) | `SetupScreen` (`/api/setup/checklist`), shown when steps are left | Partial: each step ↗ Browser |
 
 ## Folios (`/folios/<slug>`, `features/folios/FolioReader.tsx`, `render.tsx`)
@@ -157,8 +164,10 @@ Based on source inspection of `web/` at `fd68fb7d`. Nothing below was checked on
 - **D-SKETCH**: sketches run in a WebView with JavaScript but no network and no file or content access. Their one bridge to the app is `folio.data` (`SketchBridge`), checked like the web reader (`refuseSketchCall`: the sketch's own key prefix, the key format, 64 KB values, 60 calls every 10 seconds) before the app calls the folio's data API.
 - **D-MERMAID**: Mermaid diagrams are drawn by the website's own Mermaid (the version of `web/pnpm-lock.yaml`, fetched at build time by the `webAssets` Gradle task with its integrity checked, shipped in the APK's assets) in a WebView that loads only the app's assets, with one bridge for the height and the error.
 - **D-TERM**: the terminal's socket, key bar and actions are native; the screen is the website's xterm.js (from the APK's assets, like Mermaid) in a WebView that loads nothing else, whose one bridge carries output in, keystrokes out, the fitted size and render acknowledgements.
-- **Browser hand-offs**: Local PR review, Merge and Publish, Outbox and Suggestion cards, Files, and the settings pages other than Appearance and This phone open their exact web page.
+- **Browser hand-offs**: the settings pages that handle tokens (Credentials and tools, Slack, GitHub), adding a runner, Exit routes, Burst and Recall, a session's Changes and Git panel, Files search and commit diffs, channel and bot settings, and launch context chips open their exact web page. Every owner click the app does draw (Merge, Publish, Post, Send, Discard, Approve, Update) keeps the web's confirmation text and label, and a write whose answer never came is never repeated.
 
 ## Verification
 
-What was checked for this matrix (2026-11-30): the app compiles (`:app:compileDebugKotlin`), `:app:assembleDebug` and `:app:assembleRelease` (R8, debug key) build, the `FolioDoc` unit tests pass, and the launcher icon was checked under circle, rounded square, squircle and teardrop masks and as a themed icon. Not checked: the release-gate walk on a signed APK (both themes, narrow screens, large text, keyboard, Back, offline restart, reconnect, notification links, upgrade over the installed app); it needs a phone and a Home.
+What was checked (2026-11-30, at the commit that adds this text): the app compiles (`:app:compileDebugKotlin`), `:app:assembleDebug` and `:app:assembleRelease` (R8, debug key) build, the release APK holds the web bundles (`assets/web/`, `assets/terminal/`) and keeps the WebView bridges' methods, and the unit tests pass (32: `FolioDoc`, `FolioSketch`, `LaunchOptions`, `Review`, `Terminals`, `SettingsLogic`, `Files`, `BranchState`). The launcher icon was checked earlier under circle, rounded square, squircle and teardrop masks and as a themed icon. The request bodies of the new writes were compared with Home's Rust types (`NewCron`, `ScheduleRequest`, `LaunchDelay`, `CronCondition`, the folio data, ask and topic routes, the terminal WebSocket in `crates/server/src/terminals.rs`).
+
+Not checked: nothing ran on a device or an emulator, so the release-gate walk on a signed APK is still open (both themes, narrow screens, large text, keyboard, Back, offline restart, reconnect, notification links, upgrade over the installed app), and so are the WebView parts (Mermaid drawing, sketch data calls, xterm.js input with the soft keyboard), and whether the Hugging Face Space edge accepts the Bearer token on the terminal WebSocket upgrade. They need a phone (or an emulator with hardware acceleration) and a Home on a Space: the app talks only to Space origins.

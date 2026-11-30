@@ -85,6 +85,8 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                         Graph.scope.launch { Sends.action("session.resume", mapOf("id" to session), kotlinx.serialization.json.buildJsonObject { put("continue_turn", kotlinx.serialization.json.JsonPrimitive(true)) }, done = "Resumed") }
                     }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("session.resume", "Resume")) }
                     if (pr != null) Button(onClick = { Graph.nav.open(Route.LocalPr(pr.record, pr.title)) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Local PR") }
+                    // The branch: Merge when safe from a card, Fix when a merge stopped, else Changes.
+                    if (item.kind == "finished" && pr == null && session != null) BranchActions(session, sessions.firstOrNull { it.id == session })
                     if (item.kind == "finished" && pr == null) Button(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") } else OutlinedButton(onClick = open, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
                     if (session != null) OutlinedButton(onClick = {
                         Graph.scope.launch {
@@ -104,7 +106,7 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
                     val ws = item.workspaces.firstOrNull()
                     if (ws != null) OutlinedButton(onClick = { Graph.scope.launch { Sends.action("oracle.mark-read", mapOf("workspace" to ws, "slug" to item.record), done = "Marked read") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label("oracle.mark-read", "Mark read")) }
                 }
-                "runner", "home_update" -> Button(onClick = { openInBrowser(context, "/settings/runners?ws=$workspace") }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open ↗") }
+                "runner", "home_update" -> Button(onClick = { Graph.nav.open(Route.Runners) }, modifier = Modifier.heightIn(min = 44.dp)) { Text("Open") }
                 "cli_update" -> {
                     val action = item.action
                     if (action != null) Button(onClick = { Graph.scope.launch { Sends.action(action, mapOf("id" to item.record), done = "Done") } }, modifier = Modifier.heightIn(min = 44.dp)) { Text(label(action, "Approve")) }
