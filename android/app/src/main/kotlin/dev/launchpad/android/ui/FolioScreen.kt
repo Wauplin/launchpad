@@ -349,7 +349,15 @@ private fun Modifier.onLongPress(action: () -> Unit): Modifier = pointerInput(ac
                 if (!ch.pressed || (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) { ended = true; break }
             }
         }
-        if (held == null && !ended) action()
+        if (held == null && !ended) {
+            action()
+            // The lift that ends a long press is not a tap: a link under the finger stays closed.
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                e.changes.forEach { it.consume() }
+                if (e.changes.none { it.pressed }) break
+            }
+        }
     }
 }
 
