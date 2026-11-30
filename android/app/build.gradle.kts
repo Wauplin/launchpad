@@ -1,3 +1,10 @@
+import java.net.Authenticator
+import java.net.PasswordAuthentication
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.zip.GZIPInputStream
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -107,4 +114,66 @@ dependencies {
     implementation(libs.commonmark.autolink)
     implementation(libs.snakeyaml.engine)
     testImplementation(libs.junit)
+}
+
+// Web bundles the app draws in sandboxed WebViews: Mermaid for folio diagrams, xterm.js for terminals. Each comes
+// from the npm registry at the exact version and integrity of web/pnpm-lock.yaml (the web app's own), so Android and
+// the website draw with the same code; nothing is committed and the APK serves them from its assets (no network).
+abstract class WebAssets : DefaultTask() {
+    @get:InputFile abstract val lock: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun fetch() {
+        val lockText = lock.get().asFile.readText()
+        // Behind an authenticating proxy (Gradle's own `systemProp.https.proxyUser`), answer its challenge.
+        System.getProperty("https.proxyUser")?.let { user ->
+            Authenticator.setDefault(object : Authenticator() {
+                override fun getPasswordAuthentication() = PasswordAuthentication(user, System.getProperty("https.proxyPassword", "").toCharArray())
+            })
+        }
+        val out = outputDir.get().asFile.resolve("web").apply { deleteRecursively(); mkdirs() }
+        // package to the files it needs (path in the package to the asset name)
+        val wanted = mapOf(
+            "mermaid" to mapOf("dist/mermaid.min.js" to "mermaid.min.js"),
+            "@xterm/xterm" to mapOf("lib/xterm.js" to "xterm.js", "css/xterm.css" to "xterm.css"),
+            "@xterm/addon-fit" to mapOf("lib/addon-fit.js" to "addon-fit.js"),
+        )
+        for ((name, files) in wanted) {
+            val quoted = if (name.startsWith("@")) "'$name@" else "$name@"
+            val m = Regex("""(?m)^  ${Regex.escape(quoted)}([0-9][^:']*)'?:\n    resolution: \{integrity: (sha512-[A-Za-z0-9+/=]+)""").find(lockText)
+                ?: throw GradleException("$name is not in web/pnpm-lock.yaml")
+            val (version, integrity) = m.destructured
+            val url = "https://registry.npmjs.org/$name/-/${name.substringAfter('/')}-$version.tgz"
+            val bytes = URI(url).toURL().openStream().use { it.readBytes() }
+            val sha = "sha512-" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(bytes))
+            if (sha != integrity) throw GradleException("$url does not match its integrity in web/pnpm-lock.yaml")
+            // A tar reader for the few files needed: 512-byte headers, names under package/.
+            val tar = GZIPInputStream(bytes.inputStream()).readBytes()
+            var at = 0
+            val found = mutableSetOf<String>()
+            while (at + 512 <= tar.size) {
+                val header = tar.copyOfRange(at, at + 512)
+                if (header.all { it == 0.toByte() }) break
+                fun field(from: Int, len: Int) = String(header, from, len, Charsets.US_ASCII).trimEnd('\u0000', ' ')
+                val prefix = field(345, 155)
+                val path = (if (prefix.isEmpty()) "" else "$prefix/") + field(0, 100)
+                val size = field(124, 12).trim().ifEmpty { "0" }.toLong(8).toInt()
+                val inPackage = path.substringAfter('/')
+                files[inPackage]?.let { asset -> out.resolve(asset).writeBytes(tar.copyOfRange(at + 512, at + 512 + size)); found += inPackage }
+                at += 512 + ((size + 511) / 512) * 512
+            }
+            val missing = files.keys - found
+            if (missing.isNotEmpty()) throw GradleException("$name $version has no $missing")
+        }
+    }
+}
+
+val webAssets = tasks.register<WebAssets>("webAssets") {
+    lock.set(rootProject.file("../web/pnpm-lock.yaml"))
+    outputDir.set(layout.buildDirectory.dir("generated/webAssets"))
+}
+
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(webAssets, WebAssets::outputDir) }
 }

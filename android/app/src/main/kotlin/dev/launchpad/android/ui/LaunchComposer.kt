@@ -50,7 +50,10 @@ import dev.launchpad.android.data.LpJson
 import dev.launchpad.android.data.Outgoing
 import dev.launchpad.android.data.SendState
 import dev.launchpad.android.data.Sends
+import dev.launchpad.android.data.CronDraft
+import dev.launchpad.android.data.StartCondition
 import dev.launchpad.android.data.agents
+import dev.launchpad.android.data.conditionsError
 import dev.launchpad.android.gen.FileAttachment
 import dev.launchpad.android.gen.Preset
 import dev.launchpad.android.gen.Profile
@@ -66,6 +69,8 @@ import kotlinx.serialization.json.put
 
 /** The choices of When done for a new worktree (web/src/features/launch/worktreeChoices.ts). */
 val WHEN_DONE = listOf("keep" to "Keep the branch", "local_pr" to "Local PR", "merge" to "Merge into its base", "draft_pr" to "Draft PR on GitHub", "open_pr" to "Open PR on GitHub", "read_only" to "Read-only")
+/** Launch ▾: now, later (start conditions) or repeatedly (a routine). */
+val TIMINGS = listOf("now" to "Launch now", "later" to "Start later…", "repeat" to "Repeat on a schedule…")
 val PERMISSIONS = listOf("yolo" to "Full access", "auto" to "Auto", "approvals" to "Ask for approvals")
 
 /** Profiles (`GET /api/config`) and agent presets (`GET /api/settings/shared`), cached for the next start. */
@@ -86,8 +91,9 @@ private suspend fun loadChoices(): Pair<List<Profile>, List<Preset>> {
 /**
  * The launch composer (web/src/features/launch/Composer.tsx, the phone's full-screen sheet): the prompt and files,
  * Folder, When done, Profile, Permissions, Model, Effort and presets, then Launch. Its defaults are the workspace's
- * latest agent's; the prompt is a draft kept on this phone until launched. Start later and Repeat open the web
- * composer (android/PARITY.md). A launch needs a live connection and is never repeated after an uncertain answer.
+ * latest agent's; the prompt is a draft kept on this phone until launched. Run in, Into, Runner, Tools, Start later
+ * and Repeat follow the web's options sheet and Launch ▾ menu. A launch needs a live connection and is never repeated
+ * after an uncertain answer.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -118,6 +124,20 @@ fun LaunchComposer(route: Route.Composer) {
     var effort by rememberSaveable { mutableStateOf("") }
     var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var state by remember { mutableStateOf<Outgoing?>(null) }
+    // Launch options of the phone website's sheet: Run in (base), Into, Runner, Tools; and when: now, later, repeat.
+    var base by rememberSaveable(folderId) { mutableStateOf<String?>(null) }
+    var into by rememberSaveable(folderId) { mutableStateOf<String?>(null) }
+    var runnerId by rememberSaveable { mutableStateOf<String?>(null) }
+    var toolsOff by remember { mutableStateOf(listOf<String>()) }
+    var toolsOn by remember { mutableStateOf(listOf<String>()) }
+    var timing by rememberSaveable { mutableStateOf("now") }
+    var conditions by remember { mutableStateOf(listOf<StartCondition>()) }
+    val harnesses = rememberHarnesses()
+    val supportsQuota = harnesses.firstOrNull { it.id == profile?.harness }?.capabilities?.quota ?: false
+    var cron by remember { mutableStateOf(CronDraft.default(supportsQuota)) }
+    var cronValid by remember { mutableStateOf(false) }
+    val branches = rememberBranches(folder?.takeIf { !it.plain }?.id)
+    val worktree = folder != null && !folder.plain
 
     LaunchedEffect(route.uris) {
         for (uri in route.uris) launch {
@@ -144,8 +164,38 @@ fun LaunchComposer(route: Route.Composer) {
         put("presets", JsonArray(chosen.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         if (folder != null) {
             put("target", buildJsonObject { put("kind", "project"); put("project_id", folder.id) })
-            if (!folder.plain) put("worktree", buildJsonObject { put("base", JsonNull); put("into", JsonNull); put("include_changes", false); put("when_done", whenDone) })
+            if (!folder.plain) put("worktree", buildJsonObject {
+                put("base", base?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: JsonNull)
+                put("into", into?.takeIf { whenDone != "read_only" }?.let { kotlinx.serialization.json.JsonPrimitive(it) } ?: JsonNull)
+                put("include_changes", false); put("when_done", whenDone)
+            })
         } else put("target", buildJsonObject { put("kind", "temp") })
+        runnerId?.let { put("runner_id", it) }
+        put("tools_off", JsonArray(toolsOff.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        if (toolsOn.isNotEmpty()) put("tools_on", JsonArray(toolsOn.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+    }
+
+    val timingError = when (timing) {
+        "later" -> if (conditions.isEmpty()) "Add a start condition, or choose Launch now" else conditionsError(conditions)
+        "repeat" -> if (!cronValid) cron.error(supportsQuota) ?: "Fix the schedule" else null
+        else -> null
+    }
+
+    /** Start later (`POST /api/launch/schedules`) and Repeat (`POST /api/launch/crons`): sent once; an unclear answer is shown, never repeated. */
+    fun schedule() {
+        val body = if (timing == "repeat") cronBody(spec(), cron) else buildJsonObject { put("spec", spec()); put("conditions", JsonArray(conditions.map { it.json() })) }
+        val path = if (timing == "repeat") "/api/launch/crons" else "/api/launch/schedules"
+        val o = Outgoing(Sends.newKey(), text.trim(), "POST", path, body)
+        state = o
+        scope.launch {
+            val r = Sends.deliver(o)
+            state = r
+            if (r.state == SendState.Sent) {
+                Graph.cache.writeText("draft-$draftKey", "")
+                Graph.toast(if (timing == "repeat") "Routine created" else "Scheduled")
+                Graph.nav.replace(Route.Schedules)
+            }
+        }
     }
 
     fun launch() {
@@ -180,6 +230,10 @@ fun LaunchComposer(route: Route.Composer) {
             Choice("Folder", folder?.name ?: "No folder (temporary)", listOf<Pair<String?, String>>(null to "No folder (temporary)") + folders.map { it.id to it.name }) { folderId = it }
             if (folder != null && !folder.plain) Choice("When done", WHEN_DONE.firstOrNull { it.first == whenDone }?.second ?: whenDone, WHEN_DONE.map { it.first to it.second }) { whenDone = it }
             if (profiles.isNotEmpty()) Choice("Profile", profile?.name ?: "Default", profiles.map { it.id to (it.name + (it.harness?.let { h -> " · $h" } ?: "")) }) { profileId = it }
+            if (worktree) {
+                RunInChoice(branches, base) { base = it; into = null }
+                if (whenDone != "read_only") IntoChoice(branches, base, into) { into = it }
+            }
             Choice("Permissions", PERMISSIONS.firstOrNull { it.first == permission }?.second ?: permission, PERMISSIONS.map { it.first to it.second }) { permission = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(model, { model = it }, Modifier.weight(1f), label = { Text("Model") }, placeholder = { Text(profile?.model ?: "Default") }, singleLine = true)
@@ -192,24 +246,39 @@ fun LaunchComposer(route: Route.Composer) {
                     for (p in agentPresets) FilterChip(selected = p.id in chosen, onClick = { chosen = if (p.id in chosen) chosen - p.id else chosen + p.id }, label = { Text(p.label, fontSize = Type.small) })
                 }
             }
-            Muted("Paid usage stays off. Start later and Repeat on a schedule are in More ↗.")
+            RunnerChoice(runnerId) { runnerId = it }
+            ToolsChoice(workspace, folder?.id, toolsOff, toolsOn) { off, on -> toolsOff = off; toolsOn = on }
+            Choice("When", TIMINGS.first { it.first == timing }.second, TIMINGS) { t ->
+                timing = t
+                if (t != "later") conditions = emptyList()
+                if (t == "repeat") cron = CronDraft.default(supportsQuota)
+            }
+            when (timing) {
+                "later" -> StartConditions(conditions, profile?.harness, agents(workspace, sessions, projects), onChange = { conditions = it })
+                "repeat" -> CronEditor(cron, harnesses.firstOrNull { it.id == profile?.harness }?.name ?: "The agent", supportsQuota, onChange = { cron = it }, onValid = { cronValid = it })
+            }
+            Muted("Paid usage stays off. Context (references, files, traces, topics, folios, skills) and the cost limit are in More ↗.")
         }
         HorizontalDivider(color = c.line2)
         Column(Modifier.background(c.chrome).navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             state?.let { o ->
                 when (o.state) {
-                    SendState.Sending -> Muted("Launching…")
+                    SendState.Sending -> Muted(if (timing == "now") "Launching…" else if (timing == "repeat") "Creating…" else "Scheduling…")
                     SendState.NotSent -> Text("Not launched: ${o.error ?: "no connection"}", fontSize = Type.small, color = c.danger)
-                    SendState.Uncertain -> Text("No answer from Home: check Agents before launching again", fontSize = Type.small, color = c.attn)
+                    SendState.Uncertain -> Text("No answer from Home: check ${if (timing == "now") "Agents" else "Schedules"} before trying again", fontSize = Type.small, color = c.attn)
                     SendState.Sent -> {}
                 }
             }
+            timingError?.let { Text(it, fontSize = Type.small, color = c.attn) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Button(
-                    onClick = ::launch,
-                    enabled = text.isNotBlank() && uploading == 0 && state?.state != SendState.Sending && state?.state != SendState.Uncertain,
+                    onClick = { if (timing == "now") launch() else schedule() },
+                    enabled = text.isNotBlank() && uploading == 0 && timingError == null && state?.state != SendState.Sending && state?.state != SendState.Uncertain,
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { LpIcon("play", size = 14.dp, color = androidx.compose.ui.graphics.Color.White); Text("  Launch", fontWeight = FontWeight.SemiBold) }
+                ) {
+                    LpIcon(when (timing) { "later" -> "clock"; "repeat" -> "refresh"; else -> "play" }, size = 14.dp, color = androidx.compose.ui.graphics.Color.White)
+                    Text(when (timing) { "later" -> "  Schedule"; "repeat" -> "  Create routine"; else -> "  Launch" }, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

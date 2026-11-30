@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import kotlinx.serialization.builtins.serializer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,14 @@ import dev.launchpad.android.data.thread
 import dev.launchpad.android.data.titleOf
 import dev.launchpad.android.gen.Session
 import dev.launchpad.android.gen.Topic
+import dev.launchpad.android.data.LpJson
+import dev.launchpad.android.data.searchText
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.Box
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -141,11 +151,34 @@ fun ChatsScreen() {
     val channels by repo.channels.collectAsStateWithLifecycle()
     val refreshing by repo.refreshing.collectAsStateWithLifecycle()
     val loaded by repo.loaded.collectAsStateWithLifecycle()
-    val rows = remember(workspace, bots, threads, sessions, channels) { chats(workspace, bots, threads, sessions, channels) }
+    val all = remember(workspace, bots, threads, sessions, channels) { chats(workspace, bots, threads, sessions, channels) }
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
-    PullToRefreshBox(isRefreshing = refreshing && loaded, onRefresh = { Graph.stream.retryNow(); Graph.scope.launch { repo.refresh() } }, modifier = Modifier.fillMaxSize()) {
+    // Search (web/src/features/chats/ChatList.tsx): titles, lines and participants here, message text on Home.
+    var search by rememberSaveable { mutableStateOf<String?>(null) }
+    val q = search?.trim().orEmpty()
+    val found = rememberMessageSearch(workspace, q)
+    val rows = remember(all, q, found) {
+        if (q.isEmpty()) all else all.filter { r ->
+            q.lowercase() in r.searchText() || r.sessionIds.any { it in found.sessions } || (r.channelId != null && r.channelId in found.channels)
+        }
+    }
+    val c = LocalLp.current
+    Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(selected = search != null, onClick = { search = if (search == null) "" else null }, label = { LpIcon("search", size = 14.dp) }, modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = "Search chats and messages" })
+    }
+    if (search != null) OutlinedTextField(search ?: "", { search = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), placeholder = { Text("Search chats and messages…") }, singleLine = true)
+    if (q.isNotEmpty() && found.searching) Muted("Searching messages…", Modifier.padding(horizontal = 16.dp))
+    HorizontalDivider(color = c.line2)
+    PullToRefreshBox(isRefreshing = refreshing && loaded, onRefresh = { Graph.stream.retryNow(); Graph.scope.launch { repo.refresh() } }, modifier = Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             if (!loaded) item { Muted("Loading chats…", Modifier.padding(16.dp)) }
+            else if (rows.isEmpty() && q.isNotEmpty()) item {
+                Column {
+                    EmptyState("search", "No chat matches.")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { SmallButton(null, "Clear search") { search = null } }
+                }
+            }
             else if (rows.isEmpty()) item {
                 Column {
                     EmptyState("comment", "No chat in this workspace yet.")
@@ -155,12 +188,34 @@ fun ChatsScreen() {
             for (section in CHAT_SECTIONS) {
                 val list = rows.filter { it.section == section }
                 if (list.isEmpty()) continue
-                val closed = section in collapsed
-                item(key = "s:$section") { GroupHeading(section, list.size, highlight = section == "Needs you", collapsed = closed) { collapsed = if (closed) collapsed - section else collapsed + section } }
+                // While searching, every match shows, collapsed sections included.
+                val closed = section in collapsed && q.isEmpty()
+                item(key = "s:$section") { GroupHeading(section, list.size, highlight = section == "Needs you", collapsed = closed) { collapsed = if (section in collapsed) collapsed - section else collapsed + section } }
                 if (!closed) items(list, key = { it.key }) { ConversationListRow(it) }
             }
         }
     }
+    }
+}
+
+/** What Home's message search found: sessions (`/api/sessions/search`) and channels (`/api/chat-search`). */
+data class MessageMatches(val sessions: Set<String> = emptySet(), val channels: Set<String> = emptySet(), val searching: Boolean = false)
+
+/** The message search of a query, 250 ms after the last keystroke; nothing while the query is empty. */
+@Composable
+fun rememberMessageSearch(workspace: String, q: String, channels: Boolean = true): MessageMatches {
+    var found by remember { mutableStateOf(MessageMatches()) }
+    LaunchedEffect(workspace, q) {
+        if (q.isEmpty()) { found = MessageMatches(); return@LaunchedEffect }
+        found = found.copy(searching = true)
+        kotlinx.coroutines.delay(250)
+        val e = java.net.URLEncoder.encode(q, "UTF-8")
+        val ids = ListSerializer(String.serializer())
+        val sessions = runCatching { Graph.home.get("/api/sessions/search?q=$e", ids) }.getOrDefault(emptyList())
+        val chans = if (channels) runCatching { Graph.home.get("/api/chat-search?workspace=${java.net.URLEncoder.encode(workspace, "UTF-8")}&q=$e", ids) }.getOrDefault(emptyList()) else emptyList()
+        found = MessageMatches(sessions.toSet(), chans.toSet(), false)
+    }
+    return found
 }
 
 /** Chats → New chat: a bot of the workspace, then the first message, which starts its thread. */
@@ -232,9 +287,14 @@ fun AgentsScreen() {
     }
     val inTopic = topics.firstOrNull { it.id == topic }?.session_ids?.toSet()
     val q = search?.trim()?.lowercase().orEmpty()
-    fun keep(s: Session) = (inTopic == null || s.id in inTopic) && (q.isEmpty() || titleOf(s).lowercase().contains(q) || s.prompt.lowercase().contains(q) || (s.last_message ?: "").lowercase().contains(q))
-    val live = remember(workspace, sessions, projects, topic, q, topics) { agents(workspace, sessions, projects).filter(::keep) }
-    val archived = remember(workspace, sessions, projects, topic, q, topics) {
+    val found = rememberMessageSearch(workspace, q, channels = false)
+    fun keep(s: Session) = (inTopic == null || s.id in inTopic) && (q.isEmpty() || titleOf(s).lowercase().contains(q) || s.prompt.lowercase().contains(q) || (s.last_message ?: "").lowercase().contains(q) || s.id in found.sessions)
+    // Select sessions to add them to a topic (the web's selection mode; adding is the owner's tap).
+    var selecting by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var picking by remember { mutableStateOf(false) }
+    val live = remember(workspace, sessions, projects, topic, q, topics, found) { agents(workspace, sessions, projects).filter(::keep) }
+    val archived = remember(workspace, sessions, projects, topic, q, topics, found) {
         sessions.filter { !it.isBot && it.status == "closed" && inWorkspace(it, workspace, projects) && keep(it) }.sortedByDescending { it.status_since }
     }
     Column(Modifier.fillMaxSize()) {
@@ -251,8 +311,26 @@ fun AgentsScreen() {
                     for (t in topics) DropdownMenuItem(text = { Text("${t.name} · ${t.session_ids.size}") }, onClick = { topic = t.id; topicMenu = false })
                 }
             }
+            FilterChip(selected = selecting, onClick = { selecting = !selecting; selected = emptySet() }, label = { LpIcon("check", size = 14.dp) }, modifier = Modifier.heightIn(min = 40.dp).semantics { contentDescription = "Select sessions" })
         }
         if (search != null) OutlinedTextField(search ?: "", { search = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), placeholder = { Text("Search agents…") }, singleLine = true)
+        if (q.isNotEmpty() && found.searching) Muted("Searching messages…", Modifier.padding(horizontal = 16.dp))
+        if (selecting) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (selected.isEmpty()) "Tick sessions to add them to a topic" else "${selected.size} selected", Modifier.weight(1f), fontSize = Type.small, color = c.ink2)
+            if (selected.isNotEmpty()) SmallButton("tag", "Add to topic…", filled = true) { picking = true }
+        }
+        if (picking) TopicPickerSheet(workspace, topics, onClose = { picking = false }) { t ->
+            picking = false
+            Graph.scope.launch {
+                try {
+                    val target = t ?: return@launch
+                    Graph.home.runAction("topic.members", mapOf("id" to target.id), buildJsonObject { put("session_ids", JsonArray(selected.map { JsonPrimitive(it) })); put("present", true) })
+                    Graph.toast("Added ${selected.size} to ${target.name}")
+                    selecting = false; selected = emptySet()
+                    runCatching { Graph.home.get("/api/topics?workspace=" + java.net.URLEncoder.encode(workspace, "UTF-8"), ListSerializer(Topic.serializer())) }.onSuccess { topics = it }
+                } catch (e: dev.launchpad.android.net.HomeException) { Graph.toast(e.message ?: "Not added") }
+            }
+        }
         HorizontalDivider(color = c.line2)
         PullToRefreshBox(isRefreshing = refreshing && loaded, onRefresh = { Graph.stream.retryNow(); Graph.scope.launch { repo.refresh() } }, modifier = Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
@@ -271,10 +349,47 @@ fun AgentsScreen() {
                     item(key = "g:$group") { GroupHeading(title, rows.size, highlight = group == "needs_you", collapsed = closed) { collapsed = if (closed) collapsed - group else collapsed + group } }
                     if (closed) continue
                     val shown = if (group == "archived") rows.take(archivedLimit) else rows
-                    items(shown, key = { it.id }) { ConversationListRow(agentRow(it)) }
+                    items(shown, key = { it.id }) { s ->
+                        if (selecting) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(s.id in selected, { selected = if (s.id in selected) selected - s.id else selected + s.id })
+                            Box(Modifier.weight(1f)) { ConversationListRow(agentRow(s)) { selected = if (s.id in selected) selected - s.id else selected + s.id } }
+                        } else ConversationListRow(agentRow(s))
+                    }
                     if (group == "archived" && rows.size > archivedLimit) item(key = "more") { TextButton(onClick = { archivedLimit += 50 }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Show more") } }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Add to topic (web/src/features/topics/TopicPicker.tsx): find a topic by name, or create one with that name; the
+ * answer is the topic picked (created first when new). Topic memberships are the owner's click.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TopicPickerSheet(workspace: String, topics: List<Topic>, onClose: () -> Unit, onPick: (Topic?) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val trimmed = name.trim().take(80)
+    val shown = topics.filter { it.name.contains(trimmed, ignoreCase = true) }
+    val canCreate = trimmed.isNotEmpty() && topics.none { it.name.equals(trimmed, ignoreCase = true) }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Add to topic", fontSize = Type.title, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(name, { name = it.take(80) }, Modifier.fillMaxWidth(), placeholder = { Text("Find or create a topic…") }, singleLine = true)
+            if (canCreate) PlaceRow("plus", "Create “$trimmed”", chevron = false) {
+                if (busy) return@PlaceRow
+                busy = true
+                Graph.scope.launch {
+                    try {
+                        val t = LpJson.decodeFromJsonElement(Topic.serializer(), Graph.home.runAction("topic.create", input = buildJsonObject { put("workspace_id", workspace); put("name", trimmed) }))
+                        onPick(t)
+                    } catch (e: dev.launchpad.android.net.HomeException) { Graph.toast(e.message ?: "Not created") } finally { busy = false }
+                }
+            }
+            for (t in shown) PlaceRow("tag", t.name, "${t.session_ids.size}", chevron = false) { onPick(t) }
+            if (shown.isEmpty() && !canCreate) Muted("No topic yet: type a name to create one.")
         }
     }
 }

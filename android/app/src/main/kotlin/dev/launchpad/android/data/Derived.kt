@@ -103,7 +103,14 @@ data class ConversationRow(
     val thread: String? = null,
     val channelId: String? = null,
     val sessionId: String? = null,
+    /** Every session of the chat's threads, for the message search (`/api/sessions/search`). */
+    val sessionIds: List<String> = emptyList(),
+    /** What the search box matches besides messages: participants, a channel's purpose. */
+    val extra: String = "",
 )
+
+/** The lower-cased text the search box matches (web/src/lib/chatList.ts): title, line, participants, purpose. */
+fun ConversationRow.searchText(): String = "$title\n$line\n$extra".lowercase()
 
 private fun urgency(s: Session): Int = when {
     s.open_question -> 0
@@ -141,6 +148,7 @@ fun chats(workspace: String, bots: List<Bot>, threads: List<BotThread>, sessions
         if (bot.id !in mine) continue
         current["${bot.id}\n${s.thread}"] = s
     }
+    val every = sessions.filter { it.launch_spec.bot?.id in mine }.groupBy({ "${it.launch_spec.bot?.id}\n${it.thread}" }, { it.id })
     current.entries.removeAll { it.value.status == "closed" }
     val rows = ArrayList<ConversationRow>()
     for ((conversation, group) in threads.filter { it.archived_at == null && it.bot_id in mine }.groupBy { it.conversation.ifEmpty { "${it.bot_id}:${it.id}" } }) {
@@ -155,6 +163,8 @@ fun chats(workspace: String, bots: List<Bot>, threads: List<BotThread>, sessions
         rows += ConversationRow(
             ConversationKind.Chat, "chat:$conversation", first.title.ifBlank { bot.settings.name.ifBlank { bot.slug } },
             shown?.let(::lineOf) ?: bot.settings.name, label, tone, last, chatSection(shown), botId = bot.id, thread = open.id, sessionId = shown?.id,
+            sessionIds = group.flatMap { t -> every["${t.bot_id}\n${t.id}"] ?: emptyList() },
+            extra = group.mapNotNull { t -> mine[t.bot_id]?.let { b -> b.settings.name.ifBlank { b.slug } } }.distinct().joinToString("\n"),
         )
     }
     for (c in channels.filter { it.workspace_id == workspace && !it.archived }) {
@@ -164,6 +174,7 @@ fun chats(workspace: String, bots: List<Bot>, threads: List<BotThread>, sessions
             c.last_text?.lineSequence()?.firstOrNull()?.take(160) ?: c.purpose, if (c.attention > 0) "Asks you" else if (unread) "Unread" else "",
             if (c.attention > 0) Tone.Needs else if (unread) Tone.Running else Tone.Idle, c.last_at ?: c.created_at,
             if (c.attention > 0) "Needs you" else if (unread) "Unread" else "Channels", channelId = c.id,
+            extra = c.title + "\n" + c.purpose,
         )
     }
     return rows.sortedByDescending { it.last }
