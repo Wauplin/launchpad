@@ -60,7 +60,7 @@ pub struct VaultLogin {
     #[ts(skip)]
     #[serde(skip)]
     pub hosts: &'static [&'static str],
-    /// How the owner gets the secret, shown in Settings → Credentials and tools.
+    /// How the owner gets the secret, shown in Settings → Profiles → Logins.
     pub how: &'static str,
 }
 
@@ -256,7 +256,7 @@ pub trait Harness: Send + Sync {
     fn spawn_quota(&self, _app: &App, _account: crate::quota::QuotaAccount) -> Option<tokio::task::JoinHandle<()>> {
         None
     }
-    /// Reads the quota of one vault login now, on the owner's Refresh (Settings → Credentials and tools), which
+    /// Reads the quota of one vault login now, on the owner's Refresh (Settings → Profiles → Logins), which
     /// also tells whether the provider still accepts the login. `account.env` is Home's copy of the login
     /// (`vault::login_home`), just rewritten: a harness that keeps the login in a running process starts it again.
     async fn read_quota_now(&self, _app: &App, _account: crate::quota::QuotaAccount) -> Result<crate::quota::QuotaPair> {

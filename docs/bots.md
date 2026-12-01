@@ -21,7 +21,7 @@ Like Ask Launchpad, it is a normal bot: edit, rename or delete it, and Home neve
 
 ## The Launchpad CLI tool
 
-**Launchpad CLI** is a tool of Home's registry (Settings → Credentials and tools), added once and granted to every workspace. It needs no token: the CLI uses the session's own credential. What a session may do depends on its access level, set with `launchpad` in a bot's `bot.toml` (settings → Access → **Edit** → **Launchpad CLI**):
+**Launchpad CLI** is a tool of Home's registry (Settings → Tools), added once and granted to every workspace. It needs no token: the CLI uses the session's own credential. What a session may do depends on its access level, set with `launchpad` in a bot's `bot.toml` (settings → Access → **Edit** → **Launchpad CLI**):
 
 | Level | What it allows |
 | --- | --- |

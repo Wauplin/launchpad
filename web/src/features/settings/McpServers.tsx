@@ -1,4 +1,4 @@
-// Settings → Credentials and tools → MCP servers: configured once on Home with their token, granted per workspace,
+// Settings → Tools → MCP servers: configured once on Home with their token, granted per workspace,
 // each tool on or off. Agents on any runner reach them through Home's gateway; the token never leaves Home.
 
 import { useState } from "react";

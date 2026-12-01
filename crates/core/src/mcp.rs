@@ -367,7 +367,7 @@ pub async fn gateway(app: &App, runner_id: &str, lease_id: &str, server: &str, m
         };
         let refused = refused_calls(&parsed, &s.tools_off);
         if let Some((id, name)) = refused.into_iter().next() {
-            let text = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("The tool {name} is off in Launchpad (Settings → Credentials and tools)")}}).to_string();
+            let text = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("The tool {name} is off in Launchpad (Settings → Tools)")}}).to_string();
             return Ok(HttpReply { status: 200, headers: vec![("content-type".into(), "application/json".into())], body: Box::pin(futures_util::stream::once(async move { Ok(bytes::Bytes::from(text)) })) });
         }
         let all = match &parsed { Value::Array(a) => a.clone(), v => vec![v.clone()] };

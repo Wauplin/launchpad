@@ -42,14 +42,14 @@ export const settings: Chapter = {
       body: "Each Slack profile is a token kept on Home, acting as you or as an app's bot, with a description agents read. Agents use it with launchpad slack --profile <handle>; Home runs the call, so no agent or runner holds the token. A profile is off unless you make it on by default or switch it on for a bot or a launch.",
     },
     {
-      id: "settings.mcp", route: "/settings/credentials", anchor: "settings.mcp",
+      id: "settings.mcp", route: "/settings/tools", anchor: "settings.mcp",
       title: "MCP servers",
       body: "Add a remote MCP server once, with its token: agents on every machine reach it through Home, and the token never leaves Home. Switch off each tool agents must not use; a launch can leave a server out.",
     },
     {
-      id: "settings.github", route: "/settings/github", anchor: "settings.github-limits",
+      id: "settings.github", route: "/settings/github", anchor: "settings.github",
       title: "GitHub",
-      body: "Home's GitHub login clones repositories, publishes Local PRs and posts suggestions; it reads GitHub only when one of these asks, never in the background. Rate limits show what is left as of Home's last call. This page is under Launchpad, shared by every workspace; Workspace, at the top, holds its name, bots, tools and MCP servers.",
+      body: "Home's GitHub login clones repositories, publishes Local PRs and posts suggestions; it reads GitHub only when one of these asks, never in the background. The Git identity below it is the author of agents' commits. This page is under Launchpad, shared by every workspace; Workspace, at the top, holds its name, bots and default tools.",
     },
   ],
 };

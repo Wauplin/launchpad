@@ -63,7 +63,7 @@ The tour runs in demo mode: a fictional organization with prerecorded agent runs
 
 - **Workspace**: at least one, with the name you choose. Launchpad creates none by itself. Adding or cloning a folder waits until a workspace exists.
 - **GitHub**: Home's GitHub login (`gh auth login` on Home). Clone from GitHub, Suggestions, publication and Push to PR use it.
-- **Agent login**: a profile and its login in Home's vault (**Settings → Credentials and tools**). Agents never use a machine's own sign-in.
+- **Agent login**: a profile and its login in Home's vault (**Settings → Profiles → Logins**). Agents never use a machine's own sign-in.
 - **Git identity of agents**: the name and email of your agents' commits.
 - **Where agents run**: a paired runner, or Burst on a Home in a Space.
 - **First folder**: clone a repository from GitHub or create a plain folder.
@@ -72,7 +72,7 @@ A Home in a Space reads the same list from its setup page, with its Hugging Face
 
 ### Create a profile
 
-A profile says how an agent runs: the harness, what pays for the work and the default model. Launchpad ships no profiles. Open **Settings → Profiles → New profile**, choose how the work is paid (a subscription, an API key or another provider), then pick a template. For a subscription, add its login in **Settings → Credentials and tools**: a Claude Code token (`claude setup-token`) or a Codex `auth.json`.
+A profile says how an agent runs: the harness, what pays for the work and the default model. Launchpad ships no profiles. Open **Settings → Profiles → New profile**, choose how the work is paid (a subscription, an API key or another provider), then pick a template. For a subscription, add its login in **Settings → Profiles → Logins**: a Claude Code token (`claude setup-token`) or a Codex `auth.json`.
 
 ![Settings → Profiles](images/profiles.webp)
 

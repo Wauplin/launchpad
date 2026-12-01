@@ -6,6 +6,6 @@ import type { VaultKind } from "./VaultKind";
  */
 export type VaultLogin = { kind: VaultKind, 
 /**
- * How the owner gets the secret, shown in Settings → Credentials and tools.
+ * How the owner gets the secret, shown in Settings → Profiles → Logins.
  */
 how: string, };

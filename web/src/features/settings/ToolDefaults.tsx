@@ -7,7 +7,7 @@ import { toastError } from "@/components/Toast";
 import { runAction } from "@/lib/actions";
 import { defaultOn, mcpKey, slackKey, useLayers, type ToolChoice } from "@/lib/toolDefaults";
 import { useSlackProfiles } from "@/lib/slack";
-import { useVault } from "./CredentialsView";
+import { useVault } from "./Vault";
 import { useMcpServers } from "./McpServers";
 
 const granted = (workspaces: string[], id: string | null) => workspaces.includes("*") || (!!id && workspaces.includes(id));
@@ -36,7 +36,7 @@ export function useSaveToolDefaults(scope: "workspace" | "folder", id: string) {
 /** One row per granted item. `above` are the layers this one overrides (none for a workspace). */
 export function ToolDefaultsEditor({ workspaceId, above, value, onChange, disabled }: { workspaceId: string | null; above: (ToolChoice | undefined)[] | null; value: ToolChoice; onChange: (v: ToolChoice) => void; disabled?: boolean }) {
   const { items } = useWorkspaceTools(workspaceId);
-  if (!items.length) return <span className="text-[12px] text-ink-3">No tool, MCP server or Slack profile is granted to this workspace (Settings → Credentials and tools, Settings → Slack).</span>;
+  if (!items.length) return <span className="text-[12px] text-ink-3">No tool, MCP server or Slack profile is granted to this workspace (Settings → Tools, Settings → Slack).</span>;
   const set = (key: string, v: string) => {
     const next = { ...value };
     if (v === "") delete next[key];

@@ -44,6 +44,7 @@ fun ProfilesScreen() {
             ProfileRow(p, harnesses.firstOrNull { it.id == p.harness }?.name ?: p.harness ?: "", config.reload)
         }
         item { PlaceRow("plus", "Add or edit a profile ↗") { openInBrowser(context, "/settings/profiles?ws=${enc(Graph.repo.workspaceId.value)}") } }
+        item { PlaceRow("sliders", "Logins ↗") { openInBrowser(context, "/settings/profiles?ws=${enc(Graph.repo.workspaceId.value)}") } }
     }
 }
 

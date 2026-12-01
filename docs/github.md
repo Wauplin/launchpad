@@ -2,7 +2,7 @@
 
 GitHub's own website owns notifications, issues and pull requests; the [Chrome extension](#on-githubcom) adds Launchpad to it. Launchpad keeps what it owns: agents and their branches, Local PRs, Suggestions (agent comments and reviews), private notes, item links and reports. It never caches or polls GitHub items: every link about an issue or pull request opens github.com, and folder pages link to the repository's pull requests and issues there.
 
-Sign in with `gh auth login` on the machine that runs the daemon. Launchpad reads the token with `gh auth token` and calls the GitHub REST and GraphQL APIs directly, only when a feature needs the answer, and stores no response. Settings → GitHub shows the login and the rate limit.
+Sign in with `gh auth login` on the machine that runs the daemon. Launchpad reads the token with `gh auth token` and calls the GitHub REST and GraphQL APIs directly, only when a feature needs the answer, and stores no response. Settings → GitHub shows Home's GitHub login and the Git identity of agents' commits. When GitHub's rate limit runs low, the status bar warns.
 
 **Rule: nothing reaches GitHub without your click.** Agents can write comments, reviews and pull requests, but they stay local until you publish them. The one exception: a bot [publishes its own Local PRs as draft pull requests](bots.md#publish-draft-pull-requests) when its instructions say so. Once a branch is on GitHub, agents you launch on it push their commits to it (see [Continue a pull request](#continue-a-pull-request)).
 

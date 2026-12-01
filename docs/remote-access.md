@@ -14,7 +14,7 @@ flowchart LR
     R2[Burst job] <-->|tunnel| D
 ```
 
-A Home in a Hugging Face Space is reached at the Space's address, behind the Hub's sign-in. There, **Settings → Devices** lists only connected apps (the Chrome extension and the desktop companion), with **Revoke**; browsers need no pairing. The rest of this page is about a self-hosted Home.
+A Home in a Hugging Face Space is reached at the Space's address, behind the Hub's sign-in. There, **Settings → Devices** (in the Settings list like on any Home) lists only connected apps (the Chrome extension and the desktop companion), with **Revoke**, and holds Phone notifications; browsers need no pairing. The rest of this page is about a self-hosted Home.
 
 By default the daemon listens only on `127.0.0.1`. Every paired browser has full access to Launchpad, so only pair your own devices and keep the daemon on a private network.
 
@@ -85,7 +85,7 @@ Screens narrower than 720 px get a phone layout (or choose it in **Settings → 
 - Session pages have Summary, Trace and Changes. **⋯ → Rename** renames the agent. A bottom bar holds **Reply** and the session's main action, or **Merge into** the base branch when merging is safe and no question is open; the next steps in Summary then do not repeat Merge. **Reply** opens the message box; it stays open while it holds a draft, and opens by itself when you answer a question. In Summary or Trace, tap the expand icon beside the view tabs to fill the screen with a compact header. Tap collapse to restore the layout and your draft. **Stop** of an agent that asks a question is in **⋯**.
 - The Local PR bar holds one button: **Publish** (its branch name and draft options are in its sheet) for a folder on GitHub, else **Merge**; the others are in **⋯**. Today's **Start all** shows in the Approve filter.
 - Tap an image in a trace or chat to view it full screen (pinch to zoom, **Download**, **✕** or back to close).
-- **Settings** gives access to every settings page, including profiles, Home and runners, credentials and tools and This device → Appearance (zoom, theme and layout), grouped like the laptop: Workspace, Agents, Machines & access, This device, Help and the setup checklist. On a Settings page, **‹** goes back to Settings.
+- **Settings** gives access to every settings page, including profiles, tools, Home and runners and This device → Appearance (zoom, theme and layout), grouped like the laptop: Workspace, Agents, Integrations, Machines, This device, Help and the setup checklist. On a Settings page, **‹** goes back to Settings.
 
 <table>
   <tr>

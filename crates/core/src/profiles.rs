@@ -64,7 +64,7 @@ pub fn contained_env(app: &App, harness: HarnessKind, spec: &LaunchSpec, model: 
                 if name == "LAUNCHPAD_MODEL" {
                     return model.map(str::to_string).context("${LAUNCHPAD_MODEL} needs a model: choose one in the composer or a default model for the profile");
                 }
-                refs.get(name).cloned().with_context(|| format!("${{{name}}} is not a variable of a tool granted to this session: add it in Settings → Credentials and tools on Home"))
+                refs.get(name).cloned().with_context(|| format!("${{{name}}} is not a variable of a tool granted to this session: add it in Settings → Tools on Home"))
             })
             .with_context(|| format!("{key} of the profile {:?}", v.name))?;
             Ok((key.clone(), value))

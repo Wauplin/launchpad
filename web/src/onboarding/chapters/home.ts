@@ -24,9 +24,9 @@ export const home: Chapter = {
       body: "Some GitHub organizations accept only allow-listed addresses. An exit route sends one organization's traffic out through a runner that has such an address, for Home, Burst and your other runners; tokens stay where they are added. While that runner is offline, those requests fail at once, and everything else keeps working.",
     },
     {
-      id: "home.vault", route: "/settings/credentials", anchor: "settings.vault",
-      title: "Credentials, saved once",
-      body: "Harness logins and tokens live on Home only. Agents run in a jail and never see them: the runner's proxy adds them to requests for each tool's hosts, and every use is logged in the session.",
+      id: "home.vault", route: "/settings/profiles", anchor: "settings.vault",
+      title: "Logins and tokens, saved once",
+      body: "Harness logins (Profiles → Logins) and tool tokens (Tools) live on Home only. Agents run in a jail and never see them: the runner's proxy adds them to requests for each tool's hosts, and every use is logged in the session.",
     },
   ],
 };

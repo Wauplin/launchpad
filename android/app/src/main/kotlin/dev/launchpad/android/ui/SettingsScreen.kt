@@ -78,7 +78,7 @@ fun rememberConfigProfiles() = rememberRead("config-profiles", "/api/config", Co
 /** Settings pages that stay in the browser: they handle tokens, logins or the tour. */
 private fun browserPage(context: Context, path: String) = openInBrowser(context, "$path?ws=${android.net.Uri.encode(Graph.repo.workspaceId.value)}")
 
-/** Settings (the phone website's list): Workspace, Agents, Machines & access, This device, Help, Setup. */
+/** Settings (the phone website's list): Workspace, Agents, Integrations, Machines, This device, Help, Setup. */
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
@@ -99,15 +99,16 @@ fun SettingsScreen() {
         }
         item { PlaceRow("preset", "Presets", shared.value?.presets?.size?.let { plural(it, "preset") }) { Graph.nav.open(Route.Presets) } }
         item { PlaceRow("clock", "Usage") { Graph.nav.open(Route.Usage) } }
-        item { SectionTitle("Machines & access") }
+        item { SectionTitle("Integrations") }
+        item { PlaceRow("pr", "GitHub ↗") { browserPage(context, "/settings/github") } }
+        item { PlaceRow("send", "Slack ↗") { browserPage(context, "/settings/slack") } }
+        item { PlaceRow("sliders", "Tools ↗") { browserPage(context, "/settings/tools") } }
+        item { PlaceRow("send", "Connections") { Graph.nav.open(Route.Connections) } }
+        item { SectionTitle("Machines") }
         item {
             val state = runners.value?.let { runnersRowState(it) }
             PlaceRow("window", "Home and runners", state?.first, attn = state?.second == true) { Graph.nav.open(Route.Runners) }
         }
-        item { PlaceRow("sliders", "Credentials and tools ↗") { browserPage(context, "/settings/credentials") } }
-        item { PlaceRow("send", "Slack ↗") { browserPage(context, "/settings/slack") } }
-        item { PlaceRow("send", "Connections") { Graph.nav.open(Route.Connections) } }
-        item { PlaceRow("pr", "GitHub ↗") { browserPage(context, "/settings/github") } }
         item { SectionTitle("This device") }
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

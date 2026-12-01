@@ -265,7 +265,7 @@ function SavedNote({ saved, onDismiss }: { saved: OracleSaved; onDismiss: () => 
     <span className="flex items-center gap-2"><b className="min-w-0 flex-1 text-[13px] text-ink">Saved</b><button className="btn btn-sm" onClick={onDismiss}>Hide</button></span>
     {added.length > 0 && <span>Tools added: {added.join(", ")}</span>}
     {removed.length > 0 && <span>Tools removed: {removed.join(", ")}</span>}
-    {missing.map((m) => <span key={m} className="text-attn">{m}: evaluations fail with class access until this is fixed (Settings → Credentials and tools)</span>)}
+    {missing.map((m) => <span key={m} className="text-attn">{m}: evaluations fail with class access until this is fixed (Settings → Tools)</span>)}
     {warnings.length > 0 && <span className="text-ink-3">{plural(warnings.length, "type warning")} (they do not block a save): see Definition</span>}
   </div>;
 }
@@ -499,7 +499,7 @@ function ToolsTab({ text, onText, saved, infos, users, change }: { text: string;
       <div className="grid gap-1 rounded-card border border-line px-3 py-2 text-[12px] text-ink-2">
         <b className="text-[13px] text-ink">How tools work</b>
         <span>The header's <code className="font-mono">tools = [...]</code> is what you approve; Home checks it on every call. A tool missing from it raises <code className="font-mono">PermissionError</code>.</span>
-        <span className="text-ink-3">Credentialed tools use the workspace's token of their registry tool (Settings → Credentials and tools).</span>
+        <span className="text-ink-3">Credentialed tools use the workspace's token of their registry tool (Settings → Tools).</span>
       </div>
     </div>
   </div>;

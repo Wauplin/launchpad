@@ -400,7 +400,7 @@ pub fn check_tool(t: &Tool) -> Result<()> {
 /// Variables Launchpad sets in every contained session; tools cannot take them over.
 pub const RESERVED_ENV: &[&str] = &["HOME", "PATH", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy", "SSH_AUTH_SOCK", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "LAUNCHPAD_SESSION_ID", "LAUNCHPAD_TOKEN"];
 
-/// Settings → Credentials and tools.
+/// Settings → Tools, Profiles → Logins and GitHub → Git identity.
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct VaultOverview {
     pub entries: Vec<VaultEntry>,
@@ -822,7 +822,7 @@ pub(crate) async fn build(app: &App, lease_id: &str, req: &LeaseRequest) -> Resu
         Some(kind) => {
             let chosen = match &req.login {
                 Some(id) => entries.iter().find(|e| &e.id == id && e.kind == kind).with_context(|| format!("the login {id:?} is not in Home's vault"))?,
-                None => default_login(&entries, kind).with_context(|| format!("Home has no {} login: add one in Settings → Credentials and tools", req.harness.display()))?,
+                None => default_login(&entries, kind).with_context(|| format!("Home has no {} login: add one in Settings → Profiles → Logins", req.harness.display()))?,
             };
             let (_, value) = secret(app, &chosen.id).await?.context("the login disappeared")?;
             let (token, claims, account_id) = match kind {
@@ -907,14 +907,14 @@ pub fn oracle_registry_tool(oracle_tool: &str) -> Option<&'static str> {
 /// granted to the workspace, no token in the vault).
 pub async fn oracle_token(app: &App, ws: &str, registry_id: &str) -> std::result::Result<String, String> {
     let tools = tools(app).await.map_err(|e| format!("Home's tool registry: {e:#}"))?;
-    let t = tools.iter().find(|t| t.id == registry_id).ok_or_else(|| format!("the tool {registry_id} is not in Home's registry (Settings → Credentials and tools)"))?;
+    let t = tools.iter().find(|t| t.id == registry_id).ok_or_else(|| format!("the tool {registry_id} is not in Home's registry (Settings → Tools)"))?;
     if !t.granted(Some(ws)) {
-        return Err(format!("the tool {} ({registry_id}) is not granted to this workspace (Settings → Credentials and tools)", t.name));
+        return Err(format!("the tool {} ({registry_id}) is not granted to this workspace (Settings → Tools)", t.name));
     }
     let cid = t.credential.as_deref().ok_or_else(|| format!("the tool {} has no credential", t.name))?;
     match secret(app, cid).await {
         Ok(Some((Kind::Token, s))) if !s.is_empty() => Ok(s),
-        _ => Err(format!("the tool {} ({registry_id}) has no token in Home's vault (Settings → Credentials and tools)", t.name)),
+        _ => Err(format!("the tool {} ({registry_id}) has no token in Home's vault (Settings → Tools)", t.name)),
     }
 }
 
@@ -1217,7 +1217,7 @@ fn harness_of(kind: Kind) -> Option<HarnessKind> {
     crate::harness::registrations().iter().find(|r| r.descriptor.vault_login.is_some_and(|l| l.kind == kind)).map(|r| r.descriptor.id)
 }
 
-/// What the owner's Refresh of a harness login found (Settings → Credentials and tools).
+/// What the owner's Refresh of a harness login found (Settings → Profiles → Logins).
 #[derive(Clone, Debug, Serialize, TS)]
 pub struct LoginCheck {
     /// The provider accepts the login and its quota was read.

@@ -58,8 +58,8 @@ export function WorkspaceSettings() {
           </Link>
         ))}
       </Card>
-      <Card title="Tools and MCP servers" end={<Link to="/settings/credentials" className="btn btn-sm no-underline">Edit in Credentials and tools</Link>}>
-        <span className="text-[12px] text-ink-3">Sessions of {w.name} can use these tools and MCP servers. Their tokens stay on Home; you grant them per workspace in Credentials and tools. Off: a new session gets it only when a folder, a bot or the composer switches it on.</span>
+      <Card title="Default tools" end={<Link to="/settings/tools" className="btn btn-sm no-underline">Edit in Tools</Link>}>
+        <span className="text-[12px] text-ink-3">Sessions of {w.name} can use these tools, MCP servers and Slack profiles. Their tokens stay on Home; you grant them per workspace in Tools and Slack. Off: a new session gets it only when a folder, a bot or the composer switches it on.</span>
         {vault.isLoading || mcp.isLoading ? <Loading /> : tools.length + servers.length === 0 ? <Empty icon="term">Nothing is granted to {w.name}.</Empty> : (
           <ToolDefaultsEditor workspaceId={w.id} above={null} value={defaults.data?.workspaces[w.id] ?? {}} onChange={(v) => void saveDefaults(v).catch(toastError)} />
         )}

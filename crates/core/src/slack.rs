@@ -28,7 +28,7 @@ pub fn key(handle: &str) -> String {
     format!("{KEY_PREFIX}{handle}")
 }
 
-/// The vault entry of a profile's token (hidden from Settings → Credentials and tools, never lent to a tool).
+/// The vault entry of a profile's token (hidden from Settings → Tools, never lent to a tool).
 pub const VAULT_PREFIX: &str = "slack-profile-";
 
 fn vault_id(handle: &str) -> String {

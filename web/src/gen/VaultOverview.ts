@@ -6,7 +6,7 @@ import type { VaultEntry } from "./VaultEntry";
 import type { VaultLoginKind } from "./VaultLoginKind";
 
 /**
- * Settings → Credentials and tools.
+ * Settings → Tools, Profiles → Logins and GitHub → Git identity.
  */
 export type VaultOverview = { entries: Array<VaultEntry>, tools: Array<Tool>, templates: Array<Tool>, 
 /**

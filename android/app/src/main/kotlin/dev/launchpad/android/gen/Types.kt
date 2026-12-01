@@ -3046,51 +3046,6 @@ data class Task(
 )
 
 @Serializable
-data class TaskActor(
-    val kind: String = "",
-    val id: String? = null,
-    val name: String = "",
-    val session_id: String? = null,
-)
-
-@Serializable
-data class TaskCoverage(
-    val source: String = "",
-    val at: Double = 0.0,
-    val partial: Boolean = false,
-    val note: String = "",
-    val by: TaskActor = TaskActor(),
-)
-
-@Serializable
-data class TaskDetail(
-    val task: Task = Task(),
-    val keys: List<String> = emptyList(),
-    val events: List<TaskEvent> = emptyList(),
-    val sessions: List<String> = emptyList(),
-    val today: List<TodayItem> = emptyList(),
-    val redirected_from: String? = null,
-)
-
-@Serializable
-data class TaskEvent(
-    val id: Double = 0.0,
-    val kind: String = "",
-    val link: String? = null,
-    val text: String = "",
-    val happened_at: Double = 0.0,
-    val observed_at: Double = 0.0,
-    val by: TaskActor = TaskActor(),
-)
-
-@Serializable
-data class TaskLine(
-    val text: String = "",
-    val done: Boolean = false,
-    val link: String? = null,
-)
-
-@Serializable
 data class TaskLink(
     val url: String = "",
     val key: String = "",
@@ -3100,17 +3055,6 @@ data class TaskLink(
 @Serializable
 data class TaskList(
     val tasks: List<Task> = emptyList(),
-)
-
-@Serializable
-data class TaskResource(
-    val key: String = "",
-    val url: String = "",
-    val kind: String = "",
-    val role: String = "",
-    val title: String? = null,
-    val added_by: TaskActor = TaskActor(),
-    val at: Double = 0.0,
 )
 
 @Serializable

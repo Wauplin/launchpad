@@ -32,7 +32,7 @@ import kotlinx.serialization.json.put
 /**
  * Settings → Workspace (web/src/features/settings/WorkspaceSettings.tsx): the name (saves on Done or when the field
  * loses focus), its folders, its bots, and Delete. Tools and MCP servers of the workspace stay in the browser: they
- * are granted in Credentials and tools.
+ * are granted in Tools.
  */
 @Composable
 fun WorkspaceSettingsScreen() {
@@ -102,7 +102,7 @@ fun WorkspaceSettingsScreen() {
         }
         item {
             SettingsSection("Tools and MCP servers", end = { BrowserGlyph("/settings/workspace") }) {
-                Muted("Sessions of ${w.name} can use the tools and MCP servers granted to it in Credentials and tools. Their tokens stay on Home. Which of them new sessions get by default is set in the browser.")
+                Muted("Sessions of ${w.name} can use the tools and MCP servers granted to it in Tools. Their tokens stay on Home. Which of them new sessions get by default is set in the browser.")
             }
         }
         item {

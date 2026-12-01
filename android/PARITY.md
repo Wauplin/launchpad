@@ -118,14 +118,14 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Terminals (Home only): this workspace's terminals with status, Close (the web's confirmation for TUIs and running commands) or Remove, Close all, New terminal (the folder menu of `/api/terminals/folders`) | `TerminalsScreen`, `NewShellSheet` (`ui/TerminalScreen.kt`) | Native |
 | A terminal: live output and typing (reset/resume, acknowledgements, `?offset=` reconnect, size owner and Use this size), key bar (Tab, Esc, Ctrl, arrows, Copy, Paste, Clear, ^C, ^R, More), Restart here, exited banner | `TerminalScreen`, `TerminalLink` (OkHttp WebSocket), xterm.js in a sandboxed WebView (D-TERM) | Partial: links in the output are not tappable; no hardware-keyboard copy and paste shortcuts |
 | Go to a link or ID | `GoToDialog` → `/api/refs/resolve` | Native |
-| Settings: the phone's groups and row states (Workspace, Agents, Machines & access, This device, Help, Setup) | `ui/SettingsScreen.kt` | Native (Devices left out: Home refuses it to device clients) |
+| Settings: the phone's groups and row states (Workspace, Agents, Integrations, Machines, This device, Help, Setup) | `ui/SettingsScreen.kt` | Native (Devices left out: Home refuses it to device clients) |
 | Settings → Workspace: name (`workspace.rename`), folders and bots, Delete (the web's texts; the last one cannot be deleted) | `WorkspaceSettingsScreen` | Partial: tool and MCP defaults, New bot ↗ |
 | Settings → Presets: name, text, Bots, Agent composer, Move up/down, Delete, New preset (`settings.set`) | `PresetsScreen` | Native (Move up/down in ⋯) |
 | Settings → Home and runners: Home update (Check, Update with "Then update the runners", Cancel), pending runners (Approve, Refuse), runners (badges, Remove, Update with progress, Check network), Agent CLI updates | `RunnersScreen` | Partial: Add a runner (its install command), Exit routes, Burst and Recall ↗ |
 | Settings → Usage: month, Agents · Tokens · Cost, per day and per harness × profile | `UsageScreen` | Native (read-only) |
-| Settings → Profiles: list, default model and effort (`profile.set`) | `ProfilesScreen` | Partial: new profiles, environment, logins, billing and limits ↗ |
+| Settings → Profiles: list, default model and effort (`profile.set`) | `ProfilesScreen` | Partial: new profiles, environment, Logins, billing and limits ↗ |
 | Settings → Connections: outgoing (add, delete), incoming hooks (create with the secret shown once, copy, delete) | `ConnectionsScreen` | Native |
-| Settings → Credentials and tools, Slack, GitHub, Onboarding | ↗ | ↗ Browser (tokens stay out of the app) |
+| Settings → GitHub, Slack, Tools, Onboarding | ↗ | ↗ Browser (tokens stay out of the app) |
 | Finish setup (steps left) | `SetupScreen` (`/api/setup/checklist`), shown when steps are left | Partial: each step ↗ Browser |
 
 ## Folios (`/folios/<slug>`, `features/folios/FolioReader.tsx`, `render.tsx`)
@@ -167,7 +167,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 - **D-SKETCH**: sketches run in a WebView with JavaScript but no network and no file or content access. Their one bridge to the app is `folio.data` (`SketchBridge`), checked like the web reader (`refuseSketchCall`: the sketch's own key prefix, the key format, 64 KB values, 60 calls every 10 seconds) before the app calls the folio's data API.
 - **D-MERMAID**: Mermaid diagrams are drawn by the website's own Mermaid (the version of `web/pnpm-lock.yaml`, fetched at build time by the `webAssets` Gradle task with its integrity checked, shipped in the APK's assets) in a WebView that loads only the app's assets, with one bridge for the height and the error.
 - **D-TERM**: the terminal's socket, key bar and actions are native; the screen is the website's xterm.js (from the APK's assets, like Mermaid) in a WebView that loads nothing else, whose one bridge carries output in, keystrokes out, the fitted size and render acknowledgements.
-- **Browser hand-offs**: the settings pages that handle tokens (Credentials and tools, Slack, GitHub), adding a runner, Exit routes, Burst and Recall, a session's Changes and Git panel, Files search and commit diffs, channel and bot settings, and launch context chips open their exact web page. Every owner click the app does draw (Merge, Publish, Post, Send, Discard, Approve, Update) keeps the web's confirmation text and label, and a write whose answer never came is never repeated.
+- **Browser hand-offs**: the settings pages that handle tokens (GitHub, Slack, Tools, Profiles → Logins), adding a runner, Exit routes, Burst and Recall, a session's Changes and Git panel, Files search and commit diffs, channel and bot settings, and launch context chips open their exact web page. Every owner click the app does draw (Merge, Publish, Post, Send, Discard, Approve, Update) keeps the web's confirmation text and label, and a write whose answer never came is never repeated.
 
 ## Verification
 

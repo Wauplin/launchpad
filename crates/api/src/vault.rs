@@ -1,4 +1,4 @@
-//! Settings → Credentials and tools: the vault and the tool registry on Home. Secrets are write-only: no route
+//! Settings → Tools (tools and tokens), Profiles → Logins and GitHub → Git identity: the vault and the tool registry on Home. Secrets are write-only: no route
 //! returns them. Runners forward these requests to Home.
 
 use axum::extract::{Path, Query, State};

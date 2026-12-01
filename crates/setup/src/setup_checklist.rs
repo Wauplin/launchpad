@@ -200,7 +200,7 @@ const UNREACHABLE: &str = "Home is unreachable: checked again when it answers";
 
 /// Contained sessions take their harness login only from the vault, never from this machine.
 fn vault_logins(app: &App, vault: Option<&[launchpad_core::vault::VaultEntry]>) -> SetupItem {
-    let mut it = item("vault_login", "Agent logins in the vault", Importance::Required, "Agents in the jail never use this machine's sign-ins: each profile's agent needs a login in Home's vault (Settings → Credentials and tools on Home).");
+    let mut it = item("vault_login", "Agent logins in the vault", Importance::Required, "Agents in the jail never use this machine's sign-ins: each profile's agent needs a login in Home's vault (Settings → Profiles → Logins on Home).");
     let Some(entries) = vault else {
         it.state = ItemState::Unverified;
         it.found.push(found("Vault", UNREACHABLE, None));
@@ -237,9 +237,9 @@ fn vault_git(vault: Option<&(Vec<launchpad_core::vault::VaultEntry>, String, Str
         it.found.push(found("Vault", UNREACHABLE, None));
         return it;
     };
-    let source = Some("Home: Settings → Credentials and tools".to_string());
+    let source = Some("Home: Settings → GitHub".to_string());
     if name.trim().is_empty() || email.trim().is_empty() {
-        it.missing.push(part("identity", "Set the Git identity of agents", Some("Name and email for agents' commits, on Home: Settings → Credentials and tools.".into()), None, false));
+        it.missing.push(part("identity", "Set the Git identity of agents", Some("Name and email for agents' commits, on Home: Settings → GitHub.".into()), None, false));
     } else {
         it.state = ItemState::Ready;
     }

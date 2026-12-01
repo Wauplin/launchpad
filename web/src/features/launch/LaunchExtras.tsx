@@ -4,7 +4,7 @@
 
 import type { LaunchSpec } from "@/gen/LaunchSpec";
 import { Choice, Choices } from "@/components/ui";
-import { hostConflict, useVault } from "@/features/settings/CredentialsView";
+import { hostConflict, useVault } from "@/features/settings/ToolsView";
 import type { Tool } from "@/gen/Tool";
 import { useMcpServers } from "@/features/settings/McpServers";
 import { useStatus } from "@/lib/queries";

@@ -1,23 +1,39 @@
-// Settings → GitHub: Home's GitHub login and GitHub's rate limits as of Home's last call. Launchpad reads GitHub only
-// when something asks (a publication, a suggestion, Clone from GitHub); github.com shows notifications and items.
+// Settings → GitHub: how agents appear on GitHub. Home's GitHub login (Clone from GitHub, publication, suggestions) and
+// the Git identity of agents' commits. Launchpad reads GitHub only when something asks; github.com shows items.
 
-import { formatReset } from "@/lib/format";
-import { useGitHubLimits } from "@/lib/githubLimits";
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { VaultOverview } from "@/gen/VaultOverview";
+import { toast, toastError } from "@/components/Toast";
+import { ErrorState, Loading } from "@/components/ui";
+import { api } from "@/lib/api";
 import { GitHubCard } from "./ProfilesView";
 import { Card, ConfigError, SettingsPage } from "./SettingsView";
+import { useVault } from "./Vault";
 
 export function GitHubView() {
-  const limits = useGitHubLimits();
-  const entries = Object.entries(limits.data ?? {});
+  const vault = useVault();
+  const qc = useQueryClient();
   return (
-    <SettingsPage title="GitHub" intro="The GitHub account Home uses for Clone from GitHub, publication and suggestions. Notifications, issues and pull requests open on github.com.">
+    <SettingsPage title="GitHub" intro="How agents appear on GitHub: the account Home uses for Clone from GitHub, publication and suggestions, and the author of agents' commits. Notifications, issues and pull requests open on github.com.">
       <ConfigError />
       <GitHubCard />
-      <Card title="Rate limits" tour="settings.github-limits">
-        {entries.length === 0
-          ? <span className="text-[12px] text-ink-3">{limits.isLoading ? "Loading…" : "Not read yet: Home has not called GitHub since it started."}</span>
-          : entries.map(([k, v]) => <div key={k} className="text-[13px]">GitHub {k}: {v.remaining} calls left, resets {formatReset(v.reset_at)}</div>)}
-      </Card>
+      {vault.isLoading ? <Loading what="Git identity" /> : vault.error ? <ErrorState error={vault.error} /> : vault.data && <Identity key={`${vault.data.git_name}\n${vault.data.git_email}`} v={vault.data} onDone={() => qc.invalidateQueries({ queryKey: ["vault"] })} />}
     </SettingsPage>
+  );
+}
+
+function Identity({ v, onDone }: { v: VaultOverview; onDone: () => unknown }) {
+  const [name, setName] = useState(v.git_name);
+  const [email, setEmail] = useState(v.git_email);
+  const changed = name !== v.git_name || email !== v.git_email;
+  return (
+    <Card title="Git identity" end={changed ? <button className="btn btn-sm btn-primary" onClick={() => void api.put("/api/vault/identity", { name, email }).then(() => { toast("Saved"); return onDone(); }, toastError)}>Save</button> : undefined}>
+      <span className="text-[12px] text-ink-3">The author of agents' commits on every runner. Runners never read the machine's Git config.</span>
+      <div className="flex flex-wrap gap-2 text-[13px]">
+        <label className="grid gap-1"><span className="text-ink-2">Name</span><input className="field-input" value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="grid gap-1"><span className="text-ink-2">Email</span><input className="field-input" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      </div>
+    </Card>
   );
 }

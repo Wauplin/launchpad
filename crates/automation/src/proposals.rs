@@ -852,7 +852,7 @@ async fn accept_inner(app: &App, id: &str, manual: bool, time_zone: Option<Strin
                 // Never lend an existing token to a proposed tool.
                 tool.credential = tool.credential.map(|_| tool.id.clone());
                 if let Some(c) = &tool.credential {
-                    ensure!(!launchpad_core::vault::entries(app).await?.iter().any(|e| &e.id == c), "a token named {c} already exists; add this tool from Settings → Credentials and tools");
+                    ensure!(!launchpad_core::vault::entries(app).await?.iter().any(|e| &e.id == c), "a token named {c} already exists; add this tool from Settings → Tools");
                 }
                 Ok(launchpad_core::vault::put_tool(app, tool).await?.id)
             }

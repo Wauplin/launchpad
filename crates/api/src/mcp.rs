@@ -1,4 +1,4 @@
-//! MCP servers of Home (Settings → Credentials and tools). Runners forward these paths to Home.
+//! MCP servers of Home (Settings → Tools). Runners forward these paths to Home.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post, put};

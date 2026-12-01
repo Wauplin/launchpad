@@ -373,7 +373,7 @@ What the tools do not protect against: an oracle reads what its tokens read, so 
 
 ## Who may do what
 
-The credentialed tools use tools of Home's registry (Settings → Credentials and tools). Each must be granted to the oracle's workspace and have a token; otherwise the evaluation fails with class `access` and a message that names the tool. Saving warns about a missing grant or token.
+The credentialed tools use tools of Home's registry (Settings → Tools). Each must be granted to the oracle's workspace and have a token; otherwise the evaluation fails with class `access` and a message that names the tool. Saving warns about a missing grant or token.
 
 | Oracle tool | Registry tool |
 | --- | --- |

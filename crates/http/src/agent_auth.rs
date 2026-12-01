@@ -342,7 +342,7 @@ async fn check_access(app: &App, id: &str, req: Request) -> Result<Request, ApiE
         && access.is_none_or(|a| a < need)
     {
         let why = match access {
-            None => "the Launchpad CLI tool is not granted to this session (Settings → Credentials and tools)",
+            None => "the Launchpad CLI tool is not granted to this session (Settings → Tools)",
             Some(_) if need == LaunchpadAccess::Admin => "diagnostics (logs, runners, Burst, Home, health) need admin Launchpad CLI access (`launchpad = \"admin\"` in the bot's bot.toml)",
             Some(_) => "this session's Launchpad CLI access is read only (`launchpad` in its bot's bot.toml)",
         };

@@ -21,7 +21,7 @@ export type ActivityLink =
   | { to: "/schedules"; search: { routine: string } | { launch: string } }
   | { to: "/agents"; search: { session: string } }
   | { to: "/projects/$id"; params: { id: string } }
-  | { to: "/settings/credentials"; search: { tool: string } }
+  | { to: "/settings/tools"; search: { tool: string } }
   | { to: "/channels/$id"; params: { id: string } };
 
 /** The record an activity changed: its route parameter, or for a create the ID its undo (a delete) names. */
@@ -38,7 +38,7 @@ export function activityLink(a: Activity): ActivityLink | null {
     case "schedule": return { to: "/schedules", search: { launch: id } };
     case "session": return { to: "/agents", search: { session: id } };
     case "folder": return { to: "/projects/$id", params: { id } };
-    case "tool": return { to: "/settings/credentials", search: { tool: id } };
+    case "tool": return { to: "/settings/tools", search: { tool: id } };
     case "channel": return { to: "/channels/$id", params: { id } };
     default: return null;
   }

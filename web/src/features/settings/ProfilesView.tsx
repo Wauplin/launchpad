@@ -1,4 +1,4 @@
-import { HomeSignIn, useVault } from "./CredentialsView";
+import { HomeSignIn, LoginsCard, useVault } from "./Vault";
 import { delegatedAccess } from "@/lib/deployment";
 // Settings → Profiles: how Launchpad runs each coding agent (a harness, the login or key that pays for it, and its
 // defaults), saved in config.toml. Variable descriptions, defaults and templates come from the adapters
@@ -28,7 +28,7 @@ import { useRunners } from "@/lib/runners";
 import { costUnavailableMessage, supportsModelCost, parseUsd, quotaFor, usd, useProfiles, usesModelReference, useProfileModels, windowLabel } from "@/lib/profiles";
 import { Card, ConfigError, SettingsPage } from "./SettingsView";
 import { ConfirmButton, Loading, MenuSection, MoreMenu } from "@/components/ui";
-import { Link, useBlocker } from "@tanstack/react-router";
+import { useBlocker } from "@tanstack/react-router";
 
 /** Editable form of a profile: environment rows keep their order and allow empty names while typing. */
 type Draft = Omit<Profile, "env" | "budget_usd" | "spend_limits"> & { key: string; env: [string, string][]; budget: string; limits: LimitDraft[]; saved: boolean; template: ProfileTemplate | null };
@@ -51,7 +51,7 @@ function parseLimit(l: LimitDraft): SpendLimit | undefined {
   return usd && Number.isInteger(count) && hours >= 1 && hours <= 744 ? { usd, hours } : undefined;
 }
 
-/** The harness login in Home's vault this profile uses (Settings → Credentials and tools). */
+/** The harness login in Home's vault this profile uses (Settings → Profiles → Logins). */
 function VaultLoginSelect({ kind, value, onChange }: { kind: string; value: string | null; onChange: (v: string | null) => void }) {
   const vault = useVault();
   const logins = (vault.data?.entries ?? []).filter((e) => e.kind === kind);
@@ -62,7 +62,7 @@ function VaultLoginSelect({ kind, value, onChange }: { kind: string; value: stri
         {logins.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
         {value && !logins.some((l) => l.id === value) && <option value={value}>{value} (not in the vault)</option>}
       </select>
-      <span className="text-[12px] text-ink-3">Contained sessions use a login kept on Home, never the machine's. Add logins in Settings → Credentials and tools.</span>
+      <span className="text-[12px] text-ink-3">Contained sessions use a login kept on Home, never the machine's. Add logins in Logins at the top of this page.</span>
     </span>
   );
 }
@@ -226,6 +226,7 @@ export function ProfilesView() {
       actions={!adding && drafts.length > 0 && <button className="btn btn-sm" onClick={() => setAdding(true)}><Icon name="plus" size={12} />New profile</button>}
     >
       <ConfigError />
+      <LoginsCard />
       {blocker.status === "blocked" && (
         <div role="alertdialog" className="flex flex-wrap items-center gap-2 rounded-card border border-attn-line bg-attn-soft px-3 py-2 text-[13px] text-attn">
           <Icon name="alert" size={14} />
@@ -509,9 +510,8 @@ function HomeProfileLogin({ draft: d }: { draft: Draft }) {
   const login = vault.data?.logins.find((l) => l.harness === d.harness);
   const entry = vault.data?.entries.find((e) => e.kind === login?.kind && (!d.login || e.id === d.login));
   return <span className="grid gap-1.5 text-[12px] text-ink-2">
-    <span>{vault.isLoading ? "Checking Home’s logins…" : vault.error ? "Could not read Home’s logins." : entry ? `Home login: ${entry.name}` : login ? "Add this profile’s login to Home’s vault." : "Configure this profile’s provider credentials in Credentials and tools."}</span>
+    <span>{vault.isLoading ? "Checking Home’s logins…" : vault.error ? "Could not read Home’s logins." : entry ? `Home login: ${entry.name}` : login ? "Add this profile’s login in Logins at the top of this page." : "Set this profile’s provider key in its variables below."}</span>
     <span className="text-ink-3">Home reads usage and quotas. Agent turns run on your runners or on Burst.</span>
-    <Link to="/settings/credentials" className="btn btn-sm w-fit">Credentials and tools</Link>
   </span>;
 }
 
@@ -523,7 +523,7 @@ export function GitHubCard() {
   // never through a terminal; a self-hosted Home uses the gh login of its machine.
   const home = delegatedAccess();
   return (
-    <Card title="Home's GitHub login">
+    <Card title="Home's GitHub login" tour="settings.github">
       <p className="m-0 text-[13px] text-ink-2">Clone from GitHub, publication, suggestions and agents' GitHub tools use Home's GitHub login.</p>
       {c && (home ? <CliCheckRow check={c} icon="pr" command={null}>
         {c.signed_in && <a href="/_home/setup" className="btn btn-sm w-fit">Home setup</a>}
