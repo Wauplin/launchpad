@@ -135,9 +135,9 @@ A folio adds no Today row: unsent marks are drafts, not decisions, so their coun
 
 ## The reader
 
-`/folios/<slug>` opens the reader full screen: on the laptop, the sidebar hides. The bar shows **Folios ▾** (a switcher with search), the title, the kind and rev, the agents button, **Ask**, **Launch**, **Comments**, **Send feedback** and **⋯**. The contents are on the left (the pages, then the headings of this page), and one side panel opens on the right: Comments, Versions, Problems or Share.
+`/folios/<slug>` opens the reader in the app, next to the usual sidebar. The bar shows **Folios ▾** (a switcher with search), the title, the kind and rev, the agents button, **Ask**, **Launch**, **Comments**, **Send feedback** and **⋯**. The contents are in a column on the left of the text (the pages, then the headings of this page), and one side panel opens on the right: Comments, Versions, Problems or Share. On a narrower window, or when a side panel is open on a laptop, the contents column hides so the text keeps its width, and the **Contents** button at the start of the bar opens them in a sheet.
 
-An agent's **Folio** tab shows the same reader inside the session, for the folios it wrote or worked on; **⤢** opens it full screen.
+An agent's **Folio** tab shows the same reader inside the session, for the folios it wrote or worked on; **⤢** opens it on its own page.
 
 On the phone, the reader has ‹, the title and **Send**. The contents, the panels and Send feedback open as sheets. **Ask**, **Launch** and **Agents on this folio** are in **⋯**.
 

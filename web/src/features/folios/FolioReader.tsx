@@ -286,6 +286,7 @@ export function FolioReader({ ws, slug, nav, onNav, embedded = false, host }: { 
 
   return <div className="flex h-full min-h-0 flex-col bg-paper" data-tour="folio.reader">
     <div className="flex min-h-[44px] flex-none flex-wrap items-center gap-2 border-b border-line px-5 py-1.5">
+      {!embedded && <button type="button" className={`iconbtn ${panel ? "2xl:hidden" : "lg:hidden"}`} title="Contents: the pages and headings of this folio" aria-label="Contents" onClick={() => setToc(true)}><Icon name="sidebar" size={14} /></button>}
       {!embedded && <FolioSwitcher current={slug} />}
       {!embedded && <span className="text-ink-3">/</span>}
       <b className="min-w-0 truncate text-[13px]" title={f.title}>{f.title}</b>
@@ -302,13 +303,15 @@ export function FolioReader({ ws, slug, nav, onNav, embedded = false, host }: { 
       </span>
     </div>
     <div className="flex min-h-0 flex-1">
-      {!embedded && <aside className="hidden w-[210px] flex-none overflow-y-auto border-r border-line-2 px-2 py-4 lg:block">{contents}</aside>}
+      {/* The folio's own Contents column sits next to the app sidebar; with a side panel open it waits for a wide window, so the text keeps its column on a laptop. */}
+      {!embedded && <aside className={`hidden w-[210px] flex-none overflow-y-auto border-r border-line-2 px-2 py-4 ${panel ? "2xl:block" : "lg:block"}`}>{contents}</aside>}
       {body}
       {panel && <aside className="flex w-[320px] flex-none flex-col border-l border-line bg-chrome" data-tour={panel === "comments" ? "folio.comments" : panel === "share" ? "folio.share-panel" : undefined}>
         <div className="flex items-center gap-2 border-b border-line-2 py-1 pr-1 pl-3"><b className="flex-1 text-[13px]">{PANEL_TITLE[panel]}</b><button type="button" className="iconbtn" aria-label="Close panel" title="Close panel" onClick={() => setPanel(null)}><Icon name="x" size={14} /></button></div>
         <div className="min-h-0 flex-1 overflow-y-auto">{sideBody(panel)}</div>
       </aside>}
     </div>
+    {toc && <Sheet title="Contents" onClose={() => setToc(false)}><div className="p-2">{contents}</div></Sheet>}
   </div>;
 }
 
