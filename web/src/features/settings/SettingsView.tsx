@@ -34,7 +34,7 @@ export function Card({ title, end, children, id, tour }: { title: string; end?: 
 }
 
 /** The layout of every Settings page: the shared page header (`PageHeader`: title, facts in `meta`, one short intro shown
- * on the first visit, then behind ⓘ) over the page's cards. On the laptop the settings sidebar (app/SettingsSidebar.tsx)
+ * on the first visit, then behind ⓘ) over the page's cards. On the laptop the settings list (app/SettingsNav.tsx)
  * lists the pages; on phones the title, ⓘ and ‹ (back to the list on /settings) go in the shell's bar. */
 export function SettingsPage({ title, meta, intro, info, actions, children, tour }: { title?: string; meta?: React.ReactNode; intro?: React.ReactNode; info?: string; actions?: React.ReactNode; children: React.ReactNode; tour?: string }) {
   const phone = usePhone();
@@ -115,7 +115,7 @@ export function ConfigError() {
 
 export const LAYOUTS: { id: LayoutChoice; label: string }[] = [{ id: "auto", label: "Automatic" }, { id: "phone", label: "Phone" }, { id: "desktop", label: "Desktop" }];
 
-/** `/settings`: the phone's list of Settings pages; the laptop opens the first page of its sidebar. */
+/** `/settings`: the phone's list of Settings pages; the laptop opens the first page of its list. */
 export function SettingsView() {
   const phone = usePhone();
   return phone ? <PhoneSettings /> : <Navigate to="/settings/workspace" replace />;

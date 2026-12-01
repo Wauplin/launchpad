@@ -1,4 +1,4 @@
-// The Settings pages, listed by the settings sidebar (app/SettingsSidebar.tsx) and found by its search.
+// The Settings pages, listed by the settings list (app/SettingsNav.tsx) and found by its search.
 // Kept light: the shell imports it.
 
 import { create } from "zustand";

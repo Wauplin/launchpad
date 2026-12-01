@@ -1,25 +1,13 @@
-// The sidebar while Settings is open (laptop): it replaces the normal sidebar, so Settings has one level of navigation.
-// Back to Launchpad (top, the only way out) returns to the page that was open before Settings.
+// The list of Settings pages while Settings is open (laptop): a second column between the main sidebar and the page,
+// like the agent and chat lists, with a search field that finds a page by its name or a keyword.
 
-import { Link, useRouter, useRouterState } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { Link } from "@tanstack/react-router";
 import { Icon } from "@/components/Icon";
 import { useColumn } from "@/components/ResizeHandle";
 import { useScope } from "@/lib/workspace";
-import { useTheme } from "@/stores/theme";
 import { settingsPages, useSettingsSearch, type NavEntry } from "@/features/settings/nav";
 
 export const inSettings = (pathname: string) => pathname === "/settings" || pathname.startsWith("/settings/");
-
-/** The last page outside Settings in this window, where closing Settings goes back to. */
-let lastPlace = "/";
-
-/** Records the window's last page outside Settings (the shell calls it). */
-export function useRememberPlace() {
-  const href = useRouterState({ select: (s) => s.location.href });
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  useEffect(() => { if (!inSettings(pathname)) lastPlace = href; }, [href, pathname]);
-}
 
 function SettingsLink({ e, detail }: { e: NavEntry; detail?: string }) {
   return (
@@ -31,25 +19,15 @@ function SettingsLink({ e, detail }: { e: NavEntry; detail?: string }) {
   );
 }
 
-export function SettingsSidebar() {
-  const router = useRouter();
-  const { theme, toggle } = useTheme();
+export function SettingsNav() {
   const workspace = useScope().workspace;
   const query = useSettingsSearch((s) => s.query);
   const setQuery = useSettingsSearch((s) => s.set);
   const pages = settingsPages(query);
-  const close = () => router.history.push(lastPlace);
-  // The same column as the main sidebar, so both keep one width.
-  const column = useColumn("sidebar", "sidebar");
+  const column = useColumn("settings-nav", "settings list");
   return (
     <>
     <aside className="flex flex-none flex-col bg-chrome" style={{ width: column.width }} aria-label="Settings">
-      <div className="flex-none border-b border-line-2 px-2 py-1.5">
-        <button type="button" className="flex h-[31px] w-full min-w-0 items-center gap-1.5 rounded-control px-[9px] text-left text-ink-2 hover:bg-sunk hover:text-ink" title="Close Settings and go back to the page you were on" onClick={close}>
-          <Icon name="chev" size={12} className="flex-none rotate-90" />
-          <span className="min-w-0 flex-1 truncate">Back to Launchpad</span>
-        </button>
-      </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-2.5 pb-2">
         <div className="flex items-center px-[9px] text-[15px] font-semibold text-ink">Settings</div>
         <label className="flex h-8 flex-none items-center gap-1.5 rounded-control border border-line bg-paper px-2 text-ink-3 focus-within:border-teal">
@@ -71,11 +49,6 @@ export function SettingsSidebar() {
           </div>}
           {!pages.workspace.length && !pages.groups.length && <div className="px-[9px] text-[12px] text-ink-3">No settings page matches “{query.trim()}”.</div>}
         </nav>
-      </div>
-      <div className="flex flex-none items-center justify-end gap-1 border-t border-line-2 px-2 pt-1.5 pb-2.5">
-        <button type="button" className="flex size-[31px] flex-none items-center justify-center rounded-control text-ink-2 hover:bg-sunk" aria-label="Dark theme" aria-pressed={theme === "dark"} title={`Switch to ${theme === "light" ? "dark" : "light"} theme on this device`} onClick={toggle}>
-          <Icon name={theme === "dark" ? "moon" : "sun"} size={16} />
-        </button>
       </div>
     </aside>
     {column.handle}

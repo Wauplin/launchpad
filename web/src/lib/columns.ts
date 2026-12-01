@@ -1,7 +1,7 @@
 // Widths of the laptop layout's resizable columns (the sidebar, list columns): one entry per column, shared by
 // every page that shows that column. Pure, so the clamp is tested without a browser.
 
-export type ColumnName = "sidebar" | "agents-list" | "chats-list" | "knowledge-notes" | "knowledge-changes" | "files-tree" | "review-files";
+export type ColumnName = "sidebar" | "agents-list" | "chats-list" | "knowledge-notes" | "knowledge-changes" | "files-tree" | "review-files" | "settings-nav";
 
 export type ColumnSpec = { initial: number; min: number; max: number; /** Share of the window it may take at most. */ maxRatio: number };
 
@@ -13,6 +13,7 @@ export const COLUMNS: Record<ColumnName, ColumnSpec> = {
   "knowledge-changes": { initial: 380, min: 260, max: 640, maxRatio: 0.45 },
   "files-tree": { initial: 284, min: 200, max: 560, maxRatio: 0.4 },
   "review-files": { initial: 240, min: 180, max: 480, maxRatio: 0.35 },
+  "settings-nav": { initial: 240, min: 180, max: 400, maxRatio: 0.3 },
 };
 
 /** The largest width a column may have in a window `viewport` px wide (CSS px at the current zoom), never under its min. */

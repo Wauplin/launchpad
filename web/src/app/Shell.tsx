@@ -10,7 +10,7 @@ import { useLayoutEffect } from "react";
 import { useZoomScale } from "@/lib/zoom";
 import { useWorkspaceSync } from "@/lib/workspace";
 import { Sidebar } from "./Sidebar";
-import { inSettings, SettingsSidebar, useRememberPlace } from "./SettingsSidebar";
+import { inSettings, SettingsNav } from "./SettingsNav";
 import { NoWorkspace } from "@/features/workspaces/WorkspaceMenu";
 import { StatusBar } from "./StatusBar";
 import { MaintenanceBanner } from "./MaintenanceBanner";
@@ -59,9 +59,8 @@ export function Shell() {
   }, [scale]);
   const { empty } = useWorkspaceSync();
   useHubPillInset();
-  useRememberPlace();
   useLaunchIntents();
-  // Settings replaces the sidebar with its own pages, so there is one level of navigation.
+  // Settings adds the list of its pages as a second column next to the sidebar (laptop).
   const settings = useRouterState({ select: (s) => inSettings(s.location.pathname) });
   // There is no default workspace: Setup (whose Workspaces step creates the first one) and Settings open without one.
   const setup = useRouterState({ select: (s) => s.location.pathname === "/setup" });
@@ -72,7 +71,8 @@ export function Shell() {
       <MaintenanceBanner />
       {/* relative: the composer overlay (narrow windows) and the draft pill are positioned here. */}
       <div className="relative flex min-h-0 flex-1">
-        {settings ? <SettingsSidebar /> : <Sidebar />}
+        <Sidebar />
+        {settings && <SettingsNav />}
         <div className="flex min-w-0 flex-1 flex-col">
           {!isDemo && <WelcomeGate />}
           <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-paper">
