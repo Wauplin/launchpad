@@ -1456,6 +1456,7 @@ button {
 .folio-target {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 8px;
   min-height: 44px;
   padding: 6px 10px;

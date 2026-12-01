@@ -1116,7 +1116,14 @@ pub async fn session_stores(app: &App, session_id: &str) -> Vec<(String, PathBuf
 
 /// Before a session starts: its plain folder and asset folders come down from Home.
 pub async fn prepare(app: &App, session_id: &str) -> Result<()> {
-    for (id, dir) in session_stores(app, session_id).await {
+    let stores = session_stores(app, session_id).await;
+    // A temporary folder is created on this runner right before: Home checks the request against the folder's and
+    // the session's records, which reach Home through the outbox. Without them Home sees a folder of no workspace
+    // and refuses it ("this folder belongs to another workspace than the session").
+    if stores.iter().any(|(id, _)| temp_of(id).is_some()) && !crate::replica::wait_stored(app, std::time::Duration::from_secs(30)).await {
+        tracing::warn!("{session_id}: Home has not stored this runner's latest records yet; asking for the temporary folder anyway");
+    }
+    for (id, dir) in stores {
         sync_down(app, &id, &dir, session_id).await?;
         exclude_asset(app, &dir).await;
     }

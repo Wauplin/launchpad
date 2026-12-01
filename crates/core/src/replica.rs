@@ -36,6 +36,8 @@ use crate::model::{Session, SessionEvent};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static WAKE: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
+/// Wakes `wait_stored` when Home acknowledged a batch.
+static ACKED: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
 
 /// Turns on the outbox (runner role).
 pub fn enable() {
@@ -221,7 +223,42 @@ pub async fn on_ack(app: &App, n: u64) -> Result<()> {
             tx.commit()?;
             Ok(())
         })
-        .await
+        .await?;
+    ACKED.notify_waiters();
+    Ok(())
+}
+
+/// The newest outbox number this runner used, and the highest number Home acknowledged as stored.
+fn marks(c: &Connection) -> rusqlite::Result<(u64, u64)> {
+    let newest: i64 = c.query_row("SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'home_outbox'), 0)", [], |r| r.get(0))?;
+    let seen: i64 = c.query_row("SELECT coalesce((SELECT CAST(value AS INTEGER) FROM home_meta WHERE key = 'home_ack_seen'), 0)", [], |r| r.get(0))?;
+    Ok((newest as u64, seen as u64))
+}
+
+/// Runner: waits (at most `timeout`) until Home stored every item queued so far, so a request that Home checks
+/// against records this runner just created (a new temporary folder, the session that uses it) finds them on Home.
+/// Returns whether Home has them; always true where nothing is queued for Home (Home itself, a local daemon).
+pub async fn wait_stored(app: &App, timeout: std::time::Duration) -> bool {
+    if !enabled() {
+        return true;
+    }
+    let Ok((target, _)) = app.state_db.call(|c| Ok(marks(c)?)).await else { return false };
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let notified = ACKED.notified();
+        match app.state_db.call(|c| Ok(marks(c)?)).await {
+            Ok((_, seen)) if seen >= target => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+        WAKE.notify_one();
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        // Also checks again every half second: a reconnection resets the mark without an acknowledgement.
+        let _ = tokio::time::timeout(left.min(std::time::Duration::from_millis(500)), notified).await;
+    }
 }
 
 /// What a runner does on reconnecting, from Home's acknowledged number and its own records (pure).
@@ -558,6 +595,37 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(reconnect(3, seen, oldest, newest), Reconnect::Replay { lost: 5 });
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A new temporary folder's record goes to Home before the session asks Home for its folder (it once failed with
+    /// "this folder belongs to another workspace than the session"): Home has the records only once it acknowledged
+    /// the newest outbox item.
+    #[tokio::test]
+    async fn records_are_stored_on_home_only_after_the_newest_item_is_acknowledged() {
+        let path = std::env::temp_dir().join(format!("launchpad-marks-{}.db", uuid::Uuid::new_v4()));
+        let db = crate::db::open_state(&path).unwrap();
+        let marks = |db: crate::db::Db| async move { db.call(|c| Ok(super::marks(c)?)).await.unwrap() };
+        assert_eq!(marks(db.clone()).await, (0, 0));
+        db.call(|c| {
+            for i in 0..3 {
+                c.execute("INSERT INTO home_outbox (json) VALUES (?1)", [format!("{{\"kind\":\"forget\",\"id\":\"{i}\"}}")])?;
+            }
+            c.execute("INSERT INTO home_meta (key, value) VALUES ('home_ack_seen', '2')", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(marks(db.clone()).await, (3, 2));
+        // Dropped items keep their numbers: the newest stays 3 until Home acknowledged it.
+        db.call(|c| {
+            c.execute("DELETE FROM home_outbox", [])?;
+            c.execute("UPDATE home_meta SET value = '3' WHERE key = 'home_ack_seen'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(marks(db.clone()).await, (3, 3));
         let _ = std::fs::remove_file(&path);
     }
 

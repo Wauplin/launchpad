@@ -396,7 +396,8 @@ function Targets({ ws, slug, unsent, done }: { ws: string; slug: string; unsent:
       .catch(toastError).finally(() => setBusy(false));
   };
   const list = targets.data ?? [];
-  return <div className="grid gap-2 p-3 text-[13px]">
+  // One column that never grows past the panel: long thread and agent titles truncate instead of widening it.
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 p-3 text-[13px]">
     <p className="m-0 text-[12px] text-ink-3">Saved on Home. Nothing is sent until you choose where: {unsent.length ? marksSummary(unsent) : "nothing unsent yet"}.</p>
     <textarea className="field-input min-h-[56px] resize-y" placeholder="A line of your own (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
     {targets.isLoading && <Loading what="recipients" />}
@@ -407,7 +408,7 @@ function Targets({ ws, slug, unsent, done }: { ws: string; slug: string; unsent:
     </button>)}
     {!newThread
       ? <button type="button" className="folio-target" disabled={busy} onClick={() => setNewThread(true)}><span className="min-w-0 flex-1"><b className="block">New chat…</b><span className="block text-[12px] text-ink-3">A bot, with the agents of this folio as context</span></span><Icon name="plus" size={12} /></button>
-      : <div className="grid gap-1 rounded-control border border-line p-2">
+      : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 rounded-control border border-line p-2">
         <span className="text-[12px] text-ink-3">Start a new chat with:</span>
         {bots.map((b) => <button key={b.id} type="button" disabled={busy} className="folio-target" onClick={() => sendTo({ kind: "new_thread", bot_id: b.id })}><b className="min-w-0 flex-1 truncate">{b.settings.name}</b></button>)}
         {!bots.length && <span className="text-[12px] text-ink-3">This workspace has no bot.</span>}
