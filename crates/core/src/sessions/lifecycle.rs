@@ -41,6 +41,45 @@ impl Sessions {
     }
 }
 
+/// Delays before each new attempt of a launch's folder preparation from Home (`plain::prepare`), before the agent
+/// starts: a failure there has no side effect to replay, and the usual causes are transient (the new temporary
+/// folder's record has not reached Home yet, Home restarts). After the last one, the launch fails as before.
+const PREPARE_RETRY_SECS: [u64; 4] = [3, 10, 30, 60];
+
+/// The delay before retry `attempt` (0 for the first retry), None once the retries are spent.
+fn prepare_retry_delay(attempt: usize) -> Option<std::time::Duration> {
+    PREPARE_RETRY_SECS.get(attempt).map(|s| std::time::Duration::from_secs(*s))
+}
+
+/// Runs `step` until it succeeds, its retries are spent or the launch is cancelled (Stop: `cancelled`), with a
+/// notice in the conversation before each wait. Manual Continue and messages are refused meanwhile
+/// (`setup_running`), so nothing else starts the session at the same time.
+async fn prepare_retrying<F, Fut>(sink: &crate::sessions::Sink, cancelled: &mut tokio::sync::watch::Receiver<bool>, mut step: F) -> Result<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<()>>,
+{
+    let mut attempt = 0;
+    loop {
+        let e = match step().await {
+            Ok(()) => return Ok(()),
+            Err(e) => e,
+        };
+        let Some(delay) = prepare_retry_delay(attempt).filter(|_| !*cancelled.borrow()) else { return Err(e) };
+        attempt += 1;
+        tracing::warn!("{}: folder preparation failed (retry {attempt} of {} in {}s): {e:#}", sink.id, PREPARE_RETRY_SECS.len(), delay.as_secs());
+        sink.emit(EventBody::Notice { text: format!("Could not prepare the folder from Home: {e:#}. Retry {attempt} of {} in {} s.", PREPARE_RETRY_SECS.len(), delay.as_secs()) }).await;
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            // A dropped sender cancels nothing: the wait goes on.
+            _ = async { if cancelled.changed().await.is_err() { std::future::pending::<()>().await } } => {}
+        }
+        if *cancelled.borrow() {
+            return Err(e);
+        }
+    }
+}
+
 impl Sessions {
     /// At launch, worktree folders are not known yet: the launch appends their exact instructions.
     pub(super) async fn resolve(&self, app: &App, spec: &LaunchSpec, for_launch: bool) -> Result<Preview> {
@@ -387,7 +426,8 @@ impl Sessions {
                 }
             }
             // Plain folders and asset folders come down from Home; the session takes their locks.
-            if failed.is_none() && !*cancelled.borrow() && let Err(e) = crate::plain::prepare(&app2, &id2).await {
+            // Retried with backoff: a folder record still on its way to Home, or a Home that restarts, heals in seconds.
+            if failed.is_none() && !*cancelled.borrow() && let Err(e) = prepare_retrying(&sink, &mut cancelled, || crate::plain::prepare(&app2, &id2)).await {
                 failed = Some(format!("Could not prepare the folder from Home: {e:#}"));
             }
             for p in &views {
@@ -794,5 +834,18 @@ impl Sessions {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_preparation_retries_are_bounded_and_grow() {
+        let delays: Vec<u64> = (0..10).map_while(prepare_retry_delay).map(|d| d.as_secs()).collect();
+        assert_eq!(delays, PREPARE_RETRY_SECS);
+        assert!(delays.windows(2).all(|w| w[0] < w[1]));
+        assert!(delays.iter().sum::<u64>() <= 120, "a launch fails within about two minutes");
     }
 }

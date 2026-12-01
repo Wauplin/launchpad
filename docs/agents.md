@@ -191,7 +191,7 @@ Comments and reviews get a `---` rule before the line; descriptions and chat mes
 
 ## Worktrees and merging
 
-In a Git folder, each new agent gets its own worktree and branch on its runner, created before the agent starts. The launch returns at once; in the background, before the agent starts, Home refreshes its mirror from the folder's remote and the runner clones the worktree from Home Git. Remote failures leave the base usable and appear in the worktree card and session trace.
+In a Git folder, each new agent gets its own worktree and branch on its runner, created before the agent starts. The launch returns at once; in the background, before the agent starts, Home refreshes its mirror from the folder's remote and the runner clones the worktree from Home Git. Remote failures leave the base usable and appear in the worktree card and session trace. When the folder cannot be prepared from Home (Home restarting, a new temporary folder not yet known there), the launch retries a few times over about two minutes, with a notice for each retry, before it fails.
 
 ```mermaid
 flowchart LR
