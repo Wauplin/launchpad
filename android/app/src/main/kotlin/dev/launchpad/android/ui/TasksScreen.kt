@@ -12,7 +12,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,11 +53,77 @@ import java.net.URLEncoder
 
 // Tasks (web/src/features/tasks/TasksView.tsx): the workspace's shared todo list and one task. The list has quick
 // add and a done checkbox per row, with Done below. A task shows its title and notes as Markdown; Edit turns them
-// into fields saved by Save, and + reveals the field that adds a link. Writes are the `task.*` actions.
+// into fields saved by Save, and + reveals the field that adds a link. Writes are the `task.*` actions. ⋯ → Send to…
+// puts the task's ID (`lp:task/T-12`, which Home turns into a reference the agent reads) in a new agent's prompt or a
+// chat's draft and opens it: nothing is sent until the owner sends it. `TaskRefButton` adds one to a message box.
 
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
 private fun taskParams(workspace: String, task: String) = mapOf("workspace" to workspace, "task" to task)
+
+/** A task's short ID as text: Home reads it in a message as a reference (`launchpad ref read lp:task/T-12`). */
+fun taskRefText(short: String) = "lp:task/$short"
+
+/** Adds a line to a message box's kept draft (`draft-<key>`), after what is already typed. */
+private suspend fun appendDraft(key: String, line: String) {
+    val cur = Graph.cache.readText("draft-$key").orEmpty()
+    Graph.cache.writeText("draft-$key", if (cur.isBlank()) line else "${cur.trimEnd()}\n\n$line")
+}
+
+/** "#" in a message box: picks a task of the workspace (open ones first) and inserts its ID (`lp:task/T-12`). */
+@Composable
+fun TaskRefButton(onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        GlyphButton("#", "Add a task as context", { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
+            val list = rememberRead("tasks-$workspace", "/api/tasks/${enc(workspace)}", TaskList.serializer(), "tasks")
+            val tasks = list.value?.tasks.orEmpty().sortedBy { it.done }.take(30)
+            if (list.value == null) DropdownMenuItem(text = { Text("Loading tasks…") }, onClick = {}, enabled = false)
+            else if (tasks.isEmpty()) DropdownMenuItem(text = { Text("No task") }, onClick = {}, enabled = false)
+            for (t in tasks) DropdownMenuItem(
+                text = { Text("${t.short} · ${t.title}", maxLines = 1, overflow = TextOverflow.Ellipsis, textDecoration = if (t.done) TextDecoration.LineThrough else null) },
+                onClick = { open = false; onPick(taskRefText(t.short)) },
+            )
+        }
+    }
+}
+
+/** Send to…: a new agent's composer, a recent chat or a bot's new chat, with the task's ID in the text; it only opens
+ * the box (the web's Send to attaches the same reference as a chip). */
+@Composable
+private fun SendTaskDialog(t: Task, onDismiss: () -> Unit) {
+    val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
+    val bots by Graph.repo.bots.collectAsStateWithLifecycle()
+    val threads by Graph.repo.threads.collectAsStateWithLifecycle()
+    val mine = remember(bots, workspace) { bots.filter { it.workspace_id == workspace }.sortedBy { it.created_at } }
+    val recent = remember(threads, mine) { threads.filter { th -> th.archived_at == null && mine.any { it.id == th.bot_id } }.sortedByDescending { it.created_at }.take(5) }
+    val line = "Task ${t.short}: ${taskRefText(t.short)}"
+    fun toChat(draftKey: String, route: Route) {
+        onDismiss()
+        Graph.scope.launch { appendDraft(draftKey, line); Graph.nav.open(route) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Send ${t.short} to") },
+        text = {
+            androidx.compose.foundation.lazy.LazyColumn {
+                item { Muted("Adds ${taskRefText(t.short)} to the text and opens the box. Nothing is sent until you send it.") }
+                item { PlaceRow("play", "New agent", "The launch composer") { onDismiss(); Graph.nav.open(Route.Composer(text = line)) } }
+                if (recent.isNotEmpty()) item { SectionTitle("Recent chats") }
+                items(recent, key = { "t:${it.id}" }) { th ->
+                    val name = mine.firstOrNull { it.id == th.bot_id }?.let { it.settings.name.ifBlank { it.slug } } ?: ""
+                    PlaceRow("comment", th.title.ifBlank { name }, name) { toChat("bot-${th.bot_id}-${th.id}", Route.Conversation(th.bot_id, th.id, th.title.ifBlank { name })) }
+                }
+                if (mine.isNotEmpty()) item { SectionTitle("New chat with") }
+                items(mine, key = { "b:${it.id}" }) { b -> PlaceRow("agents", b.settings.name.ifBlank { b.slug }) { toChat("new:${b.id}", Route.NewChat(b.id)) } }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
 
 /** A link as the list shows it: without its scheme and a trailing slash (the web's `linkLabel`). */
 fun taskLinkLabel(url: String): String = url.replace(Regex("^https?://(www\\.)?"), "").removeSuffix("/")
@@ -111,7 +182,7 @@ private fun TaskRow(t: Task, onToggle: () -> Unit) {
     }
 }
 
-/** One task: Markdown title and notes, the done checkbox, links; Edit and Delete in the bar, Copy link in ⋯. */
+/** One task: Markdown title and notes, the done checkbox, links; Edit and Delete in the bar, Send to… and Copy link in ⋯. */
 @Composable
 fun TaskScreen(route: Route.Task) {
     val workspace by Graph.repo.workspaceId.collectAsStateWithLifecycle()
@@ -119,12 +190,23 @@ fun TaskScreen(route: Route.Task) {
     val task = rememberRead("task-$workspace-${route.id}", "/api/tasks/${enc(workspace)}/${enc(route.id)}", Task.serializer(), "tasks")
     val t = task.value
     var editing by rememberSaveable(route.id) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    if (sending && t != null) SendTaskDialog(t) { sending = false }
     Page(t?.short ?: route.id, actions = {
         if (t != null) {
             if (!editing) SmallButton("pencil", "Edit") { editing = true }
             Spacer(Modifier.size(6.dp))
             ConfirmAction("Delete", Dev.confirm("task.delete") ?: "Delete this task?") {
                 Graph.scope.launch { if (Sends.action("task.delete", taskParams(workspace, t.short), done = "Deleted")) Graph.nav.back() }
+            }
+            Box {
+                IconAction("more", "Task actions", { menu = true })
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Send to…") }, onClick = { menu = false; sending = true })
+                    DropdownMenuItem(text = { Text("Copy link") }, onClick = { menu = false; copyText(context, "Link", taskRefText(t.short)) })
+                }
             }
         }
     }) {

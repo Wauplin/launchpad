@@ -2,7 +2,8 @@
 // free-form notes and links; you and agents read and write the same list. Quick add creates a task from its title and
 // keeps focus in the field; the checkbox works from the list. A task shows its title and notes as Markdown; Edit turns
 // them into fields saved by Save, and + reveals the field that adds a link. On the laptop the open task shows beside
-// the list; on the phone it opens over it (Tasks is a page of More).
+// the list; on the phone it opens over it (Tasks is a page of More). ⋯ → Send to… attaches the task (`lp:task/T-12`)
+// to a new agent's composer, a bot's new chat or a recent chat, and only opens it: the owner reviews and sends.
 
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -10,17 +11,24 @@ import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "reac
 import { ActionButton } from "@/components/ActionButton";
 import { Icon } from "@/components/Icon";
 import { Markdown } from "@/components/Markdown";
-import { MenuItem } from "@/components/Popover";
+import { MenuItem, Popover } from "@/components/Popover";
 import { toastError } from "@/components/Toast";
-import { Empty, ErrorState, IconButton, Loading, MoreMenu, PageHeader } from "@/components/ui";
+import { Empty, ErrorState, IconButton, Loading, PageHeader } from "@/components/ui";
+import { EMPTY_CONTEXT } from "@/features/agents/MessageContext";
+import { NEW_THREAD } from "@/features/chat/BotThreads";
+import { useChats } from "@/features/chats/data";
+import { useBots } from "@/lib/bots";
 import { ago } from "@/lib/format";
 import { readDraft, useKeptDraft } from "@/lib/keptDraft";
 import { usePhone } from "@/lib/phone";
 import { openExternal } from "@/lib/platform";
 import { copyRefLink, openRef } from "@/lib/refActions";
-import { linkLabel, useTask, useTaskMutations, useTasks, type Task } from "@/lib/tasks";
+import { linkLabel, taskRef, useTask, useTaskMutations, useTasks, type Task } from "@/lib/tasks";
 import { useScope } from "@/lib/workspace";
 import { PhoneHeader } from "@/mobile/PhoneHeader";
+import { Sheet } from "@/mobile/Sheet";
+import { useComposer } from "@/stores/composer";
+import { useChatHandoff } from "@/stores/messages";
 import { phoneBack } from "@/mobile/back";
 
 type Row = { kind: "head"; label: string } | { kind: "task"; task: Task };
@@ -203,6 +211,34 @@ function TaskBody({ ws, t, editing, onClose }: { ws: string; t: Task; editing: b
   </div>;
 }
 
+/** Send to…: where the task goes as context. Each choice only opens a composer with the task attached (a new agent's,
+ * a bot's new chat, a recent chat); nothing is sent until the owner presses Send or Launch there. */
+function SendTargets({ ws, t, done }: { ws: string; t: Task; done: () => void }) {
+  const navigate = useNavigate();
+  const bots = (useBots().data ?? []).filter((b) => b.workspace_id === ws);
+  const recent = useChats().chats.flatMap((c) => c.kind === "thread" && !c.archived ? [c] : []).slice(0, 5);
+  const ref = taskRef(t);
+  const toChat = (bot: string, thread: string) => {
+    useChatHandoff.getState().hand(bot, thread, { ...EMPTY_CONTEXT, refs: [ref] });
+    done();
+    void navigate({ to: "/bots/$id", params: { id: bot }, search: { thread } as never });
+  };
+  const toAgent = () => {
+    done();
+    const c = useComposer.getState();
+    c.start({ refs: [ref] });
+    c.setMinimized(false);
+  };
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-px" data-tour="task.send">
+    <p className="m-0 px-[9px] py-1 text-[12px] text-ink-3">Attaches {t.short} and opens the box. Nothing is sent until you send it.</p>
+    <MenuItem icon={<Icon name="play" size={12} />} label="New agent" detail="The launch composer, with the task as context" onClick={toAgent} />
+    {recent.length > 0 && <div className="px-[9px] pt-2 pb-1 seclabel">Recent chats</div>}
+    {recent.map((c) => <MenuItem key={c.id} icon={<Icon name="comment" size={12} />} label={c.title} detail={c.participants.map((b) => b.settings.name).join(", ")} onClick={() => toChat(c.bot.id, c.thread)} />)}
+    {bots.length > 0 && <div className="px-[9px] pt-2 pb-1 seclabel">New chat with</div>}
+    {bots.map((b) => <MenuItem key={b.id} icon={<Icon name="agents" size={12} />} label={b.settings.name} onClick={() => toChat(b.id, NEW_THREAD)} />)}
+  </div>;
+}
+
 function TaskPane({ ws, id }: { ws: string; id: string }) {
   const phone = usePhone();
   const navigate = useNavigate();
@@ -212,9 +248,16 @@ function TaskPane({ ws, id }: { ws: string; id: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => { if (t && hasDraft(t)) setEditing(t.id); }, [t?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const isEditing = !!t && editing === t.id;
-  const menu = (close: () => void) => t && <>
+  // Send to…: on the laptop the ⋯ menu shows the destinations in place; on the phone they open in a sheet.
+  const [mode, setMode] = useState<"menu" | "send">("menu");
+  const [sheet, setSheet] = useState(false);
+  const menu = (close: () => void) => t && (mode === "send" ? <>
+    <MenuItem icon={<Icon name="chev" size={12} className="rotate-90" />} label="Back" onClick={() => setMode("menu")} />
+    <SendTargets ws={ws} t={t} done={close} />
+  </> : <>
+    <MenuItem icon={<Icon name="send" size={14} />} label="Send to…" detail="A new agent or a chat, with this task as context" onClick={() => { if (phone) { close(); setSheet(true); } else setMode("send"); }} />
     <MenuItem icon={<Icon name="link" size={14} />} label="Copy link" detail={`lp:task/${t.short}`} onClick={() => { close(); void copyRefLink({ kind: "task", id: t.short, title: t.title }); }} />
-  </>;
+  </>);
   const tools = t && <>
     {!isEditing && <button type="button" className="btn btn-sm" title="Change the title and the notes" onClick={() => setEditing(t.id)}><Icon name="pencil" size={12} />Edit</button>}
     <ActionButton name="task.delete" params={{ workspace: ws, task: t.short }} icon="trash" onDone={() => void navigate({ to: "/tasks" })}>Delete</ActionButton>
@@ -223,10 +266,13 @@ function TaskPane({ ws, id }: { ws: string; id: string }) {
     {phone
       ? <PhoneHeader title={t ? t.short : "Task"} onBack={() => phoneBack("/tasks")} primary={tools} actions={t ? menu : undefined} />
       : <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line-2 px-4 text-[12px] text-ink-3">
-        <span className="tabular-nums">{t?.short ?? id}</span>{isEditing && <span>· Editing</span>}<span className="flex-1" />{tools}{t && <MoreMenu label="Task actions">{(close) => menu(close)}</MoreMenu>}
+        <span className="tabular-nums">{t?.short ?? id}</span>{isEditing && <span>· Editing</span>}<span className="flex-1" />{tools}{t && <Popover viewport align="right" width={300} label="Task actions" trigger={({ open, toggle }) => <IconButton icon="more" label="Task actions" data-tour="task.more" aria-expanded={open} aria-haspopup="dialog" onClick={() => { setMode("menu"); toggle(); }} />}>
+          {(close) => <div className="grid gap-px">{menu(close)}</div>}
+        </Popover>}
         <Link to="/tasks" className="btn btn-sm" aria-label="Close" title="Close"><Icon name="x" size={12} /></Link>
       </header>}
     <div className="min-h-0 flex-1 overflow-auto">
+      {sheet && t && <Sheet title={`Send ${t.short} to`} onClose={() => setSheet(false)}><div className="phone-action-popover grid gap-px p-1.5"><SendTargets ws={ws} t={t} done={() => setSheet(false)} /></div></Sheet>}
       {q.isPending ? <Loading what="task" /> : q.error ? <ErrorState error={q.error} /> : !t ? <Empty icon="check" fill>This task does not exist in this workspace.</Empty> : <TaskBody key={t.id} ws={ws} t={t} editing={isEditing} onClose={() => setEditing(null)} />}
     </div>
   </div>;

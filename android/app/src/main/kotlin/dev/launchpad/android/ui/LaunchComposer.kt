@@ -224,6 +224,10 @@ fun LaunchComposer(route: Route.Composer) {
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallButton("clip", "Attach") { pick.launch("*/*") }
+                TaskRefButton { ref ->
+                    text = if (text.isBlank()) "$ref " else "${text.trimEnd()} $ref "
+                    scope.launch { Graph.cache.writeText("draft-$draftKey", text) }
+                }
                 for (f in files.toList()) AssistChip(onClick = { files.remove(f) }, label = { Text("${f.name} ✕", fontSize = Type.small, maxLines = 1) })
                 if (uploading > 0) AssistChip(onClick = {}, label = { Text("Uploading…", fontSize = Type.small) })
             }

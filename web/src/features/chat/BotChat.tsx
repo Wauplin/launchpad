@@ -69,6 +69,7 @@ import { NEW_THREAD } from "./BotThreads";
 import { useCrons, useSession, useHarnessDefaults } from "@/lib/queries";
 import { addPastedRef, copyRefLink } from "@/lib/refActions";
 import { refId } from "@/lib/refs";
+import { chatHandoffKey, useChatHandoff } from "@/stores/messages";
 import { emptyLog, useSessionLogs, type SessionLog } from "@/lib/sessionStore";
 import { isRunning, isSleeping, sleepUntil } from "@/lib/sessionStatus";
 import { sendPresence } from "@/lib/ws";
@@ -892,6 +893,14 @@ function BotComposer({ bot, threadId, onThread, current, askSession, conversatio
   const { files, reading } = attachments;
   // Context and presets for the next message, as in an agent's message box (never with an answer to a question).
   const [storedContext, setContext] = useState(EMPTY_CONTEXT);
+  // Context another page handed to this thread (a task's Send to) joins the next message; the owner still sends it.
+  const handoffKey = chatHandoffKey(bot.id, threadId);
+  const handed = useChatHandoff((s) => s.pending[handoffKey]);
+  useEffect(() => {
+    if (!handed) return;
+    const c = useChatHandoff.getState().take(handoffKey);
+    if (c) setContext((cur) => ({ ...cur, refs: [...(cur.refs ?? []), ...(c.refs ?? []).filter((r) => !(cur.refs ?? []).some((x) => refId(x) === refId(r)))] }));
+  }, [handed, handoffKey]);
   const [selectedPresets, setPresets] = useState<string[]>([]);
   const botPresets = usePresets("bots");
   // Grows with the text up to 10 lines, then scrolls.

@@ -16,7 +16,16 @@ Open **Tasks** in the laptop sidebar (under Today) or in **More** on the phone. 
 - **Edit** (top of the task, beside Delete) turns the title and the notes into fields; **Save** keeps both, **Cancel** leaves them as they were. Typed text survives leaving the page in the same window: the task opens in Edit again with "Draft kept" until you save or cancel. When an agent changed the notes while you were editing, Save says so and lets you keep your text or take theirs.
 - **Links**: tap one to open it (a URL in the browser, an `lp:` ID at its object); × removes it. **+** (Add link) shows a field: paste a URL, `owner/repo#12` or an `lp:` ID and press Enter or **Add**; the field hides again after adding or **Cancel**. The same link twice is kept once.
 - **Delete** (top of the task) is for a task added by mistake and asks first. **Copy link** is in ⋯.
-- The Android app has the same list and task pages (More → Tasks), and opens `lp:task/…` links there.
+- **Send to…** (in ⋯) starts a conversation about the task: pick **New agent** (the launch composer), a recent chat or **New chat with** a bot. Launchpad attaches the task to that box as a reference chip and opens it; nothing is sent until you write your message and press Send or Launch.
+- The Android app has the same list and task pages (More → Tasks), and opens `lp:task/…` links there. Its ⋯ → **Send to…** puts `lp:task/T-12` in the text of the new agent's prompt or the chat's draft instead of a chip.
+
+## A task as context
+
+Give an agent or a bot a task the way you give it a chat or a folio: as a reference it reads with `launchpad ref read lp:task/T-12` (title, state, notes and links), never its text pasted into the message.
+
+- In the launch composer and an agent's message box, type `#` and pick a task (group **Task**; `#task` narrows to tasks); it becomes a `#task:T-12` token linked to the task, with its chip.
+- In every message box (agent, chat, composer), **Add context → Task…** lists the workspace's tasks, open ones first, with search.
+- Pasting `lp:task/T-12` or a `/tasks/T-12` link also attaches it; an `lp:task/T-12` typed in the text is read as a reference too (this is what the Android app's **#** button in its message boxes inserts).
 
 ## Agents
 

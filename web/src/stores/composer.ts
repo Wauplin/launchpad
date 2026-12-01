@@ -9,6 +9,7 @@ import { storageAllowed } from "../lib/clientStorage.ts";
 import { useSaveStatus } from "../lib/saveStatus.ts";
 import { create } from "zustand";
 import { folioKey, reconcile } from "../lib/promptDocument.ts";
+import { refId } from "../lib/refs.ts";
 import type { AgentTraceRef } from "@/gen/AgentTraceRef";
 import type { ContextProject } from "@/gen/ContextProject";
 import type { WhenDone } from "@/gen/WhenDone";
@@ -59,6 +60,8 @@ export type LaunchContext = {
   topics?: import("@/gen/TopicContext").TopicContext[];
   /** Folios (or parts of them) as references. */
   folios?: import("@/gen/FolioRef").FolioRef[];
+  /** Launchpad references (a task, a chat…), read by the agent with `launchpad ref read`. */
+  refs?: import("@/gen/LpRef").LpRef[];
   text?: string;
 };
 
@@ -315,9 +318,10 @@ export const useComposer = create<Composer>((set, get) => ({
     for (const trace of ctx?.agentTraces ?? []) if (!(spec.agent_traces ?? []).some((t) => t.session_id === trace.session_id)) spec.agent_traces = [...(spec.agent_traces ?? []), trace];
     if (ctx?.topics) spec.topics = [...(spec.topics ?? []), ...ctx.topics.filter(t => !spec.topics?.some(p => p.id === t.id))];
     for (const f of ctx?.folios ?? []) if (!(spec.folios ?? []).some((g) => folioKey(g) === folioKey(f))) spec.folios = [...(spec.folios ?? []), f];
+    for (const r of ctx?.refs ?? []) if (!(spec.refs ?? []).some((g) => refId(g) === refId(r))) spec.refs = [...(spec.refs ?? []), r];
     if (ctx?.text) spec.text = ctx.text;
     // Adding context items to a minimized draft keeps it minimized (the pill flashes); Launch buttons open it.
-    const collect = !!ctx && ctx.projectId === undefined && !!(ctx.githubRefs?.length || ctx.files?.length || ctx.contextProjects?.length || ctx.agentTraces?.length || ctx.folios?.length);
+    const collect = !!ctx && ctx.projectId === undefined && !!(ctx.githubRefs?.length || ctx.files?.length || ctx.contextProjects?.length || ctx.agentTraces?.length || ctx.folios?.length || ctx.refs?.length);
     set({ open: true, minimized: get().open && get().minimized && collect, spec });
     save(spec, true, get().conditions);
   },

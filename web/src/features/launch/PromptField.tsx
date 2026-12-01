@@ -19,6 +19,7 @@ import { matchScore } from "./ProjectPicker";
 import { folioRef, useFolios } from "@/lib/folios";
 import { looksLikeRef, refToken } from "@/lib/refs";
 import { resolveRef } from "@/lib/refActions";
+import { taskRef, useTasks } from "@/lib/tasks";
 import { toast } from "@/components/Toast";
 import { humanError } from "@/components/ui";
 
@@ -80,6 +81,7 @@ export function PromptField({ document: doc, onDocumentChange, root, harness, pr
   const skills = useQuery({ queryKey: ["prompt-skills", root, harness, profile], queryFn: ({ signal }) => api.get<SkillResults>(`/api/prompt/skills?${skillParams}`, signal), enabled: autocomplete && mention?.trigger === "/" && !!harness, staleTime: 30_000 });
   const gh = useQuery({ queryKey: ["gh-suggest", repo, debounced], queryFn: ({ signal }) => api.get<GhItem[]>(`/api/gh/${repo}/suggest?q=${encodeURIComponent(debounced)}`, signal), enabled: mention?.trigger === "#" && !!repo, staleTime: 60_000 });
   const folios = useFolios(autocomplete && mention?.trigger === "@" ? scope.workspace.id : null);
+  const tasks = useTasks(autocomplete && mention?.trigger === "#" ? scope.workspace.id : null);
   const query = (mention?.query ?? "").toLowerCase();
   const rank = (text: string) => matchScore(text, query);
   const suggestions: Suggestion[] = [];
@@ -103,6 +105,9 @@ export function PromptField({ document: doc, onDocumentChange, root, harness, pr
     // Only the folders of this window's workspace: other workspaces show counts, never their content.
     const folders = scope.projects.filter((p) => p.id !== projectId && rank(`${p.name} ${p.path} ${p.description}`) !== null).sort((a,b) => (rank(a.name) ?? 100) - (rank(b.name) ?? 100));
     for (const p of folders.slice(0, 10)) suggestions.push({ id: p.id, group: "Project", label: p.name, detail: p.path, token: `#${p.name.replace(/\s+/g, "-")}`, icon: "folder", pick: { kind: "project", value: { project_id: p.id, branch: null, editable: false } } });
+    // Tasks of the workspace's todo list (a reference: the agent reads it with launchpad ref read), open ones first.
+    const tq = query.replace(/^task:?/, "");
+    for (const t of (tasks.data?.tasks ?? []).filter((t) => matchScore(`${t.title} ${t.short}`, tq) !== null).slice(0, 5)) suggestions.push({ id: `task:${t.id}`, group: "Task", label: t.title, detail: `${t.short}${t.done ? " · Done" : ""}`, token: `#task:${t.short}`, icon: "check", pick: { kind: "ref", value: taskRef(t) } });
     for (const s of sessions.filter((s) => s.id !== sessionId && s.last_seq > 0 && scope.hasSession(s) && rank(`${s.title} ${s.cwd}`) !== null).sort(byPickerOrder).slice(0, 10)) suggestions.push({ id: s.id, group: "Trace", label: s.title, detail: `${s.cwd} · through event ${s.last_seq}`, token: `#trace:${s.title.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 40) || "agent"}`, icon: "agents", pick: { kind: "trace", value: { session_id: s.id, through_seq: s.last_seq } } });
     const github = new Map<string, GitHubRef>();
     for (const s of sessions.filter(scope.hasSession)) for (const g of s.launch_spec.github_refs) if (rank(`${g.repo}#${g.number} ${g.title ?? ""}`) !== null) github.set(g.url, g);

@@ -21,8 +21,8 @@ sealed interface Route {
     data class Conversation(val botId: String, val thread: String, val title: String = "") : Route
     /** A bot channel or DM (`/channels/<id>`). */
     data class ChannelChat(val channelId: String, val title: String = "") : Route
-    /** Chats → New chat (`/chats?view=start`): a bot to start a thread with. */
-    data object NewChat : Route
+    /** Chats → New chat (`/chats?view=start`): a bot to start a thread with (`botId`: already picked, from a task's Send to). */
+    data class NewChat(val botId: String? = null) : Route
     /** An agent (`/agents?session=`). */
     data class Agent(val sessionId: String, val title: String = "") : Route
     /** The launch composer (the web's Composer sheet), with text and files shared from another app. */
@@ -62,7 +62,7 @@ sealed interface Route {
 
 /** The tab a page belongs to (the web's `pageTitle` and `MORE_PLACES`). */
 fun tabOf(route: Route): Tab = when (route) {
-    is Route.Conversation, is Route.ChannelChat, Route.NewChat -> Tab.Chats
+    is Route.Conversation, is Route.ChannelChat, is Route.NewChat -> Tab.Chats
     is Route.Agent, is Route.Composer -> Tab.Agents
     is Route.Browser, is Route.LocalPr -> Tab.Today
     else -> Tab.More
@@ -168,7 +168,7 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
     return when (route) {
         is Route.Conversation -> "/bots/${e(route.botId)}?thread=${e(route.thread)}&ws=$ws"
         is Route.ChannelChat -> "/channels/${e(route.channelId)}?ws=$ws"
-        Route.NewChat -> "/chats?view=start&ws=$ws"
+        is Route.NewChat -> route.botId?.let { "/bots/${e(it)}?thread=new&ws=$ws" } ?: "/chats?view=start&ws=$ws"
         is Route.Agent -> "/agents?session=${e(route.sessionId)}&ws=$ws"
         is Route.Composer -> "/agents?ws=$ws"
         Route.Folios -> "/folios?ws=$ws"

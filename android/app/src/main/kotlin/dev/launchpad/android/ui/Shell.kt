@@ -120,7 +120,7 @@ fun Shell() {
                 }
                 is Route.Conversation -> ConversationScreen(top)
                 is Route.ChannelChat -> ChannelScreen(top)
-                Route.NewChat -> NewChatScreen()
+                is Route.NewChat -> NewChatScreen(top)
                 is Route.Agent -> AgentScreen(top)
                 is Route.Composer -> LaunchComposer(top)
                 Route.Folios -> FoliosScreen()
@@ -160,7 +160,7 @@ fun Shell() {
 @Composable
 private fun RowScope.TabEnd(tab: Tab) {
     when (tab) {
-        Tab.Chats -> SmallButton("plus", "New chat") { Graph.nav.open(Route.NewChat) }
+        Tab.Chats -> SmallButton("plus", "New chat") { Graph.nav.open(Route.NewChat()) }
         Tab.Agents -> SmallButton("plus", "New agent") { Graph.nav.open(Route.Composer()) }
         else -> {}
     }

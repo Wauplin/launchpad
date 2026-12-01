@@ -79,3 +79,21 @@ export const useMessageDrafts = create<Drafts>()(
 );
 
 window.addEventListener("storage", (ev) => { if (ev.key === "launchpad-message-drafts") void useMessageDrafts.persist.rehydrate(); });
+
+/** Context handed to a bot chat's message box from another page (a task's Send to): the box adds it to the context of
+ * its next message once it shows that thread (`<bot>.<thread>`, `new` for a new chat), and nothing is sent until the
+ * owner presses Send. Kept in memory: it only bridges a navigation. */
+type ChatHandoff = { pending: Record<string, MessageContext>; hand: (bot: string, thread: string, context: MessageContext) => void; take: (key: string) => MessageContext | null };
+export const chatHandoffKey = (bot: string, thread: string) => `${bot}.${thread}`;
+export const useChatHandoff = create<ChatHandoff>()((set, get) => ({
+  pending: {},
+  hand: (bot, thread, context) => set({ pending: { ...get().pending, [chatHandoffKey(bot, thread)]: context } }),
+  take: (key) => {
+    const c = get().pending[key];
+    if (!c) return null;
+    const next = { ...get().pending };
+    delete next[key];
+    set({ pending: next });
+    return c;
+  },
+}));

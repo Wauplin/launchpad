@@ -22,6 +22,7 @@ import { Sheet } from "@/mobile/Sheet";
 import { ATTACH_LIMITS } from "@/features/agents/MessageAttachments";
 
 const ChatChoices = lazy(() => import("./ChatChoices").then((m) => ({ default: m.ChatChoices })));
+const TaskChoices = lazy(() => import("./TaskChoices").then((m) => ({ default: m.TaskChoices })));
 
 function GitHubLinkForm({ onAdd, onDone }: { onAdd: (r: GitHubRef) => void; onDone: () => void }) {
   const [url, setUrl] = useState("");
@@ -71,7 +72,7 @@ export function AddContextMenu({ projects, recent, sessions, selectedTraces, onP
   folios?: FolioRef[];
   /** Folio…: a folio of the workspace (whole, or one page), as a reference. */
   onFolio?: (folio: FolioRef) => void;
-  /** Chat or channel…: a chat or a bot channel of the workspace, as a Launchpad reference. */
+  /** Chat or channel… and Task…: a chat, a bot channel or a task of the workspace, as a Launchpad reference. */
   onRef?: (r: LpRef) => void;
   disabled?: boolean;
   compact?: boolean;
@@ -89,7 +90,7 @@ export function AddContextMenu({ projects, recent, sessions, selectedTraces, onP
   /** Omitted where the box takes no attachments. */
   attach?: AttachPick;
 }) {
-  const [mode, setMode] = useState<"menu" | "project" | "github" | "trace" | "preset" | "topic" | "folio" | "chat">("menu");
+  const [mode, setMode] = useState<"menu" | "project" | "github" | "trace" | "preset" | "topic" | "folio" | "chat" | "task">("menu");
   const [sheet, setSheet] = useState(false);
   const phone = usePhone();
   const presetCount = presets ? presets.presets.filter((p) => presets.selected.includes(p.id)).length : 0;
@@ -98,6 +99,7 @@ export function AddContextMenu({ projects, recent, sessions, selectedTraces, onP
     const back = <MenuItem icon={<Icon name="chev" size={12} className="rotate-90" />} label="Back" onClick={() => setMode("menu")} />;
     if (mode === "topic") return <>{back}<TopicChoices exclude={topics.map(t => t.id)} close={close} onPick={t => onTopic?.({id:t.id,name:t.name})} /></>;
     if (mode === "chat") return <>{back}<Suspense fallback={<div className="p-2 text-[12px] text-ink-3">Loading…</div>}><ChatChoices close={close} onPick={(r) => onRef?.(r)} /></Suspense></>;
+    if (mode === "task") return <>{back}<Suspense fallback={<div className="p-2 text-[12px] text-ink-3">Loading…</div>}><TaskChoices close={close} onPick={(r) => onRef?.(r)} /></Suspense></>;
     if (mode === "folio") return <>{back}<FolioChoices close={close} onPick={(f) => onFolio?.(f)} /></>;
     if (mode === "project") return <>{back}<ProjectPicker projects={projects} temporary={false} emptyMessage="No other folder." onPick={(p) => { if (p) { onProject(p); close(); } }} /></>;
     if (mode === "github") return <>{back}<GitHubLinkForm onAdd={onGitHub} onDone={close} /></>;
@@ -112,6 +114,7 @@ export function AddContextMenu({ projects, recent, sessions, selectedTraces, onP
         {onFolio && <MenuItem icon={<Icon name="folio" size={12} />} label="Folio…" detail="A folio or one of its pages, read by the agent" onClick={() => setMode("folio")} />}
         <MenuItem icon={<Icon name="agents" size={12} />} label="Agent trace…" detail="The stored trace of another agent" onClick={() => setMode("trace")} />
         {onRef && <MenuItem icon={<Icon name="comment" size={12} />} label="Chat or channel…" detail="A chat or bot channel, read by the agent (or paste a message's link)" onClick={() => setMode("chat")} />}
+        {onRef && <MenuItem icon={<Icon name="check" size={12} />} label="Task…" detail="A task of the shared todo list, read by the agent" onClick={() => setMode("task")} />}
         {presets && <MenuItem icon={<Icon name="preset" size={12} />} label={presetCount ? `Presets… · ${presetCount}` : "Presets…"} detail="Your usual instructions, added after the text" onClick={() => setMode("preset")} />}
         {!!recent.length && <div className="px-[9px] pt-2 pb-1 seclabel">Recent contexts</div>}
         {recent.slice(0, 6).map((c) => <MenuItem key={c.key} icon={<Icon name="plus" size={12} />} label={<span className="block truncate" title={c.label}>{c.label}</span>} onClick={() => (c.add(), close())} />)}

@@ -267,6 +267,10 @@ fun Composer(
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (attachments) GlyphButton("＋", "Attach files", { pick.launch("*/*") })
+            if (attachments && enabled) TaskRefButton { ref ->
+                text = if (text.isBlank()) "$ref " else "${text.trimEnd()} $ref "
+                scope.launch { Graph.cache.writeText("draft-$draftKey", text) }
+            }
             OutlinedTextField(
                 value = text,
                 onValueChange = {

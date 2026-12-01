@@ -183,7 +183,7 @@ fun ChatsScreen() {
             else if (rows.isEmpty()) item {
                 Column {
                     EmptyState("comment", "No chat in this workspace yet.")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { SmallButton("plus", "New chat") { Graph.nav.open(Route.NewChat) } }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { SmallButton("plus", "New chat") { Graph.nav.open(Route.NewChat()) } }
                 }
             }
             for (section in CHAT_SECTIONS) {
@@ -221,16 +221,16 @@ fun rememberMessageSearch(workspace: String, q: String, channels: Boolean = true
 
 /** Chats → New chat: a bot of the workspace, then the first message, which starts its thread. */
 @Composable
-fun NewChatScreen() {
+fun NewChatScreen(route: Route.NewChat) {
     val c = LocalLp.current
     val repo = Graph.repo
     val workspace by repo.workspaceId.collectAsStateWithLifecycle()
     val bots by repo.bots.collectAsStateWithLifecycle()
     val mine = remember(bots, workspace) { bots.filter { it.workspace_id == workspace }.sortedBy { it.created_at } }
-    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    var picked by rememberSaveable(route.botId) { mutableStateOf(route.botId) }
     val bot = mine.firstOrNull { it.id == picked }
     Column(Modifier.fillMaxSize().background(c.paper)) {
-        ScreenBar(if (bot == null) "New chat" else "New chat with ${bot.settings.name.ifBlank { bot.slug }}", onBack = { if (picked != null) picked = null else Graph.nav.back() })
+        ScreenBar(if (bot == null) "New chat" else "New chat with ${bot.settings.name.ifBlank { bot.slug }}", onBack = { if (picked != null && route.botId == null) picked = null else Graph.nav.back() })
         if (bot == null) {
             LazyColumn(Modifier.weight(1f)) {
                 if (mine.isEmpty()) item { EmptyState("comment", "No bot in this workspace.") }

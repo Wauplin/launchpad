@@ -45,3 +45,6 @@ export function useTaskMutations(ws: string) {
     };
   }, [qc, ws]);
 }
+
+/** A task as a Launchpad reference (`lp:task/T-12`): context of a launch or a message, read with `launchpad ref read`. */
+export const taskRef = (t: Pick<Task, "short" | "title">) => ({ kind: "task" as const, id: t.short, title: t.title });

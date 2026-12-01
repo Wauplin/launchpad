@@ -97,7 +97,7 @@ fun WorkspaceSettingsScreen() {
             PlaceRow("comment", bName, if (b.paused) "Paused" else null) {
                 // The bot's latest chat, else a new chat (the phone website opens the bot's chats).
                 val t = threads.filter { it.bot_id == b.id && it.archived_at == null }.maxByOrNull { it.created_at }
-                Graph.nav.open(if (t != null) Route.Conversation(b.id, t.id, t.title.ifBlank { bName }) else Route.NewChat)
+                Graph.nav.open(if (t != null) Route.Conversation(b.id, t.id, t.title.ifBlank { bName }) else Route.NewChat())
             }
         }
         item {
