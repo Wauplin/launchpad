@@ -95,8 +95,6 @@ pub enum Source<'a> {
     Channel { id: &'a str, title: &'a str },
     /// A run of a bot routine: a fresh thread per run.
     Routine { file: &'a str, title: &'a str },
-    /// An incoming hook.
-    Hook { id: &'a str, name: &'a str },
     /// Another agent's message: one thread per sender session; from a bot's thread of a conversation (`conversation`,
     /// of another bot than the receiver), the receiver's thread of that conversation.
     Agent { session: &'a str, name: &'a str, conversation: Option<&'a str> },
@@ -139,7 +137,6 @@ pub fn route(source: Source) -> To {
         }
         Source::Channel { id, title } => To::Key { key: format!("channel:{id}"), title: title.to_string() },
         Source::Routine { file, title } => To::New { key: Some(format!("routine:{file}")), title: title.to_string() },
-        Source::Hook { id, name } => To::Key { key: format!("hook:{id}"), title: format!("Hook “{name}”") },
         Source::Agent { conversation: Some(id), name, .. } => To::Conversation { id: id.to_string(), title: name.to_string() },
         Source::Conversation { id, title } => To::Conversation { id: id.to_string(), title: title.to_string() },
         Source::Agent { session, name, conversation: None } => To::Key { key: format!("agent:{session}"), title: if name.is_empty() { "An agent".into() } else { name.to_string() } },

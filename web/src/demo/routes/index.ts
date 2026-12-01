@@ -8,7 +8,6 @@ import "./settings";
 import "./terminals";
 import "./knowledge";
 import "./bots";
-import "./connections";
 import "./channels";
 import "./chats";
 import "./today";

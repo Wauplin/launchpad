@@ -149,8 +149,8 @@ async fn answer(app: &App, s: &Session) -> Result<()> {
         ..Default::default()
     };
     let to = To::Conversation { id: mine.conversation.clone(), title: String::new() };
-    let outcome = match crate::hooks::deliver_reply(app, &theirs.bot_id, to, a.text, from).await {
-        Ok(crate::hooks::Outcome::Sent(_)) => "sent".to_string(),
+    let outcome = match crate::queue::deliver_reply(app, &theirs.bot_id, to, a.text, from).await {
+        Ok(crate::queue::Outcome::Sent(_)) => "sent".to_string(),
         Ok(_) => "queued".to_string(),
         Err(e) => format!("failed: {e:#}"),
     };

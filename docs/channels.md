@@ -95,7 +95,7 @@ A bot's routine can start on new messages in a channel or DM where the bot is a 
 
 ## Quota
 
-A delivery of a bot's message is automatic work. It waits while the receiving bot's quota is not confirmed, like a message from an incoming hook. Your messages are not automatic: they do not wait for quota, and they go ahead of deliveries that wait for it.
+A delivery of a bot's message is automatic work. It waits while the receiving bot's quota is not confirmed, like any automatic message. Your messages are not automatic: they do not wait for quota, and they go ahead of deliveries that wait for it.
 
 ## Loop guard
 

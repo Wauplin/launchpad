@@ -1,6 +1,5 @@
-//! Incoming hooks (`POST /hooks/<id>`) and the queue of bot messages (`hooks`); bot channels and DMs (`channel`,
-//! `delivery`), where bots talk to each other; and the wake-ups of the owner's phone (`push`). Home owns them;
-//! runners forward the API.
+//! Bot channels and DMs (`channel`, `delivery`), where bots talk to each other; the queue of bot messages
+//! (`queue`); and the wake-ups of the owner's phone (`push`). Home owns them; runners forward the API.
 
 pub mod agent;
 pub mod cards;
@@ -8,10 +7,10 @@ pub mod channel;
 pub mod conversation;
 pub mod delivery;
 pub mod digest;
-pub mod hooks;
 pub mod scheduled;
 pub mod sends;
 pub mod push;
+pub mod queue;
 pub mod today;
 
 use anyhow::Result;
@@ -26,7 +25,7 @@ pub fn spawn(app: &App) {
         tokio::spawn(async move {
             // Bot messages that were in flight when Home stopped, then the queue of waiting bot messages.
             delivery::after_restart(&a, started).await;
-            hooks::spawn(&a);
+            queue::spawn(&a);
         });
         digest::spawn(app);
         // The owner's bot messages Home accepted: sent in the background, in order per thread.
@@ -49,10 +48,8 @@ pub fn gen_types(cfg: &ts_rs::Config) -> Result<()> {
     use ts_rs::TS;
     push::PhoneNotifications::export_all(cfg)?;
     push::PushStatus::export_all(cfg)?;
-    hooks::Hook::export_all(cfg)?;
-    hooks::CreatedHook::export_all(cfg)?;
-    hooks::QueuedMessage::export_all(cfg)?;
-    hooks::ScheduledMessage::export_all(cfg)?;
+    queue::QueuedMessage::export_all(cfg)?;
+    queue::ScheduledMessage::export_all(cfg)?;
     sends::BotSend::export_all(cfg)?;
     conversation::Conversation::export_all(cfg)?;
     channel::Channel::export_all(cfg)?;

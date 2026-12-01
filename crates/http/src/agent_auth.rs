@@ -180,13 +180,13 @@ async fn access_of(app: &App, id: &str) -> Option<LaunchpadAccess> {
 }
 
 /// Admin access: reads (except the closed list) and the `Admin` actions of the action list
-/// (`launchpad_core::actions`). GitHub, connections, credentials, devices, terminals, hosts, runners
+/// (`launchpad_core::actions`). GitHub, credentials, devices, terminals, hosts, runners
 /// (except updating one to Home's build, `runner.update`), setup fixes, backups, Burst and config.toml (except the
 /// shared settings list, `settings.set`) are never `Admin` actions, whatever the access.
 fn admin_allows(method: &Method, path: &str) -> bool {
     if *method == Method::GET {
         let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        const CLOSED: &[&str] = &["config", "devices", "terminals", "vault", "git", "handoff", "runners", "runner", "setup", "burst", "home", "connections", "phone", "review-state", "topics", "plain", "kb", "knowledge", "code", "ext", "egress"];
+        const CLOSED: &[&str] = &["config", "devices", "terminals", "vault", "git", "handoff", "runners", "runner", "setup", "burst", "home", "phone", "review-state", "topics", "plain", "kb", "knowledge", "code", "ext", "egress"];
         return p.first() == Some(&"api") && p.get(1).is_some_and(|a| !CLOSED.contains(a));
     }
     actions::find(method.as_str(), path).is_some_and(|a| a.access == ActionAccess::Admin)
@@ -317,7 +317,7 @@ pub const KB_BODY_MAX: usize = 128 << 20;
 pub const CI_APPROVE: &str = "/api/ci/approve";
 
 fn own_write(path: &str) -> bool {
-    matches!(path, CI_APPROVE | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | "/api/connections/send" | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
+    matches!(path, CI_APPROVE | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
 }
 
 async fn owns_cwd(app: &App, id: &str, cwd: &str) -> bool {
@@ -475,7 +475,7 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
     }
     let get = *method == Method::GET;
     match (get, &p[1..]) {
-        (true, ["status"] | ["context", "profiles" | "presets" | "hops" | "egress" | "conversation" | "scheduled-messages"] | ["bots", "templates"] | ["launch", "crons", "next"] | ["harnesses"] | ["harness", ..] | ["settings", "shared"] | ["mcp"]) => Shared,
+        (true, ["status"] | ["context", "profiles" | "presets" | "egress" | "conversation" | "scheduled-messages"] | ["bots", "templates"] | ["launch", "crons", "next"] | ["harnesses"] | ["harness", ..] | ["settings", "shared"] | ["mcp"]) => Shared,
         // Profiles are Launchpad-wide, like presets (`profile.set`: only their default model and effort).
         (_, ["settings", "profiles", _]) => Shared,
         (_, ["mcp", ..] | ["settings", "shared"] | ["home", "update"] | ["home", "update", "check"] | ["cli-updates", ..]) => Shared,
@@ -588,7 +588,7 @@ pub async fn authorize_oracle(app: &App, ws: &str, req: Request) -> Result<Reque
 /// Pure: what an oracle may read through `tools.launchpad`.
 fn oracle_may_read(method: &Method, path: &str) -> bool {
     // `/api/context/ref` reads chats and channels like the session-bound reads: never from an oracle.
-    let session_bound = path == "/api/context/hops" || path == "/api/context/conversation" || path == "/api/context/ref" || path == "/api/context/scheduled-messages" || path == "/api/predrafts/resolve" || path.starts_with("/api/channels");
+    let session_bound = path == "/api/context/conversation" || path == "/api/context/ref" || path == "/api/context/scheduled-messages" || path == "/api/predrafts/resolve" || path.starts_with("/api/channels");
     // An oracle never runs or tests oracles.
     let evaluates = path.starts_with("/api/oracles/") && (path.ends_with("/run") || path.ends_with("/test"));
     *method == Method::GET && !session_bound && !evaluates && (tool_need(method, path) == Some(LaunchpadAccess::Read) || read_allowed(path) || oracle_read(method, path))
@@ -728,7 +728,7 @@ mod tests {
             assert!(!read_allowed(path));
             assert!(!own_write(path));
         }
-        for path in ["/api/predrafts/p/publish", "/api/predrafts/p/merge-local", "/api/suggestions/s/post", "/api/connections", "/api/phone/push/key", "/api/phone/push"] {
+        for path in ["/api/predrafts/p/publish", "/api/predrafts/p/merge-local", "/api/suggestions/s/post", "/api/phone/push/key", "/api/phone/push"] {
             assert!(!own_write(path));
         }
         assert!(read_allowed("/api/context/folders"));
@@ -832,7 +832,7 @@ mod tests {
         for path in ["/api/context/sessions", "/api/context/folders", "/api/context/notes", "/api/context/archive-done", "/api/proposals", "/api/today", "/api/activity", "/api/predrafts"] {
             assert_eq!(names(&Method::GET, path), Listed, "{path}");
         }
-        for path in ["/api/context/presets", "/api/context/hops", "/api/context/conversation", "/api/context/egress", "/api/status", "/api/settings/shared", "/api/context/health", "/api/logs", "/api/predrafts/resolve"] {
+        for path in ["/api/context/presets", "/api/context/conversation", "/api/context/egress", "/api/status", "/api/settings/shared", "/api/context/health", "/api/logs", "/api/predrafts/resolve"] {
             assert_eq!(names(&Method::GET, path), Shared, "{path}");
         }
         // Lists of every workspace's records and other machines' state.
@@ -866,7 +866,7 @@ mod tests {
         }
         assert_eq!(tool_need(&Method::GET, "/api/context/sessions/s1"), Some(LaunchpadAccess::Read));
         // The owner's routes with secrets or machine state stay closed, whatever the access.
-        for path in ["/api/burst", "/api/runners", "/api/vault/leases", "/api/connections", "/api/phone/push", "/api/home/backup", "/api/config", "/api/egress"] {
+        for path in ["/api/burst", "/api/runners", "/api/vault/leases", "/api/phone/push", "/api/home/backup", "/api/config", "/api/egress"] {
             assert!(!admin_allows(&Method::GET, path), "{path}");
         }
     }
@@ -1104,7 +1104,7 @@ mod tests {
         for p in ["/api/status", "/api/context/sessions", "/api/context/folders", "/api/proposals", "/api/today", "/api/oracles/w1", "/api/oracles/w1/ci-red/evaluations", "/api/predrafts/p1", "/api/sessions/s1/trace"] {
             assert!(oracle_may_read(&Method::GET, p), "{p}");
         }
-        for (m, p) in [(Method::POST, "/api/oracles/w1/ci-red/run"), (Method::GET, "/api/oracles/w1/ci-red/run"), (Method::GET, "/api/oracles/w1/ci-red/test"), (Method::POST, "/api/proposals"), (Method::POST, "/api/kb"), (Method::GET, "/api/context/hops"), (Method::GET, "/api/channels/agent/read"), (Method::GET, "/api/logs"), (Method::GET, "/api/context/health"), (Method::GET, "/api/config"), (Method::GET, "/api/predrafts/resolve"), (Method::GET, "/api/sessions")] {
+        for (m, p) in [(Method::POST, "/api/oracles/w1/ci-red/run"), (Method::GET, "/api/oracles/w1/ci-red/run"), (Method::GET, "/api/oracles/w1/ci-red/test"), (Method::POST, "/api/proposals"), (Method::POST, "/api/kb"), (Method::GET, "/api/channels/agent/read"), (Method::GET, "/api/logs"), (Method::GET, "/api/context/health"), (Method::GET, "/api/config"), (Method::GET, "/api/predrafts/resolve"), (Method::GET, "/api/sessions")] {
             assert!(!oracle_may_read(&m, p), "{m} {p}");
         }
     }

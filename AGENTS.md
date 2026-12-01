@@ -75,7 +75,7 @@ Before changing an area, read its page (index: [docs/invariants/README.md](docs/
 - GitHub (live reads, extension context, Push to PR, attribution, ledger): [docs/invariants/github.md](docs/invariants/github.md)
 - Bots, threads, routing, conversations, senders, Chats: [docs/invariants/bots.md](docs/invariants/bots.md)
 - Bot channels and DMs: [docs/invariants/channels.md](docs/invariants/channels.md)
-- Connections (incoming hooks), phone notifications: [docs/invariants/connections.md](docs/invariants/connections.md)
+- Phone notifications: [docs/invariants/phone-notifications.md](docs/invariants/phone-notifications.md)
 - Ask Launchpad, Launchpad CLI access levels, proposals: [docs/invariants/proposals.md](docs/invariants/proposals.md)
 - Oracles and routine gates: [docs/invariants/oracles.md](docs/invariants/oracles.md)
 - Recall (the derived search index over past sessions): [docs/invariants/recall.md](docs/invariants/recall.md)

@@ -1,6 +1,6 @@
 //! Messages that do not come from the owner (BOT-06, BOT-07). Home stamps who sent them from its own records (never
 //! from a request body): another bot or agent, a card, a routine. A message from a bot or agent arrives under a fixed
-//! header naming the sender, its text fenced like an incoming hook's body, so the receiver never takes it for the
+//! header naming the sender, its text fenced, so the receiver never takes it for the
 //! owner's. Each automatic message carries its hop count: the automatic messages in the chain that caused it; owner
 //! messages and clicks reset it, and a message past `MAX_HOPS` is not delivered ("loop guard").
 use anyhow::{Result, bail};

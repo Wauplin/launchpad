@@ -389,8 +389,6 @@ enum Command {
         #[command(subcommand)]
         command: task::TaskCommand,
     },
-    /// The hop count to send with `X-Launchpad-Hops` when this session calls an incoming hook of Launchpad (for agents).
-    Hops,
     /// Slack with one of this session's Slack profiles: `launchpad slack --profile <handle> <command>`, the same commands
     /// and options as slackline (`launchpad slack --profile <handle> --help`). Home runs it with the profile's token
     /// and exits like slackline; `files upload` reads the file here, `files download -o` writes it here. `messages send`
@@ -1705,11 +1703,6 @@ async fn run() -> Result<()> {
             std::process::exit(code)
         }
         Command::Task { workspace, command } => task::command(&paths, workspace, command).await,
-        Command::Hops => {
-            let v = Client::new(&paths)?.json("GET", "/api/context/hops", None).await?;
-            println!("{}", v["hops"].as_u64().context("Home did not return a hop count")?);
-            Ok(())
-        }
         Command::Slack { profile, args } => {
             let code = slack::run(&Client::new(&paths)?, profile, args).await?;
             std::process::exit(code)

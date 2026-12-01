@@ -4,7 +4,7 @@
 //! restores its newest complete backup at every start, so the update runs in phases:
 //!
 //! 1. **Draining** (`enter`): new mutations are refused (`gated`: every HTTP request that is not a read, from
-//!    windows, the CLI, agents, runners' forwarded calls, hooks; HTTP 503 with `Retry-After` and the `maintenance`
+//!    windows, the CLI, agents, runners' forwarded calls; HTTP 503 with `Retry-After` and the `maintenance`
 //!    object, never a false success); automation pauses (`active`: schedules, routines, queued bot messages); the
 //!    mutating requests already running finish (`drained`, counted by the server's gate).
 //! 2. **Checkpointing** (`freeze`): `state.db`'s only writer connection becomes read-only (`PRAGMA query_only`), so
@@ -213,7 +213,6 @@ mod tests {
         assert!(gated("POST", "/api/sleep"));
         assert!(gated("PUT", "/api/config"));
         assert!(gated("DELETE", "/api/schedules/x"));
-        assert!(gated("POST", "/hooks/abc"));
         assert!(gated("POST", "/api/git/p/repo.git/git-receive-pack"));
         assert!(!gated("POST", "/api/git/p/repo.git/git-upload-pack"));
         assert!(!gated("POST", "/api/home/update"));

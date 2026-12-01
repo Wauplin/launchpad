@@ -3,7 +3,7 @@
 //! channel listing the messages since its last read (author, time, first line, IDs), with the
 //! `launchpad channel read` hint. Nothing new: nothing is sent and no row is written.
 //!
-//! It is automatic work: it goes through the bot message path like other channel deliveries (`hooks`: it waits
+//! It is automatic work: it goes through the bot message path like other channel deliveries (`queue`: it waits
 //! while the bot works or its quota is not confirmed), under the channel's loop guard with the hop of the newest
 //! message it lists (the owner's passes: it restarted the chain). The day's run is claimed first (`channel_digest_run`),
 //! each digest is a `channel_delivery` row of kind `digest` (its range in `first_message`..`message_id`) written before it is sent, never retried. A run more
@@ -24,7 +24,7 @@ use launchpad_core::util::now_ms;
 
 use crate::channel::{self, AuthorKind, BotInfo, ChannelMessage, MemberRow, Mode, Row};
 use crate::delivery::{self, Guard};
-use crate::hooks::{self, ChannelPart, Outcome};
+use crate::queue::{self, ChannelPart, Outcome};
 
 /// The hour of the daily digest, in Home's time zone.
 pub const HOUR: u32 = 8;
@@ -260,7 +260,7 @@ async fn one(app: &App, ch: &Row, member: &MemberRow, members: &[MemberRow], bot
     let title = delivery::channel_title(ch, members, bots);
     let from = MessageFrom { kind: SenderKind::Channel, id: ch.id.clone(), name: title, by: Some("daily digest".into()), hops: hops.unwrap_or(0), ..Default::default() };
     let part = ChannelPart { channel: ch.id.clone(), first, last: newest.id, deliveries: vec![id], digest: true };
-    match hooks::deliver_channel(app, &member.bot_id, body, automatic, from, part, vec![], |_| String::new()).await {
+    match queue::deliver_channel(app, &member.bot_id, body, automatic, from, part, vec![], |_| String::new()).await {
         Ok(Outcome::Sent(s)) => delivery::update(app, vec![id], "sent", None, Some(s.id), None).await,
         Ok(Outcome::Queued(why)) => delivery::after_enqueue(app, "UPDATE channel_delivery SET reason = ?2 WHERE id = ?1 AND state = 'queued' AND session_id IS NULL", id, why.into()).await,
         Ok(Outcome::Joined(_)) => {}

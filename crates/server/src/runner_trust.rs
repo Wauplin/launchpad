@@ -4,7 +4,7 @@
 //! (`FromRunner::Req` without a session), each scoped to its sessions here. An agent's CLI call the runner
 //! forwards names its session and is checked on Home with that session's own access
 //! (`launchpad_http::agent_auth`, through `runners::serve`). Nothing a runner sends runs as the owner: it never
-//! reaches the vault, MCP settings, incoming hooks, Suggestions, Local PR publication, Home updates or the
+//! reaches the vault, MCP settings, Suggestions, Local PR publication, Home updates or the
 //! owner's actions.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -28,7 +28,7 @@ pub(crate) fn may(method: &str, path: &str) -> bool {
             | ("GET", ["api", "home-git", _, "branches" | "follow"])
             | ("POST", ["api", "plain", "assets", _])
             | ("GET", ["api", "sessions", _] | ["api", "sessions", _, "trace"])
-            | ("GET", ["api", "context", "presets"] | ["api", "connections", "names"])
+            | ("GET", ["api", "context", "presets"])
             | ("POST", ["api", "phone", "notify"])
     )
 }
@@ -191,7 +191,6 @@ mod tests {
             ("GET", "/api/vault"),
             ("PUT", "/api/vault/tools/x"),
             ("PUT", "/api/mcp/m/tools/t"),
-            ("GET", "/api/connections"),
             ("POST", "/api/suggestions"),
             ("POST", "/api/suggestions/s/post"),
             ("POST", "/api/ci/approve"),

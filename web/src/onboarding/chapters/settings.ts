@@ -32,11 +32,6 @@ export const settings: Chapter = {
       tryIt: { text: "create a pairing link.", done: qrShown, doIt: () => clickAnchor("devices.pair") },
     },
     {
-      id: "settings.connections", route: "/settings/connections", anchor: "settings.connections",
-      title: "Connections",
-      body: "Incoming hooks let CI and scripts message a bot.",
-    },
-    {
       id: "settings.slack", route: "/settings/slack", anchor: "settings.slack",
       title: "Slack profiles",
       body: "Each Slack profile is a token kept on Home, acting as you or as an app's bot, with a description agents read. Agents use it with launchpad slack --profile <handle>; Home runs the call, so no agent or runner holds the token. A profile is off unless you make it on by default or switch it on for a bot or a launch.",

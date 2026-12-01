@@ -572,12 +572,6 @@ data class ConversationMessage(
 )
 
 @Serializable
-data class CreatedHook(
-    val hook: Hook = Hook(),
-    val secret: String = "",
-)
-
-@Serializable
 data class CronAgent(
     val id: String = "",
     val spec: LaunchSpec = LaunchSpec(),
@@ -1654,23 +1648,6 @@ data class HomeVersion(
     val at: Double = 0.0,
     val url: String = "",
     val behind: Double? = null,
-)
-
-@Serializable
-data class Hook(
-    val id: String = "",
-    val name: String = "",
-    val target: HookTarget = HookTarget(),
-    val created_at: Double = 0.0,
-    val last_at: Double? = null,
-    val count: Double = 0.0,
-    val last_session: String? = null,
-)
-
-@Serializable
-data class HookTarget(
-    val kind: String = "",
-    val id: String = "",
 )
 
 @Serializable

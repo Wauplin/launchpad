@@ -28,11 +28,6 @@ pub struct Ctx {
 /// Header of the requests Home forwards to a runner.
 pub const FROM_HOME: &str = "x-launchpad-from-home";
 
-/// Paths that authenticate with their own secret instead of the browser sign-in.
-pub fn hook_path(path: &str) -> bool {
-    path.strip_prefix("/hooks/").is_some_and(|id| !id.is_empty() && !id.contains('/'))
-}
-
 /// Home: the agent session that sent this request (a request extension), from Home's own records: a session CLI
 /// token checked on Home (also the credential Home signs for an agent's call a runner forwards for one of the
 /// sessions Home placed on it).

@@ -130,7 +130,7 @@ export const ask: Chapter = {
     {
       id: "ask.bot-waiting", route: BOT_ROUTE, anchor: "chat.queued",
       title: "Messages that wait",
-      body: "A hook, channel or agent message that arrives while its thread works waits for the end of the turn, as a grey row at the bottom of that thread. An automatic message also waits while the bot works in as many threads as it may at once. Cancel drops it before it is sent.",
+      body: "A channel or agent message that arrives while its thread works waits for the end of the turn, as a grey row at the bottom of that thread. An automatic message also waits while the bot works in as many threads as it may at once. Cancel drops it before it is sent.",
     },
     {
       id: "ask.bot-about", route: `${BOT_ROUTE}/settings`, anchor: "bots.settings-page",

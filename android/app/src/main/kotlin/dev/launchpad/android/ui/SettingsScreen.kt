@@ -32,7 +32,6 @@ import dev.launchpad.android.Graph
 import dev.launchpad.android.data.plural
 import dev.launchpad.android.data.runnersRowState
 import dev.launchpad.android.gen.Checklist
-import dev.launchpad.android.gen.Hook
 import dev.launchpad.android.gen.Preset
 import dev.launchpad.android.gen.Profile
 import dev.launchpad.android.gen.RunnerStatus
@@ -54,14 +53,6 @@ data class ConfigProfiles(val config: ProfilesPart = ProfilesPart(), val error: 
 
 @Serializable
 data class ProfilesPart(val profiles: List<Profile> = emptyList())
-
-/** `GET /api/connections` (web ConnectionsView `ConnectionsOverview`). */
-@Serializable
-data class ConnectionsOverview(
-    val here: Boolean = false,
-    val origin: String = "",
-    val hooks: List<Hook> = emptyList(),
-)
 
 @Composable
 fun rememberRunners() = rememberRead("runners", "/api/runners", ListSerializer(RunnerStatus.serializer()), "runners")
@@ -100,7 +91,6 @@ fun SettingsScreen() {
         item { PlaceRow("pr", "GitHub ↗") { browserPage(context, "/settings/github") } }
         item { PlaceRow("send", "Slack ↗") { browserPage(context, "/settings/slack") } }
         item { PlaceRow("sliders", "Tools ↗") { browserPage(context, "/settings/tools") } }
-        item { PlaceRow("send", "Connections") { Graph.nav.open(Route.Connections) } }
         item { SectionTitle("Machines") }
         item {
             val state = runners.value?.let { runnersRowState(it) }

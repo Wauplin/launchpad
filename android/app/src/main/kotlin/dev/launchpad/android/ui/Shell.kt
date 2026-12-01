@@ -146,7 +146,6 @@ fun Shell() {
                 Route.Runners -> RunnersScreen()
                 Route.Usage -> UsageScreen()
                 Route.Profiles -> ProfilesScreen()
-                Route.Connections -> ConnectionsScreen()
                 is Route.Browser -> HandoffScreen(top)
             }
         }

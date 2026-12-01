@@ -118,7 +118,6 @@ The `launchpad` binary is the daemon and the CLI. Select the daemon with `LAUNCH
 | `launchpad note` | Add a private note to an issue's or pull request's timeline (each run adds one; `--suggest-file` attaches a suggested comment, the action flags of `suggest` add what the owner's Post also does, or an action-only suggestion without `--suggest-file`, `--reply-to-note` answers a note); never posted, shown inside GitHub's timeline by the Chrome extension; prints the note with its `url` |
 | `launchpad notes --repo <owner/repo> --number <n>` | List an item's private notes in the session's workspace, each with its `url`: a note links to another note with it |
 | `launchpad conversation read [--since <id>] [--limit 50]` | In a bot's thread: list the messages of the conversation it shares with other bots, oldest first, as JSON ([Conversations of several bots](bots.md#conversations-of-several-bots)) |
-| `launchpad hops` | Print the hop count an agent sends to an incoming hook in `X-Launchpad-Hops` ([Loops between bots](connections.md#loops-between-bots)) |
 | `launchpad work finish\|add-project` | Request a worktree merge (when the launch chose Merge, or the folder's own When done for a folder the agent added) or open a Local PR, or add another Git folder of the workspace to a task (used by agents) |
 | `launchpad trace <session> [--through <seq>]` | Print the stored trace of a session |
 | `launchpad folders\|sessions\|profiles\|presets\|schedules\|proposals list` | Read Launchpad state as JSON (an agent reads only its own workspace) |

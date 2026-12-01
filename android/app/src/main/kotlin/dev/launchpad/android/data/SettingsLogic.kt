@@ -71,5 +71,3 @@ fun homeVersionLabel(channel: String?, v: String): String {
     return if (channel == "main") "main $short" else v
 }
 
-/** A connection name as agents use it: lower case, letters, digits and dashes (web ConnectionsView). */
-fun connectionName(text: String): String = text.lowercase().replace(Regex("[^a-z0-9-]"), "-")

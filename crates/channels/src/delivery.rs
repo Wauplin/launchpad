@@ -2,7 +2,7 @@
 //!
 //! A message goes to the bots it mentions and to the members in mode `all`, never to its author and never to a muted
 //! member. Every delivery is a row of `channel_delivery`, written before anything is sent (claimed) and never retried:
-//! sent (with its session), queued (the bot is busy or waits for its quota: `hooks` sends it at the end of the turn),
+//! sent (with its session), queued (the bot is busy or waits for its quota: `queue` sends it at the end of the turn),
 //! combined (it joined the bot's waiting delivery of the same channel: one message names the range) or skipped with
 //! its reason (channel paused, bot paused, muted, hop limit, hourly limit, bot deleted, or the send failed).
 //!
@@ -25,7 +25,7 @@ use launchpad_core::senders::fence;
 use launchpad_core::util::now_ms;
 
 use crate::channel::{self, AuthorKind, BotInfo, ChannelFile, ChannelMessage, Kind, MemberRow, Mode, Row};
-use crate::hooks::{self, ChannelPart, Outcome};
+use crate::queue::{self, ChannelPart, Outcome};
 
 /// Why a member is woken, or why it is not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,7 +247,7 @@ pub(crate) fn channel_title(ch: &Row, members: &[MemberRow], bots: &HashMap<Stri
     }
 }
 
-/// Sends one claimed delivery through the bot path (`hooks::deliver_channel`, so a busy bot gets it at the end of its
+/// Sends one claimed delivery through the bot path (`queue::deliver_channel`, so a busy bot gets it at the end of its
 /// turn and quota holds apply to bots' messages), and records what became of it. Never retried.
 #[allow(clippy::too_many_arguments)]
 async fn send(app: &App, ch: &Row, msg: &ChannelMessage, bot: &str, id: i64, members: &[MemberRow], bots: &HashMap<String, BotInfo>, title: &str) {
@@ -261,7 +261,7 @@ async fn send(app: &App, ch: &Row, msg: &ChannelMessage, bot: &str, id: i64, mem
         Some(author) if !owner => launchpad_core::bot_threads::run_of_session(app, &author).await,
         _ => None,
     };
-    match hooks::deliver_channel(app, bot, text, !owner, sender(ch, msg, title, run), part, attachments(&msg.files), combine).await {
+    match queue::deliver_channel(app, bot, text, !owner, sender(ch, msg, title, run), part, attachments(&msg.files), combine).await {
         Ok(Outcome::Sent(s)) => update(app, vec![id], "sent", None, Some(s.id), None).await,
         // The queue may already have sent the entry (`left_queue`): these only add to a row it has not changed.
         Ok(Outcome::Queued(why)) => after_enqueue(app, "UPDATE channel_delivery SET reason = ?2 WHERE id = ?1 AND state = 'queued' AND session_id IS NULL", id, why.into()).await,
@@ -277,7 +277,7 @@ pub(crate) fn attachments(files: &[ChannelFile]) -> Vec<launchpad_core::model::F
     files.iter().map(|f| launchpad_core::model::FileAttachment { name: f.name.clone(), data_url: launchpad_core::attachments::as_file(&f.reference) }).collect()
 }
 
-/// A queued channel entry left the queue (`hooks`): sent to a session, or not (cancelled, or the send failed).
+/// A queued channel entry left the queue (`queue`): sent to a session, or not (cancelled, or the send failed).
 /// The entry's own row becomes sent; rows that joined it stay combined, with the session.
 pub(crate) async fn left_queue(app: &App, part: &ChannelPart, result: Result<String, String>) {
     match result {

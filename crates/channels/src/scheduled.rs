@@ -50,7 +50,7 @@ pub(crate) async fn insert(app: &App, ch: &Row, bot: &str, session: &str, at: i6
     let now = now_ms();
     // Like a post now: never signed (the note goes after the text).
     let p = Post { text: channel::without_attribution(&p.text), ..p };
-    crate::hooks::check_due(at, now)?;
+    crate::queue::check_due(at, now)?;
     ensure!(!ch.archived, "this channel is archived");
     ensure!(!ch.blocked, "the owner blocked this DM");
     // The post as it goes out (with its note), checked now so it cannot fail for its size later.
@@ -61,7 +61,7 @@ pub(crate) async fn insert(app: &App, ch: &Row, bot: &str, session: &str, at: i6
     }
     channel::check_text(&full)?;
     let waiting = list(app, None, Some(bot)).await?.len();
-    ensure!(waiting < crate::hooks::SCHEDULE_MAX_WAITING, "{waiting} scheduled posts of this bot already wait: cancel one first (`launchpad channel scheduled`)");
+    ensure!(waiting < crate::queue::SCHEDULE_MAX_WAITING, "{waiting} scheduled posts of this bot already wait: cancel one first (`launchpad channel scheduled`)");
     let hops = launchpad_core::senders::hops_of(app, session).await + 1;
     let turn = channel::turn_of(app, session).await;
     let json = serde_json::to_string(&p)?;
@@ -82,7 +82,7 @@ pub(crate) async fn insert(app: &App, ch: &Row, bot: &str, session: &str, at: i6
 
 /// Pure: the text a scheduled post goes out with: its text, then the line that says when it was written and due.
 fn with_note(text: &str, created_at: i64, at: i64) -> String {
-    let note = crate::hooks::note_of(created_at, at);
+    let note = crate::queue::note_of(created_at, at);
     if text.trim().is_empty() { note } else { format!("{}\n\n{note}", text.trim_end()) }
 }
 

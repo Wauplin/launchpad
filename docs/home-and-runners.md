@@ -68,7 +68,7 @@ When the runner is away (a sleeping laptop, a stopped Burst job), or its folder 
 
 ## Burst
 
-When a launch finds no runner that takes it (your laptop is off or asleep), Home starts it on **Burst**: an HF Job in Home's namespace, from Home's own Space image, so it runs the same build. Choose **Burst** in the composer's **Runner** option to use it on purpose. Crons, scheduled launches, bots and Ask Launchpad use it the same way when no runner is online. A message to a session whose runner is away and no other runner takes it (yours, a bot's, a routine's or a hook's) moves the session to Burst first, then sends the message there. Messages sent while that Burst job starts wait for it and follow in order (a retry of the same message is sent once).
+When a launch finds no runner that takes it (your laptop is off or asleep), Home starts it on **Burst**: an HF Job in Home's namespace, from Home's own Space image, so it runs the same build. Choose **Burst** in the composer's **Runner** option to use it on purpose. Crons, scheduled launches, bots and Ask Launchpad use it the same way when no runner is online. A message to a session whose runner is away and no other runner takes it (yours, a bot's, a routine's or a channel's) moves the session to Burst first, then sends the message there. Messages sent while that Burst job starts wait for it and follow in order (a retry of the same message is sent once).
 
 Each HF Job has the labels `launchpad-burst=1` and `launchpad-burst-id=<burst id>` to identify Burst jobs and their runs.
 

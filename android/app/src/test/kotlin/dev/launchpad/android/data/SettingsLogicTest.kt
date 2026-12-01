@@ -44,6 +44,5 @@ class SettingsLogicTest {
         assertEquals("2K", compact(2000.0))
         assertEquals("main 0123abcd", homeVersionLabel("main", "0123abcd" + "0".repeat(32)))
         assertEquals("v1.2.0", homeVersionLabel("release", "v1.2.0"))
-        assertEquals("team-chat-", connectionName("Team Chat!"))
     }
 }

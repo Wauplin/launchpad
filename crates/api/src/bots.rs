@@ -35,6 +35,8 @@ pub fn router() -> Router<Ctx> {
         .route("/api/bots/{id}/restore/{change}", post(restore))
         .route("/api/bots/{id}/routines", post(create_routine))
         .route("/api/bots/{id}/pause", post(pause))
+        .route("/api/bots/{id}/queued", get(queued))
+        .route("/api/bots/{id}/queued/{n}", axum::routing::delete(queued_cancel))
         .route("/api/bots/templates", get(templates))
         .route("/api/bots/{id}/start-preview", get(start_preview))
         .route("/api/launch/start-preview", post(launch_start_preview).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
@@ -187,7 +189,7 @@ struct Message {
     /// Deliver later instead of now: in this long ("45m", "2h", "1d")…
     #[serde(default, rename = "in")]
     deliver_in: Option<String>,
-    /// …or at this time (RFC 3339 with its offset, or Unix ms). The message waits on Home (`hooks::schedule`).
+    /// …or at this time (RFC 3339 with its offset, or Unix ms). The message waits on Home (`queue::schedule`).
     #[serde(default)]
     at: Option<String>,
 }
@@ -241,7 +243,7 @@ async fn message(State(s): State<Ctx>, Path(id): Path<String>, headers: axum::ht
     let to = bot_threads::route(source);
     // Later: stored on Home and sent once due, like this sender's message to this thread then.
     if let Some(at) = due_at(m.deliver_in.as_deref(), m.at.as_deref(), launchpad_core::util::now_ms()).map_err(bad)? {
-        let scheduled = launchpad_channels::hooks::schedule(app, &id, to, at, m.text, m.attachments, m.context, agent.is_some()).await.map_err(bad)?;
+        let scheduled = launchpad_channels::queue::schedule(app, &id, to, at, m.text, m.attachments, m.context, agent.is_some()).await.map_err(bad)?;
         let mut v = serde_json::to_value(scheduled).map_err(|e| bad(e.into()))?;
         v["scheduled"] = json!(true);
         return Ok(Json(v));
@@ -262,8 +264,8 @@ async fn message(State(s): State<Ctx>, Path(id): Path<String>, headers: axum::ht
     let bot = bots::get(app, &id).await.map_err(bad)?;
     if !bot.paused && bot_threads::at_cap(app, &bot, bot_threads::peek(app, &id, &to).await.map_err(bad)?.as_deref()).is_some() {
         let thread = bot_threads::resolve(app, &id, &to, m.text.lines().next().unwrap_or_default()).await.map_err(bad)?;
-        launchpad_channels::hooks::queue_for_slot(app, &id, thread.clone(), m.text, m.attachments, m.context).await.map_err(bad)?;
-        return Ok(Json(json!({"queued": true, "thread": thread, "status": launchpad_channels::hooks::QUEUED_SLOT})));
+        launchpad_channels::queue::queue_for_slot(app, &id, thread.clone(), m.text, m.attachments, m.context).await.map_err(bad)?;
+        return Ok(Json(json!({"queued": true, "thread": thread, "status": launchpad_channels::queue::QUEUED_SLOT})));
     }
     let msg = bots::Message { text: m.text, attachments: m.attachments, context: m.context, automatic: true, key, to };
     let session = bots::message_with(app, &id, msg).await.map_err(bad)?;
@@ -327,12 +329,21 @@ async fn conversation(State(s): State<Ctx>, agent: Option<axum::Extension<launch
 
 /// `launchpad bot scheduled`: the scheduled bot messages that wait, soonest first. An agent sees those its bot
 /// scheduled (any of its threads), else those its own session scheduled; the owner sees every one.
-async fn scheduled_messages(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>) -> ApiResult<Vec<launchpad_channels::hooks::ScheduledMessage>> {
+async fn scheduled_messages(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>) -> ApiResult<Vec<launchpad_channels::queue::ScheduledMessage>> {
     let sender = match agent {
         Some(a) => Some(launchpad_core::senders::sender_of(&s.app.sessions.get(&a.0.0).ok_or_else(|| ApiError::not_found("no such session"))?, 0).id),
         None => None,
     };
-    Ok(Json(launchpad_channels::hooks::scheduled(&s.app, sender.as_deref()).await.map_err(bad)?))
+    Ok(Json(launchpad_channels::queue::scheduled(&s.app, sender.as_deref()).await.map_err(bad)?))
+}
+
+/// Channel, agent and scheduled messages waiting for the bot's current turn to end (or a free slot).
+async fn queued(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<Vec<launchpad_channels::queue::QueuedMessage>> {
+    Ok(Json(launchpad_channels::queue::queued(&s.app, &id).await.map_err(bad)?))
+}
+async fn queued_cancel(State(s): State<Ctx>, Path((id, n)): Path<(String, i64)>) -> ApiResult<Value> {
+    launchpad_channels::queue::cancel(&s.app, &id, n).await.map_err(bad)?;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]

@@ -22,7 +22,6 @@ import { PatchView } from "@/components/diff/DiffReview";
 import { BotChat, BotModelChoice } from "@/features/chat/BotChat";
 import { ArchiveThreadButton, NEW_THREAD, useShownThread, useThreadRows } from "@/features/chat/BotThreads";
 import { useChannelName } from "@/lib/channels";
-import type { ConnectionsOverview } from "@/features/settings/ConnectionsView";
 import { BotAvatar } from "@/components/BotAvatar";
 import { useHarnessName } from "@/components/HarnessMark";
 import { BotIdentity } from "./BotIdentity";
@@ -380,7 +379,7 @@ function BotSettingsOf({ id }: { id: string }) {
             <Section title="Profile and model" tour="bots.model"><BotModelChoice bot={bot} current={current} /></Section>
             <AboutSections bot={bot} current={current} routines={routines} onEditFile={setFile} openThread={openThread} threadKeys={new Set()} part="side" />
             <Section title="Automation threads" tour="bots.archive-automation">
-              <p className="m-0 text-[12px] text-ink-3">Finished routine runs of {bot.settings.name} and the threads that channels, DMs, hooks or other agents started, with the chats they handed off to. Preview them, then archive them in one click.</p>
+              <p className="m-0 text-[12px] text-ink-3">Finished routine runs of {bot.settings.name} and the threads that channels, DMs or other agents started, with the chats they handed off to. Preview them, then archive them in one click.</p>
               <button className="btn btn-sm w-fit" onClick={() => setArchiveAutomation(true)}><Icon name="archive" size={12} />Archive automation threads…</button>
             </Section>
             <Section title="Delete" tour="bots.delete">
@@ -514,22 +513,20 @@ function InstructionsEditor({ bot, older, onSave }: { bot: Bot; older: boolean; 
 
 const TRIGGER_ICON: Record<CronAgent["trigger"]["kind"], IconName> = { schedule: "clock", session_done: "agents", failure: "alert", channel: "comment" };
 
-/** Every way the bot starts on its own, in one list: its routines (with their last runs), incoming hooks that message
- * it, with one Pause for all of them. */
+/** Every way the bot starts on its own, in one list: its routines (with their last runs), with one Pause for all of
+ * them. */
 function TriggersSection({ bot, routines, onEditFile, openThread, threadKeys }: { bot: Bot; routines: CronAgent[]; onEditFile: (path: string) => void; openThread: (key: string) => void; threadKeys: Set<string> }) {
   const qc = useQueryClient();
   const projects = useProjects().data ?? [];
   const profiles = useProfiles();
   const navigate = useNavigate();
-  const connections = useQuery({ queryKey: ["connections"], queryFn: () => api.get<ConnectionsOverview>("/api/connections"), retry: false }).data;
-  const hooks = (connections?.hooks ?? []).filter((h) => h.target.kind === "bot" && h.target.id === bot.id);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const harness = profiles.find((p) => p.id === bot.settings.profile)?.harness ?? null;
   const folderName = (fid: string) => projects.find((p) => p.id === fid)?.name ?? "a removed folder";
   const channelName = useChannelName();
   const pause = <ActionButton name="bot.pause" params={{ id: bot.id }} body={{ paused: !bot.paused }} icon={bot.paused ? "play" : "stop"}
-    title={bot.paused ? "Routines and incoming hooks start runs again" : "Routines and incoming hooks start nothing until you resume. Your own messages still go through."}
+    title={bot.paused ? "Routines start runs again" : "Routines start nothing until you resume. Your own messages still go through."}
     onDone={() => Promise.all([qc.invalidateQueries({ queryKey: ["bots"] }), qc.invalidateQueries({ queryKey: ["crons"] })]).then(() => toast(bot.paused ? `${bot.settings.name} resumed` : `${bot.settings.name} paused: no trigger starts it`))}>
     <span data-tour="bots.pause">{bot.paused ? "Resume all" : "Pause all"}</span>
   </ActionButton>;
@@ -545,17 +542,10 @@ function TriggersSection({ bot, routines, onEditFile, openThread, threadKeys }: 
         {open === r.id && <RoutineDetails cron={r} bot={bot} onOpen={(sid) => void navigate({ to: "/agents", search: { session: sid } as never })} onDeleted={() => setOpen(null)} onEditFile={r.file ? () => onEditFile(r.file!) : undefined} />}
         {open === r.id && r.file && threadKeys.has(`routine:${r.file}`) && <button className="btn btn-sm w-fit" title="Each run starts a chat of its own: the newest one" onClick={() => openThread(`routine:${r.file}`)}><Icon name="comment" size={12} />Open its last chat</button>}
       </div>)}
-      {hooks.map((h) => <div key={h.id} className="flex min-w-0 items-center gap-1">
-        <Link to="/settings/connections" className={`${row} flex-1`} title="Incoming hook: edit or delete it in Settings → Connections">
-          <Icon name="down" size={12} className="flex-none text-ink-3" />
-          <span className="min-w-0 flex-1"><span className="block truncate">Hook “{h.name}”</span><span className="block truncate text-[12px] text-ink-3">{h.last_at ? `Last call ${ago(h.last_at)}` : "Never called"} · {h.count} message{h.count === 1 ? "" : "s"}</span></span>
-        </Link>
-        {threadKeys.has(`hook:${h.id}`) && <button className="btn btn-sm flex-none" title="Its messages go to a chat of their own" onClick={() => openThread(`hook:${h.id}`)}>Open its chat</button>}
-      </div>)}
-      {!routines.length && !hooks.length && !adding && <p className="m-0 text-[12px] text-ink-3">No trigger yet: {bot.settings.name} runs only when you message it.</p>}
+      {!routines.length && !adding && <p className="m-0 text-[12px] text-ink-3">No trigger yet: {bot.settings.name} runs only when you message it.</p>}
     </div>
     {adding ? <NewRoutine bot={bot} harness={harness} onDone={() => setAdding(false)} />
-      : <button className="btn btn-sm w-fit" data-tour="bots.routine-new" title="A routine: on a schedule, on GitHub activity, when another agent is done, on a Launchpad failure or on a new message in a channel. Incoming hooks are created in Settings → Connections." onClick={() => setAdding(true)}><Icon name="plus" size={12} />New trigger</button>}
+      : <button className="btn btn-sm w-fit" data-tour="bots.routine-new" title="A routine: on a schedule, on GitHub activity, when another agent is done, on a Launchpad failure or on a new message in a channel." onClick={() => setAdding(true)}><Icon name="plus" size={12} />New trigger</button>}
   </Section>;
 }
 

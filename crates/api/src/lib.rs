@@ -8,7 +8,6 @@ mod bots;
 mod channels;
 mod chats;
 mod code;
-mod connections;
 mod phone;
 mod diagnostics;
 mod egress;
@@ -49,7 +48,6 @@ pub fn router() -> Router<Ctx> {
         .merge(bots::router())
         .merge(channels::router())
         .merge(chats::router())
-        .merge(connections::router())
         .merge(phone::router())
         .merge(prompt_context::router())
         .merge(setup::router())

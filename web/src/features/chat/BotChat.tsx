@@ -642,7 +642,8 @@ function Recipients({ names }: { names: readonly string[] }) {
 
 const FROM_ICON = { session: "agents", hook: "download", channel: "comment", wake: "sun", routine: "refresh", bot: "agents" } as const;
 
-/** A message from another bot or agent, a hook or a channel (Home stamped its sender): under the sender's mark and
+/** A message from another bot or agent, a channel or an old incoming hook (Home stamped its sender; a hook's name is
+ * plain text): under the sender's mark and
  * name with "not from you", in a dashed bubble, never as yours. */
 function FromRow({ item, msg }: { item: Extract<ChatItem, { t: "from" }>; msg: MsgLink }) {
   useIdentitiesVersion();
@@ -652,7 +653,7 @@ function FromRow({ item, msg }: { item: Extract<ChatItem, { t: "from" }>; msg: M
   const link = f.kind === "bot"
     ? <Link to="/bots/$id" params={{ id: f.id }} className={NAME_LINK}>{name}</Link>
     : f.kind === "hook"
-      ? <Link to="/settings/connections" className={NAME_LINK}>{name}</Link>
+      ? name
       : f.kind === "channel"
         ? <Link to="/channels/$id" params={{ id: f.id }} className={NAME_LINK}>{name}</Link>
         : <Link to="/agents" search={{ session: f.id }} className={NAME_LINK}>{name}</Link>;

@@ -78,7 +78,6 @@ const routeTree = root.addChildren([
   // The old Credentials and tools page: its tools, tokens and MCP servers are on Tools.
   createRoute({ getParentRoute: () => root, path: "/settings/credentials", validateSearch: (s: Record<string, unknown>): { tool?: string } => (typeof s.tool === "string" && s.tool ? { tool: s.tool } : {}), beforeLoad: ({ search }) => { throw redirect({ to: "/settings/tools", search, replace: true }); } }),
   createRoute({ getParentRoute: () => root, path: "/settings/slack", component: lazyRouteComponent(() => import("@/features/settings/SlackView"), "SlackView") }),
-  createRoute({ getParentRoute: () => root, path: "/settings/connections", component: lazyRouteComponent(() => import("@/features/settings/ConnectionsView"), "ConnectionsView") }),
   createRoute({ getParentRoute: () => root, path: "/settings/onboarding", component: lazyRouteComponent(() => import("@/onboarding/OnboardingView"), "OnboardingView") }),
   createRoute({ getParentRoute: () => root, path: "/settings/devices", component: lazyRouteComponent(() => import("@/features/settings/DevicesView"), "DevicesView") }),
   // Spike 4 benchmark page, not linked from the UI.

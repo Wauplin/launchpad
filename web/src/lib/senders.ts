@@ -7,7 +7,7 @@ import type { MessageFrom } from "@/gen/MessageFrom";
 /** How Home's header starts (`senders::HEADER_START`). */
 const HEADER_START = "Message from ";
 
-/** A message from another bot or agent, an incoming hook, a bot channel or the wake-up an agent asked for (a routine
+/** A message from another bot or agent, an old incoming hook, a bot channel or the wake-up an agent asked for (a routine
  * run's message shows as a routine instead). */
 export const fromOther = (from: MessageFrom | null | undefined): from is MessageFrom => !!from && (from.kind === "bot" || from.kind === "session" || from.kind === "hook" || from.kind === "channel" || from.kind === "wake");
 

@@ -94,9 +94,9 @@ export function botsWorld() {
     { id: "demo-act-storefront", session_id: "demo-s-ask-acme", workspace_id: WS.acme, action: "folder.set", args: [P.storefront], target: "storefront",
       body: { when_done: "keep" }, before: { when_done: "merge" }, undo: { action: "folder.set", args: [P.storefront], body: { when_done: "merge" } }, undone_at: null, created_at: clock.ago(13) },
   ];
-  // A hook message waiting for the Maintainer's turn to end (a grey row at the bottom of its chat, with Cancel).
+  // A channel message waiting for the Maintainer's turn to end (a grey row at the bottom of its chat, with Cancel).
   const botQueued: Record<string, QueuedMessage[]> = {
-    [BOT]: [{ n: 1, at: clock.ago(2), source: "hook", text: "The incoming hook \"Nightly CI\" received a request: { \"workflow\": \"checkout-e2e\", \"conclusion\": \"failure\" }", thread: MAINTAINER_THREAD, slot: false }],
+    [BOT]: [{ n: 1, at: clock.ago(2), source: "channel", text: "Release in #release-train: checkout-e2e failed on main again, can you look before the 2.4 cut?", thread: MAINTAINER_THREAD, slot: false }],
   };
   // Each bot's threads (Home's `bot_thread` rows), one session each: the owner's, and the Maintainer's review of #120 from the extension.
   const thread = (bot: string, id: string, title: string, key: string | null, minutes: number): BotThread => ({ bot_id: bot, id, key, title, created_at: clock.ago(minutes), archived_at: null, conversation: `${bot}:${id}`, renamed: false, run: key?.startsWith("routine:") ? `${bot}:${id}` : null });

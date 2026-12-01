@@ -47,10 +47,6 @@ Notes are a private timeline of an issue or pull request: the owner and the work
 
 When your instructions list Slack profiles, use Slack with `launchpad slack --profile <handle> <command>`: the commands and options of slackline (`launchpad slack --profile <handle> --help`), for example `search messages "from:@alice deploy"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `messages send <channel id> "text" --thread-ts <ts>`. `messages send` and `dms send` take Launchpad's own `--no-unfurl` (no link or media previews; links stay clickable), `--no-unfurl-links` (`unfurl_links=false`) and `--no-unfurl-media` (`unfurl_media=false`); Home then posts the message itself, so give the channel as an ID. Home runs it with the profile's token; you never hold one. Each profile can do only what its description says (its token's scopes, in your owner's name or as an app's bot): pick the one that fits. Never add an attribution line to a message: Home adds it when the profile says so. `files upload <path>` sends a file of your folder (at most 8 MB); `files download <id> -o <path>` writes into your folder; `watch` is not available.
 
-## Incoming hooks
-
-When you call an incoming hook of Launchpad (a `…/hooks/<id>` URL with `X-Launchpad-Hook-Secret`), add `-H "X-Launchpad-Hops: $(launchpad hops)"`. It carries the loop guard's hop count, so a chain of automatic messages between bots stops; a hook answers 409 "loop guard" when the chain is too long.
-
 ## Waiting: sleep instead of polling
 
 To wait (CI, a deploy, a review, a given hour, other agents), never `sleep` or poll in the shell. Run `launchpad sleep` with its conditions, then end your turn. Launchpad marks the session Sleeping and wakes it once every condition holds, in the same conversation, with a message that repeats your note:

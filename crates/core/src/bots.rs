@@ -170,7 +170,7 @@ pub struct Bot {
     pub settings_error: Option<String>,
     /// The folder was created for this bot (deleting the bot keeps it).
     pub own_folder: bool,
-    /// Paused: its routines and incoming hooks start nothing; your own messages still go through.
+    /// Paused: its routines start nothing; your own messages still go through.
     pub paused: bool,
     #[ts(type = "number")]
     pub version: i64,
@@ -564,7 +564,7 @@ async fn rename(app: &App, bot: &Bot, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Pause or Resume: a paused bot's routines and incoming hooks start nothing. Stop ends the current run.
+/// Pause or Resume: a paused bot's routines start nothing. Stop ends the current run.
 pub async fn set_paused(app: &App, id: &str, paused: bool) -> Result<Bot> {
     get(app, id).await?;
     let id2 = id.to_string();
@@ -815,10 +815,10 @@ pub struct Message {
     pub to: crate::bot_threads::To,
 }
 
-/// A message to one of the bot's threads. `automatic` (routines, incoming hooks, other agents): a paused bot refuses it,
+/// A message to one of the bot's threads. `automatic` (routines, channels, other agents): a paused bot refuses it,
 /// it needs confirmed quota (`quota_hold`: refused for the open session, held by the start of a new one) and a free
 /// slot (`bot_threads::at_cap`: callers that can wait queue it first). Hooks and channels go through
-/// `hooks::deliver`, which waits for the end of a running turn. `context` goes with the message to the current
+/// `launchpad_channels::queue`, which waits for the end of a running turn. `context` goes with the message to the current
 /// session, or into the launch of a new one. `context.from`, set only by Home's own code (`senders`), names a sender
 /// other than the owner: the message arrives under its header. The bot's lock (`MESSAGES`) covers the choice of
 /// thread and session and a new session's launch, so concurrent messages never start two sessions of one thread; a

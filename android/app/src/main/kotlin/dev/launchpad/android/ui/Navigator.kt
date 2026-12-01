@@ -55,7 +55,6 @@ sealed interface Route {
     data object Runners : Route
     data object Usage : Route
     data object Profiles : Route
-    data object Connections : Route
     /** A page the app does not render (a Local PR, Files, a settings page Home keeps from devices): it opens in the browser. */
     data class Browser(val path: String, val title: String) : Route
 }
@@ -77,7 +76,7 @@ private fun parentOf(route: Route): Route? = when (route) {
     is Route.Topic -> Route.Topics
     is Route.KnowledgeNote -> Route.Knowledge
     is Route.Terminal -> Route.Terminals
-    Route.ThisPhone, Route.WorkspaceSettings, Route.Presets, Route.Runners, Route.Usage, Route.Profiles, Route.Connections -> Route.Settings
+    Route.ThisPhone, Route.WorkspaceSettings, Route.Presets, Route.Runners, Route.Usage, Route.Profiles -> Route.Settings
     else -> null
 }
 
@@ -193,7 +192,6 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
         Route.Runners -> "/settings/runners?ws=$ws"
         Route.Usage -> "/settings/usage?ws=$ws"
         Route.Profiles -> "/settings/profiles?ws=$ws"
-        Route.Connections -> "/settings/connections?ws=$ws"
         is Route.Browser -> route.path
         null -> when (tab) {
             Tab.Today -> "/?ws=$ws"
