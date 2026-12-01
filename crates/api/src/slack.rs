@@ -156,12 +156,83 @@ async fn run(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http:
                 None => {}
             }
         }
+        if let (Some(token), true) = (token.as_deref(), plan.no_unfurl.any() && !slack::help_only(&args)) {
+            return Ok(post_without_unfurl(token, &args, &plan).await);
+        }
+        // Launchpad's flags are not slackline's (here only in a call for help: the others were posted above).
+        let args = slack::without_unfurl_flags(&args);
         let bin = slack::binary(app, "LAUNCHPAD_SLACKLINE", "slackline").ok_or_else(|| ApiError::bad_request("slackline is not installed on Home (Home's image has it; on a dev Home put it on PATH or set LAUNCHPAD_SLACKLINE)"))?;
         Ok(slack::run(&bin, &args, token.as_deref(), &dir).await)
     }
     .await;
     let _ = std::fs::remove_dir_all(&dir);
-    Ok(Json(result?))
+    let mut result = result?;
+    // slackline's help of `messages send` and `dms send` does not know Launchpad's own options.
+    let opts = || args.iter().take_while(|a| *a != "--");
+    if result.code == 0 && opts().any(|a| a == "-h" || a == "--help") {
+        let words: Vec<&str> = opts().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
+        if slack::is_send(words.first().copied(), words.get(1).copied()) {
+            let mut out = base64::engine::general_purpose::STANDARD.decode(result.stdout.as_bytes()).unwrap_or_default();
+            out.extend_from_slice(slack::UNFURL_HELP.as_bytes());
+            result.stdout = base64::engine::general_purpose::STANDARD.encode(out);
+        }
+    }
+    Ok(Json(result))
+}
+
+static SLACK: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| reqwest::Client::builder().timeout(slack::TIMEOUT).build().expect("Slack client"));
+
+/// One Slack Web API call with a JSON body: its answer, or why it failed (Slack's `error`, never the token).
+async fn call(token: &str, method: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let r = SLACK.post(format!("https://slack.com/api/{method}")).bearer_auth(token).json(body).send().await.map_err(|e| format!("{method}: {}", e.without_url()))?;
+    if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(format!("{method}: rate limited by Slack, try again later"));
+    }
+    let v: serde_json::Value = r.json().await.map_err(|e| format!("{method}: {}", e.without_url()))?;
+    if v["ok"].as_bool() != Some(true) {
+        return Err(format!("{method}: {}", v["error"].as_str().unwrap_or("unknown error")));
+    }
+    Ok(v)
+}
+
+/// `messages send` and `dms send` with `--no-unfurl*`: slackline has no unfurl options, so Home posts the message
+/// itself with chat.postMessage (after conversations.open for a DM, like slackline) and answers like slackline
+/// (`--json`, `--pretty`, `-q`). Sent once: a failure is never retried.
+async fn post_without_unfurl(token: &str, args: &[String], plan: &slack::Plan) -> Output {
+    use base64::Engine;
+    let has = |f: &str| args.iter().take_while(|a| *a != "--").any(|a| a == f);
+    let (json, pretty, quiet) = (has("--json"), has("--pretty"), has("-q") || has("--quiet"));
+    let (Some(target), Some(text)) = (plan.target.map(|i| args[i].as_str()), plan.text.map(|i| args[i].as_str())) else {
+        return Output { code: 2, stdout: String::new(), stderr: "✗ the channel (or user) and the text are required\n".into() };
+    };
+    // The group is the first word: only flags without a value come before it.
+    let dm = args.iter().find(|a| !a.starts_with('-')).is_some_and(|a| a == "dms");
+    let thread_ts = if dm { None } else { slack::option_value(args, "--thread-ts") };
+    let sent = async {
+        let channel = if dm {
+            let v = call(token, "conversations.open", &serde_json::json!({ "users": target })).await?;
+            v["channel"]["id"].as_str().ok_or("conversations.open: no channel in Slack's answer")?.to_string()
+        } else {
+            target.to_string()
+        };
+        let v = call(token, "chat.postMessage", &slack::post_message_body(&channel, text, thread_ts, plan.no_unfurl)).await?;
+        Ok::<_, String>((v["channel"].as_str().unwrap_or(&channel).to_string(), v["ts"].as_str().unwrap_or_default().to_string()))
+    };
+    let (channel, ts) = match sent.await {
+        Ok(x) => x,
+        Err(e) => return Output { code: 1, stdout: String::new(), stderr: format!("✗ {}\n", slack::redact(&e, &[token])) },
+    };
+    let stdout = if json {
+        let v = if dm { serde_json::json!({ "channel": channel, "ts": ts, "user": target, "text": text }) } else { serde_json::json!({ "channel": channel, "ts": ts, "text": text }) };
+        format!("{}\n", if pretty { serde_json::to_string_pretty(&v) } else { serde_json::to_string(&v) }.unwrap_or_default())
+    } else if quiet {
+        String::new()
+    } else if dm {
+        format!("DM sent to {target}\n  channel: {channel}\n  ts: {ts}\n✓ DM sent\n")
+    } else {
+        format!("Message sent in {channel}\n  ts: {ts}\n✓ Message sent\n")
+    };
+    Output { code: 0, stdout: base64::engine::general_purpose::STANDARD.encode(stdout), stderr: String::new() }
 }
 
 #[cfg(test)]

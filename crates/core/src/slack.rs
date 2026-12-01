@@ -292,7 +292,7 @@ pub fn instructions(cli: &str, profiles: &[Profile]) -> Option<String> {
         return None;
     }
     let mut s = format!(
-        "# Slack\n\nYou use Slack with `{cli} slack --profile <handle> <command>`: the same commands and options as slackline (`{cli} slack --profile <handle> --help`, then `--help` of each command), for example `search messages \"from:@alice deploy\"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `users search <name>`, `messages send <channel id> \"text\" [--thread-ts <ts>]`. Home runs it with the profile's token: you never see a token. Each profile can do only what its description says (its token's scopes, and in whose name it acts); pick the one that fits, and prefer reading with one profile and writing with another when the descriptions say so. Your profiles:\n"
+        "# Slack\n\nYou use Slack with `{cli} slack --profile <handle> <command>`: the same commands and options as slackline (`{cli} slack --profile <handle> --help`, then `--help` of each command), for example `search messages \"from:@alice deploy\"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `users search <name>`, `messages send <channel id> \"text\" [--thread-ts <ts>] [--no-unfurl]` (`--no-unfurl` turns off link and media previews while links stay clickable; also `--no-unfurl-links`, `--no-unfurl-media`, and on `dms send`). Home runs it with the profile's token: you never see a token. Each profile can do only what its description says (its token's scopes, and in whose name it acts); pick the one that fits, and prefer reading with one profile and writing with another when the descriptions say so. Your profiles:\n"
     );
     for p in profiles {
         let whose = match p.token_kind {
@@ -328,6 +328,25 @@ pub struct Plan {
     /// The message text that gets the attribution line: `messages send`'s and `dms send`'s TEXT, `files upload`'s
     /// `--comment` value.
     pub text: Option<usize>,
+    /// `messages send`'s CHANNEL, `dms send`'s USER.
+    pub target: Option<usize>,
+    /// `messages send` and `dms send` only: Launchpad's own flags, kept in `args` for Home, which takes them out
+    /// before it runs slackline (`without_unfurl_flags`; slackline has no such options): `--no-unfurl-links` (or `--no-unfurl`) sends `unfurl_links=false`, `--no-unfurl-media` (or
+    /// `--no-unfurl`) sends `unfurl_media=false`, and Home then posts the message itself (`post_message`).
+    pub no_unfurl: Unfurl,
+}
+
+/// Which link previews a message turns off (both false: none, and Slack's defaults apply).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unfurl {
+    pub links: bool,
+    pub media: bool,
+}
+
+impl Unfurl {
+    pub fn any(self) -> bool {
+        self.links || self.media
+    }
 }
 
 /// Options that take a value, of the commands whose arguments Launchpad reads.
@@ -339,6 +358,10 @@ const VALUE_OPTS: &[(&str, &str, &[&str])] = &[
 ];
 /// Flags every command takes.
 const FLAGS: &[&str] = &["--json", "--pretty", "-q", "--quiet", "-h", "--help", "-V", "--version"];
+/// Launchpad's own flags of `messages send` and `dms send` (see `Plan::no_unfurl`).
+pub const UNFURL_FLAGS: &[&str] = &["--no-unfurl", "--no-unfurl-links", "--no-unfurl-media"];
+/// What `--help` of `messages send` and `dms send` adds to slackline's help.
+pub const UNFURL_HELP: &str = "\nLaunchpad options (Home posts the message itself when one is given):\n      --no-unfurl          No link or media previews (unfurl_links=false and unfurl_media=false)\n      --no-unfurl-links    No previews of text links (unfurl_links=false)\n      --no-unfurl-media    No previews of images and videos (unfurl_media=false)\n";
 
 /// Pure: reads slackline arguments. Refused: `--token` (Home gives the token), `watch` (a stream that does not end).
 /// The commands that send text or files must use only the options Launchpad knows, so their text and paths are
@@ -370,6 +393,16 @@ pub fn plan(args: &[String]) -> std::result::Result<Plan, String> {
         }
         if !rest && a == "--" {
             rest = true;
+            out.args.push(a.clone());
+            continue;
+        }
+        if !rest && UNFURL_FLAGS.contains(&a.as_str()) {
+            match a.as_str() {
+                "--no-unfurl-links" => out.no_unfurl.links = true,
+                "--no-unfurl-media" => out.no_unfurl.media = true,
+                _ => out.no_unfurl = Unfurl { links: true, media: true },
+            }
+            // Kept, so the flags reach Home, which reads them again.
             out.args.push(a.clone());
             continue;
         }
@@ -410,11 +443,47 @@ pub fn plan(args: &[String]) -> std::result::Result<Plan, String> {
     let command = words.get(1).map(|w| w.1.as_str());
     let positional = |n: usize| words.get(2 + n).map(|w| w.0);
     match (group, command) {
-        (Some("messages"), Some("send")) | (Some("dms"), Some("send")) => out.text = positional(1),
+        (Some("messages"), Some("send")) | (Some("dms"), Some("send")) => (out.target, out.text) = (positional(0), positional(1)),
         (Some("files"), Some("upload")) => out.upload = positional(0),
         _ => {}
     }
+    if out.no_unfurl.any() && !is_send(group, command) {
+        return Err("--no-unfurl, --no-unfurl-links and --no-unfurl-media are options of messages send and dms send only".into());
+    }
     Ok(out)
+}
+
+/// Pure: whether the group and command are `messages send` or `dms send`.
+pub fn is_send(group: Option<&str>, command: Option<&str>) -> bool {
+    matches!((group, command), (Some("messages" | "dms"), Some("send")))
+}
+
+/// Pure: the arguments without Launchpad's own flags (before any `--`), for slackline.
+pub fn without_unfurl_flags(args: &[String]) -> Vec<String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args.iter().enumerate().filter(|(i, a)| *i >= end || !UNFURL_FLAGS.contains(&a.as_str())).map(|(_, a)| a.clone()).collect()
+}
+
+/// Pure: the value of option `name` (split by `plan`) before any `--`.
+pub fn option_value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args[..end].iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+/// Pure: the JSON body of the chat.postMessage call of a message with `no_unfurl`: `unfurl_links` and
+/// `unfurl_media` only when turned off, so Slack's defaults stay for the other one.
+pub fn post_message_body(channel: &str, text: &str, thread_ts: Option<&str>, no_unfurl: Unfurl) -> serde_json::Value {
+    let mut b = serde_json::json!({ "channel": channel, "text": text });
+    if let Some(ts) = thread_ts {
+        b["thread_ts"] = ts.into();
+    }
+    if no_unfurl.links {
+        b["unfurl_links"] = false.into();
+    }
+    if no_unfurl.media {
+        b["unfurl_media"] = false.into();
+    }
+    b
 }
 
 /// Pure: whether the arguments only ask for help or the version (no token needed).
@@ -604,6 +673,35 @@ mod tests {
         assert_eq!((p.output, p.upload), (Some(3), None));
         let p = plan(&v(&["search", "messages", "--limit", "5", "deploy"])).unwrap();
         assert_eq!((p.text, p.upload, p.output), (None, None, None));
+    }
+
+    #[test]
+    fn plan_reads_unfurl_flags_of_sends_only() {
+        let p = plan(&v(&["messages", "send", "--no-unfurl", "C1", "hi <https://x.y>", "--thread-ts=1.2"])).unwrap();
+        assert_eq!(p.no_unfurl, Unfurl { links: true, media: true });
+        assert_eq!((p.target, p.text), (Some(3), Some(4)));
+        assert_eq!(option_value(&p.args, "--thread-ts"), Some("1.2"));
+        assert_eq!(without_unfurl_flags(&p.args), v(&["messages", "send", "C1", "hi <https://x.y>", "--thread-ts", "1.2"]));
+        // A second plan (Home's, of the CLI's arguments) finds the same.
+        assert_eq!(plan(&p.args).unwrap(), p);
+        let p = plan(&v(&["--json", "dms", "send", "--no-unfurl-media", "U1", "hi"])).unwrap();
+        assert_eq!(p.no_unfurl, Unfurl { links: false, media: true });
+        assert_eq!((p.target, p.text), (Some(4), Some(5)));
+        let p = plan(&v(&["messages", "send", "--", "C1", "--no-unfurl"])).unwrap();
+        assert!(!p.no_unfurl.any() && p.text == Some(4));
+        assert_eq!(without_unfurl_flags(&p.args), p.args);
+        assert!(!plan(&v(&["messages", "send", "C1", "hi"])).unwrap().no_unfurl.any());
+        assert!(plan(&v(&["search", "messages", "--no-unfurl", "x"])).is_err());
+        assert!(plan(&v(&["files", "upload", "a.png", "--no-unfurl-links"])).is_err());
+    }
+
+    #[test]
+    fn post_message_body_sends_only_the_turned_off_unfurls() {
+        let b = post_message_body("C1", "hi", Some("1.2"), Unfurl { links: true, media: true });
+        assert_eq!(b, serde_json::json!({"channel": "C1", "text": "hi", "thread_ts": "1.2", "unfurl_links": false, "unfurl_media": false}));
+        let b = post_message_body("D1", "hi", None, Unfurl { links: true, media: false });
+        assert_eq!(b, serde_json::json!({"channel": "D1", "text": "hi", "unfurl_links": false}));
+        assert_eq!(post_message_body("C1", "hi", None, Unfurl::default()), serde_json::json!({"channel": "C1", "text": "hi"}));
     }
 
     #[test]

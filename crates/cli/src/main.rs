@@ -405,7 +405,9 @@ enum Command {
     Hops,
     /// Slack with one of this session's Slack profiles: `launchpad slack --profile <handle> <command>`, the same commands
     /// and options as slackline (`launchpad slack --profile <handle> --help`). Home runs it with the profile's token
-    /// and exits like slackline; `files upload` reads the file here, `files download -o` writes it here.
+    /// and exits like slackline; `files upload` reads the file here, `files download -o` writes it here. `messages send`
+    /// and `dms send` also take Launchpad's `--no-unfurl` (no link or media previews; links stay clickable),
+    /// `--no-unfurl-links` (`unfurl_links=false`) and `--no-unfurl-media` (`unfurl_media=false`).
     #[command(disable_help_flag = true)]
     Slack {
         /// The profile's handle, from this session's instructions.

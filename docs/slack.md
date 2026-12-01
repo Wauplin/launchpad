@@ -58,10 +58,23 @@ A session that holds profiles gets a **Slack profiles** part in its instructions
 
 When **Add Launchpad's attribution line** is on, Home ends the text of `messages send`, `dms send` and the comment of `files upload` with the session's line in Slack's link syntax, for example `_Written by Claude Code via <https://github.com/Wauplin/launchpad|Launchpad>, posted automatically_`. A file shared in a channel without a comment gets the line as its comment. Agents never add the line themselves; a message that already ends with one keeps one. Turn it off for a bot profile whose app name already says that an agent wrote the message.
 
+## Link previews
+
+Slack adds previews (unfurls) of links in a message by default. `messages send` and `dms send` take three Launchpad options that turn them off, while the links stay clickable:
+
+- `--no-unfurl`: no previews at all (`unfurl_links=false` and `unfurl_media=false`);
+- `--no-unfurl-links`: no previews of text links, such as web pages (`unfurl_links=false`);
+- `--no-unfurl-media`: no previews of images and videos (`unfurl_media=false`).
+
+For example `launchpad slack --profile post-as-bot messages send C0123456 "Brief: <https://example.com|details>" --thread-ts 1795534109.898129 --no-unfurl`. Without them nothing changes: Slack's defaults apply. slackline has no such options, so with one of them Home posts the message itself with Slack's `chat.postMessage` (after `conversations.open` for a DM) with the profile's token, and answers like slackline (`--json`, `--pretty`, `-q`). Give the channel as an ID: Slack accepts names only for public channels. `--help` of `messages send` and `dms send` lists them after slackline's options.
+
+Slack does not document whether `unfurl_links=false` also stops the preview of a link to a Slack message (`https://<workspace>.slack.com/archives/…`). Slack documents one more rule: it never adds a preview of a link whose label is the whole URL without its protocol, for example `<https://hf.slack.com/archives/C1/p123|hf.slack.com/archives/C1/p123>`.
+
 ## Limits
 
 - **Files.** `files upload <path>` reads the file in the agent's folder and sends it to Home (at most 8 MB). `files download <id> -o <path>` writes the file in the agent's folder; without `-o`, the file goes to standard output. An answer is at most 8 MB.
 - **Not available:** `watch` (Socket Mode streams events without end, and needs an `xapp-` token) and `--token` (Home gives the token). For `messages send`, `dms send`, `files upload` and `files download`, Launchpad accepts only the options it knows, so it finds the text and the files for sure.
+- **Retries.** A message sent with `--no-unfurl*` is sent once: Home does not wait and retry when Slack limits the rate, and answers the error.
 - **Time.** A call ends after 2 minutes. Slack's rate limits apply per token: slackline waits and retries, which counts in that time.
 - **Home.** Every call goes through Home, which runs at most 4 slackline processes at once; more calls wait their turn. When Home is unreachable (an update, a restart), `launchpad slack` fails and the agent can try again later.
 - **No log.** Launchpad does not record Slack calls or messages yet.
