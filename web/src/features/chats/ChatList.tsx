@@ -206,7 +206,9 @@ export function ChatList() {
   type Item = { kind: "section"; section: ChatSection; count: number } | { kind: "chat"; chat: Chat; nested?: boolean } | { kind: "more"; left: number };
   const items: Item[] = [];
   for (const g of groups) {
-    items.push({ kind: "section", section: g.section, count: g.chats.length });
+    // Archived counts every archived conversation, also those Home has not sent yet (a search or a filter counts its matches).
+    const unloaded = g.section === "Archived" && !search.trim() && !chosen.length ? archivedMore : 0;
+    items.push({ kind: "section", section: g.section, count: g.chats.length + unloaded });
     // A search or a filter shows every match, collapsed sections included.
     if (collapsed[g.section] && !search && !chosen.length) continue;
     for (const chat of g.chats) {
