@@ -22,7 +22,7 @@ settings_text: string, settings_error: string | null,
  */
 own_folder: boolean, 
 /**
- * Paused: its routines and incoming hooks start nothing; your own messages still go through.
+ * Paused: its routines start nothing; your own messages still go through.
  */
 paused: boolean, version: number, 
 /**

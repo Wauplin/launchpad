@@ -11,11 +11,11 @@ use serde_json::Value;
 use crate::error::ApiError;
 
 /// Diagnostic reads (`launchpad_api::diagnostics`): the recent log of Home and runners, runners, Burst runs and
-/// their HF Jobs, Home's starts, the failure feed, tools, connections and health. They hold no secret, and need admin
+/// their HF Jobs, Home's starts, the failure feed, tools and health. They hold no secret, and need admin
 /// access.
 pub fn diagnostic(path: &str) -> bool {
     path == "/api/logs"
-        || ["runners", "burst", "home", "failures", "tools", "connections", "health"].iter().any(|p| {
+        || ["runners", "burst", "home", "failures", "tools", "health"].iter().any(|p| {
             path.strip_prefix("/api/context/").and_then(|r| r.strip_prefix(p)).is_some_and(|rest| rest.is_empty() || rest.strip_prefix('/').is_some_and(|r| !r.split('/').any(str::is_empty)))
         })
 }
@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn diagnostics_need_admin_and_stay_reads() {
-        for path in ["/api/logs", "/api/context/health", "/api/context/runners", "/api/context/burst", "/api/context/burst/r1/job", "/api/context/home", "/api/context/failures", "/api/context/tools", "/api/context/connections"] {
+        for path in ["/api/logs", "/api/context/health", "/api/context/runners", "/api/context/burst", "/api/context/burst/r1/job", "/api/context/home", "/api/context/failures", "/api/context/tools"] {
             assert!(diagnostic(path), "{path}");
             assert_eq!(tool_need(&Method::GET, path), Some(LaunchpadAccess::Admin), "{path}");
             assert!(!read_allowed(path), "{path}");

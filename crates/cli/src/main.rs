@@ -309,15 +309,10 @@ enum Command {
         #[command(subcommand)]
         command: Burst,
     },
-    /// Home: uptime, recent starts (clean or not), backups and update state (JSON; admin access).
+    /// Home: uptime, recent starts (clean or not), backups, update state and phone notifications (JSON; admin access).
     Home,
     /// Tools, credential names and MCP servers with their last error, without secrets (JSON; admin access).
     Tools {
-        #[command(subcommand)]
-        command: ListOnly,
-    },
-    /// Connections and the phone notifications' state, without URLs or keys (JSON; admin access).
-    Connections {
         #[command(subcommand)]
         command: ListOnly,
     },
@@ -1652,7 +1647,6 @@ async fn run() -> Result<()> {
         Command::Burst { command: Burst::Job { runner_id } } => list_command(&paths, &format!("/api/context/burst/{}/job", url_segment(&runner_id)), None).await,
         Command::Home => list_command(&paths, "/api/context/home", None).await,
         Command::Tools { command: ListOnly::List { .. } } => list_command(&paths, "/api/context/tools", None).await,
-        Command::Connections { command: ListOnly::List { .. } } => list_command(&paths, "/api/context/connections", None).await,
         Command::Conversation { command: ConversationCommand::Read { since, limit } } => conversation_read(&paths, since, limit).await,
         Command::Ref { command } => ref_command(&paths, command).await,
         Command::Channel { command: ChannelCommand::List } => list_command(&paths, "/api/channels/agent", None).await,

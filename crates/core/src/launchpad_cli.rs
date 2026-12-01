@@ -80,11 +80,11 @@ A launch spec is {{\"text\": \"<prompt>\", \"profile\": \"<profile id>\", \"targ
         ));
         out.push_str(&format!(
             "\n\n## Diagnose Launchpad\n\nYou may read Launchpad's own state to find out why something failed (no secret is ever shown: tokens and credentials are redacted or left out):\n\
-- `{cli} health`: everything failing now, by area (sessions, runners, Burst, routines, schedules, cards, quota, harnesses, MCP, connections, GitHub, backups, Home update, setup), with the ids to look at. Start here.\n\
+- `{cli} health`: everything failing now, by area (sessions, runners, Burst, routines, schedules, cards, quota, harnesses, MCP, phone, GitHub, backups, Home update, setup), with the ids to look at. Start here.\n\
 - `{cli} logs [--session <id>] [--runner <id or name> | --home | --local] [--since 2h] [--level warn] [--grep <text>] [--json]`: recent log lines of Home and every connected runner, oldest first; `--session` keeps the lines about a session and its Burst runners. The real reason of a failure is usually here.\n\
 - `{cli} sessions show <id>`: a session with its runner, generation, launch spec, last error (`failure`), Burst runs and latest handoff.\n\
 - `{cli} failures [--since 1d]`: what Home noticed failing (sessions, Burst jobs, routine runs, scheduled launches, runners offline with work, Home restarts).\n\
-- `{cli} runners list`, `{cli} burst runs [--session <id>]`, `{cli} burst job <runner id>` (the HF Job's stage and log), `{cli} home` (uptime, starts and whether each stopped cleanly, backups, update), `{cli} tools list` (tools, credential names, MCP servers and their errors), `{cli} connections list`.\n\
+- `{cli} runners list`, `{cli} burst runs [--session <id>]`, `{cli} burst job <runner id>` (the HF Job's stage and log), `{cli} home` (uptime, starts and whether each stopped cleanly, backups, update, phone notifications), `{cli} tools list` (tools, credential names, MCP servers and their errors).\n\
 A routine with the trigger {{\"kind\": \"failure\", \"events\": [\"any\"]}} tells you about new failures without polling. Diagnose, then report what failed and why, with the fix you propose; act on Launchpad records only as your instructions allow.\n"
         ));
     }

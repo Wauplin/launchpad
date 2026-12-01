@@ -193,17 +193,18 @@ pub fn open_state(path: &Path) -> Result<Db> {
         tx.commit()?;
         tracing::info!("state.db: applied migration {}", i + 1);
     }
-    // Outgoing webhooks were kept in `channel (id, json)` before the rename to Connections; that name is now bot
-    // channels'. The old layout (a `json` column) moves to `connection`, also when an older binary created it again
-    // next to `connection` (its rows join `connection`), before the bot channel tables are created.
+    // Connections (outgoing webhooks, their Outbox and incoming hooks) were removed: drop their tables, also the
+    // `channel (id, json)` layout outgoing webhooks had before the name went to bot channels (dropped before the bot
+    // channel tables are created), and the webhook URLs in the vault (`channel-<id>`; `channel-push-fcm` is the phone
+    // notifications' Firebase key and stays). Idempotent: a restored older backup is cleaned again.
     let table = |name: &str| conn.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |r| r.get::<_, i64>(0)).map(|n| n > 0);
     let old_channel = conn.prepare("PRAGMA table_info(channel)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|c| c == "json");
     if old_channel {
-        if table("connection")? {
-            conn.execute_batch("INSERT OR IGNORE INTO connection (id, json) SELECT id, json FROM channel; DROP TABLE channel;")?;
-        } else {
-            conn.execute_batch("ALTER TABLE channel RENAME TO connection;")?;
-        }
+        conn.execute_batch("DROP TABLE channel;")?;
+    }
+    conn.execute_batch("DROP TABLE IF EXISTS connection; DROP TABLE IF EXISTS outbox_message; DROP TABLE IF EXISTS incoming_hook;")?;
+    if table("vault")? {
+        conn.execute("DELETE FROM vault WHERE substr(id, 1, 8) = 'channel-' AND id != 'channel-push-fcm'", [])?;
     }
     // Tasks became a shared todo list (`launchpad_automation::tasks`): the earlier records stay as a backup under
     // `task_v1*`, and Home folds the kept tasks into the new tables at start (`tasks::migrate_v1`).
@@ -272,9 +273,6 @@ CREATE TABLE IF NOT EXISTS home_update (id INTEGER PRIMARY KEY CHECK (id = 1), j
 CREATE TABLE IF NOT EXISTS home_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS replica_orphan (runner_id TEXT NOT NULL, session_id TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (runner_id, session_id));
 CREATE TABLE IF NOT EXISTS cli_update (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS connection (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS outbox_message (id TEXT PRIMARY KEY, json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS incoming_hook (id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_thread (bot_id TEXT NOT NULL, id TEXT NOT NULL, key TEXT, title TEXT NOT NULL, created_at INTEGER NOT NULL, archived_at INTEGER, PRIMARY KEY (bot_id, id));
 CREATE INDEX IF NOT EXISTS bot_thread_key ON bot_thread (bot_id, key);
 CREATE TABLE IF NOT EXISTS chat_pin (target TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, at INTEGER NOT NULL);
@@ -484,30 +482,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outgoing_webhooks_move_from_channel_to_connection() {
+    async fn connections_data_is_dropped_and_bot_channels_stay() {
         let path = std::env::temp_dir().join(format!("launchpad-connections-{}.db", uuid::Uuid::new_v4()));
         let db = super::open_state(&path).unwrap();
-        db.call(|c| Ok(c.execute_batch("DROP TABLE connection; DROP TABLE channel; CREATE TABLE channel (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO channel VALUES ('c1', '{}');")?)).await.unwrap();
+        // A Home from before the removal: the three tables with rows, the legacy `channel (id, json)` layout, and
+        // vault entries of webhooks next to the phone notifications' key.
+        db.call(|c| Ok(c.execute_batch(
+            "DROP TABLE channel_message; DROP TABLE channel_member; DROP TABLE channel;
+             CREATE TABLE channel (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO channel VALUES ('c1', '{}');
+             CREATE TABLE connection (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO connection VALUES ('c2', '{}');
+             CREATE TABLE outbox_message (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO outbox_message VALUES ('m1', '{}');
+             CREATE TABLE incoming_hook (id TEXT PRIMARY KEY, secret_hash TEXT NOT NULL, json TEXT NOT NULL); INSERT INTO incoming_hook VALUES ('h1', 'x', '{}');
+             INSERT INTO vault VALUES ('channel-c2', 'token', 'team-chat', '', 's', 0), ('channel-push-fcm', 'token', 'FCM', '', 's', 0), ('github', 'token', 'GitHub', '', 's', 0);",
+        )?)).await.unwrap();
         drop(db);
-        let check = |ids: i64| {
+        for _ in 0..2 {
             let db = super::open_state(&path).unwrap();
-            async move {
-                db.call(move |c| {
-                    let n: i64 = c.query_row("SELECT count(*) FROM connection", [], |r| r.get(0))?;
-                    let cols: i64 = c.query_row("SELECT count(*) FROM pragma_table_info('channel') WHERE name IN ('json', 'workspace_id')", [], |r| r.get(0))?;
-                    let json: i64 = c.query_row("SELECT count(*) FROM pragma_table_info('channel') WHERE name = 'json'", [], |r| r.get(0))?;
-                    assert_eq!((n, cols, json), (ids, 1, 0));
-                    Ok(())
-                }).await.unwrap();
-            }
-        };
-        check(1).await;
-        check(1).await;
-        // An older binary created the old table again next to `connection`: its rows join `connection`.
-        let db = super::open_state(&path).unwrap();
-        db.call(|c| Ok(c.execute_batch("DROP TABLE channel; CREATE TABLE channel (id TEXT PRIMARY KEY, json TEXT NOT NULL); INSERT INTO channel VALUES ('c2', '{}');")?)).await.unwrap();
-        drop(db);
-        check(2).await;
+            db.call(|c| {
+                let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('connection', 'outbox_message', 'incoming_hook')", [], |r| r.get(0))?;
+                let bot_channel: i64 = c.query_row("SELECT count(*) FROM pragma_table_info('channel') WHERE name = 'workspace_id'", [], |r| r.get(0))?;
+                let members: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('channel_member', 'channel_message')", [], |r| r.get(0))?;
+                let ids: Vec<String> = c.prepare("SELECT id FROM vault ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                assert_eq!((tables, bot_channel, members), (0, 1, 2));
+                assert_eq!(ids, ["channel-push-fcm", "github"]);
+                Ok(())
+            }).await.unwrap();
+        }
         let _ = std::fs::remove_file(path);
     }
 

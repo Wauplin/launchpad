@@ -1,7 +1,7 @@
 //! Diagnostic reads for sessions with admin Launchpad CLI access (`agent_auth`): the recent log of Home and
 //! runners (`/api/logs`), runners, Burst runs and their HF Jobs, Home's starts, backups and update, the failure
-//! feed, tools, MCP servers and connections, and `health`, a summary of everything failing now. These routes return
-//! no secret: no token, vault value, runner secret, webhook URL or pairing code; log lines are redacted when they
+//! feed (with the phone notifications' state in `home`), tools and MCP servers, and `health`, a summary of everything failing now. These routes return
+//! no secret: no token, vault value, runner secret or pairing code; log lines are redacted when they
 //! are written (`launchpad_http::logs`).
 use axum::extract::{Path, Query, State};
 use axum::routing::get;
@@ -25,7 +25,6 @@ pub fn router() -> Router<Ctx> {
         .route("/api/context/home", get(home))
         .route("/api/context/failures", get(failures))
         .route("/api/context/tools", get(tools))
-        .route("/api/context/connections", get(connections))
         .route("/api/context/health", get(health))
 }
 
@@ -208,12 +207,15 @@ async fn home(State(s): State<Ctx>) -> ApiResult<Value> {
     let started = launchpad_automation::failures::started_at();
     let backup = s.app.home_backups.info();
     let update = launchpad_setup::home_update::current(&s.app);
+    let push = launchpad_channels::push::status(&s.app).await.ok();
     Ok(Json(json!({
         "role": s.app.paths.role.name(), "commit": launchpad_core::commit(), "started_at": started, "uptime_seconds": started.map(|t| (now - t) / 1000),
         "this_start": launchpad_automation::failures::restart_reason(starts.get(1)),
         "starts": starts.iter().take(20).map(|x| json!({"at": x.at, "commit": x.commit, "role": x.role, "stopped_at": x.stopped_at, "clean": x.stopped_at.is_some()})).collect::<Vec<_>>(),
         "backup": {"destination_set": backup.destination.is_some(), "last_complete_at": backup.last_complete_at, "error": backup.error, "traces_error": backup.traces_error, "pruned_at": backup.pruned_at, "prune": backup.prune, "prune_error": backup.prune_error, "missing_blobs": backup.missing_blobs, "restore_errors": backup.restore_errors},
         "update": {"space": update.space, "deployed": update.deployed, "running": update.running, "available": update.available, "building": update.building, "stage": update.stage, "checked_at": update.checked_at, "error": update.error},
+        // The phone notifications' state (Settings → Devices → Phone notifications).
+        "phone_push": push.map(|p| json!({"configured": p.configured, "project_id": p.project_id, "phones": p.phones, "last_sent_at": p.last_sent_at, "error": p.last_error.as_deref().map(logs::redact)})),
     })))
 }
 
@@ -230,7 +232,7 @@ async fn failures(State(_): State<Ctx>, Query(q): Query<Since>) -> ApiResult<Val
     Ok(Json(json!(launchpad_automation::failures::recent(since))))
 }
 
-// ------------------------------------------------------------------ tools and connections
+// ------------------------------------------------------------------ tools
 
 /// Tools (no token), vault entries by name and kind only, and MCP servers with their last refresh and error.
 async fn tools(State(s): State<Ctx>) -> ApiResult<Value> {
@@ -246,14 +248,6 @@ async fn tools(State(s): State<Ctx>) -> ApiResult<Value> {
 
 fn reqwest_host(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default().to_string()
-}
-
-/// The phone notifications' state.
-async fn connections(State(s): State<Ctx>) -> ApiResult<Value> {
-    let push = launchpad_channels::push::status(&s.app).await.ok();
-    Ok(Json(json!({
-        "phone_push": push.map(|p| json!({"configured": p.configured, "project_id": p.project_id, "phones": p.phones, "last_sent_at": p.last_sent_at, "error": p.last_error.as_deref().map(logs::redact)})),
-    })))
 }
 
 // ------------------------------------------------------------------ health
@@ -333,7 +327,7 @@ async fn health(State(s): State<Ctx>) -> ApiResult<Value> {
         add("proposals", format!("Card “{}” is {:?}", p.title, p.state).to_lowercase(), p.error.clone(), json!({"proposal": p.id, "session": p.session_id}));
     }
 
-    // Quota, harnesses, tools, connections, GitHub.
+    // Quota, harnesses, tools, phone notifications, GitHub.
     let status = app.status.get();
     for (login, q) in &status.quotas {
         if let Some(e) = &q.quota_error { add("quota", format!("Quota of {login} ({}) cannot be read", q.harness), Some(e.clone()), json!({"profiles": q.profiles})); }
@@ -350,7 +344,7 @@ async fn health(State(s): State<Ctx>) -> ApiResult<Value> {
         if let Some(e) = &m.error { add("mcp", format!("MCP server {} failed its last refresh", m.name), Some(logs::redact(e)), json!({"mcp": m.id})); }
     }
     if let Some(e) = launchpad_channels::push::status(app).await.ok().and_then(|p| p.last_error) {
-        add("connections", "Phone notifications failed".into(), Some(logs::redact(&e)), json!({}));
+        add("phone", "Phone notifications failed".into(), Some(logs::redact(&e)), json!({}));
     }
     for (host, l) in app.github.limits.read().await.iter().filter(|(_, l)| l.remaining <= 0 && l.reset_at * 1000 > now) {
         add("github", format!("GitHub rate limit reached ({host})"), Some(format!("resets at {}", l.reset_at)), json!({}));

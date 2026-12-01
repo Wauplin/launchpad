@@ -3,7 +3,7 @@ import type { SenderKind } from "./SenderKind";
 
 /**
  * Who sent a message that is not the owner's, stamped by Home from its own record of the sender (`senders`): another
- * bot or agent (its text arrives under a header naming it, fenced), a routine run or an incoming hook (their own first
+ * bot or agent (its text arrives under a header naming it, fenced), a routine run or an old incoming hook (their own first
  * line says so).
  */
 export type MessageFrom = { kind: SenderKind, 
