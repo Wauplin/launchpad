@@ -12,7 +12,7 @@ import type { ActiveTab } from "./tab";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const SECTIONS: [TodayFilter, string][] = [["answer", "To answer"], ["review", "To review"], ["approve", "To approve"], ["send", "To send"], ["github", "GitHub"], ["fix", "To fix"]];
+const SECTIONS: [TodayFilter, string][] = [["answer", "To answer"], ["review", "To review"], ["approve", "To approve"], ["github", "GitHub"], ["fix", "To fix"]];
 
 /** Opens a github.com page in the panel window's active tab when it shows GitHub (the reading stays in one tab),
  * else in a new tab. */

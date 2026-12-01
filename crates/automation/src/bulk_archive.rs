@@ -12,7 +12,7 @@
 //!
 //! Never: a question or permission request, sleeping, working, failed, stopped, quota paused, waiting to retry, work
 //! not saved on Home, Done less than a minute ago, and anything `task_archive::waits` keeps (the owner took part, a
-//! follow-up, a waiting card or report, Suggestion, Outbox message, Local PR or unfinished worktree). Archiving a thread
+//! follow-up, a waiting card or report, Suggestion, Local PR or unfinished worktree). Archiving a thread
 //! archives its whole conversation, so a conversation goes only when every open thread of it is eligible.
 use std::collections::{BTreeMap, HashSet};
 

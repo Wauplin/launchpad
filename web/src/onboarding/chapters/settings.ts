@@ -34,7 +34,7 @@ export const settings: Chapter = {
     {
       id: "settings.connections", route: "/settings/connections", anchor: "settings.connections",
       title: "Connections",
-      body: "Add Slack, Discord or webhook connections for agents' messages to other people: those wait in Today, under Send. Incoming hooks let CI and scripts message a bot.",
+      body: "Incoming hooks let CI and scripts message a bot.",
     },
     {
       id: "settings.slack", route: "/settings/slack", anchor: "settings.slack",

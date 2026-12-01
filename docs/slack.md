@@ -79,4 +79,4 @@ Slack does not document whether `unfurl_links=false` also stops the preview of a
 - **Home.** Every call goes through Home, which runs at most 4 slackline processes at once; more calls wait their turn. When Home is unreachable (an update, a restart), `launchpad slack` fails and the agent can try again later.
 - **No log.** Launchpad does not record Slack calls or messages yet.
 
-Slack profiles are different from a Slack [connection](connections.md): a connection is an incoming webhook whose messages wait in the Outbox for your click; a profile lets agents act in Slack directly.
+Launchpad has no outgoing Slack webhooks: a Slack profile is how agents read and post in Slack.

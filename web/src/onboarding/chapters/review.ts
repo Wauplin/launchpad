@@ -1,4 +1,4 @@
-// Chapter 4: Changes, line notes, Local PRs, Today's Review and Send filters and agent-written suggestions.
+// Chapter 4: Changes, line notes, Local PRs, Today's Review and GitHub filters and agent-written suggestions.
 
 import type { Chapter } from "../tour/types";
 import { api } from "@/lib/api";
@@ -14,7 +14,7 @@ const NOTES = "Review notes:\n\n- `tests/checkout.spec.ts` line 18: also wait fo
 
 export const review: Chapter = {
   ...meta("review"),
-  learned: ["Changes shows the agent's diff, with viewed markers", "Line notes go back to the agent as one message", "Local PRs stay on Home until Publish or Merge", "Today's Review, Send and GitHub filters collect everything that waits for your click"],
+  learned: ["Changes shows the agent's diff, with viewed markers", "Line notes go back to the agent as one message", "Local PRs stay on Home until Publish or Merge", "Today's Review and GitHub filters collect everything that waits for your click"],
   setup: () => { messages = userMessages(); },
   steps: [
     {
@@ -53,9 +53,9 @@ export const review: Chapter = {
       body: "Agents can write a comment or a review on a GitHub PR. It waits in Today as a suggestion: edit it, then post it with a click, or discard it. Nothing reaches GitHub on its own.",
     },
     {
-      id: "review.send", route: "/?filter=send", anchor: "today.filters",
-      title: "Drafts to send",
-      body: "Messages agents drafted for your Slack, Discord or webhook connections wait under Send; GitHub suggestions wait under GitHub. Edit a draft, then Send it, or Discard it. A send that did not complete is marked uncertain and never sent again. Done keeps what you sent for 30 days.",
+      id: "review.github", route: "/?filter=github", anchor: "today.filters",
+      title: "Waiting for your click",
+      body: "Suggestions wait under GitHub until you post or discard them. A post that did not complete is marked uncertain and never sent again. Done keeps what you posted for 30 days.",
     },
   ],
 };

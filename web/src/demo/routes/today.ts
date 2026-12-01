@@ -14,8 +14,8 @@ import { world } from "../world";
 type Place = { everywhere: true } | { workspace: string | null } | { project: string } | { session: string } | { repo: string };
 type Draft = Omit<TodayItem, "workspaces"> & { place: Place };
 
-const PREFIX: Record<TodayKind, string> = { question: "session", finished: "session", failed: "session", local_pr: "local-pr", proposal: "proposal", outbox: "outbox", suggestion: "suggestion", routine: "routine", runner: "runner", home_update: "home-update", cli_update: "cli-update", channel_ask: "channel", oracle: "oracle" };
-const ORDER: TodayFilter[] = ["answer", "review", "approve", "send", "github", "fix"];
+const PREFIX: Record<TodayKind, string> = { question: "session", finished: "session", failed: "session", local_pr: "local-pr", proposal: "proposal", suggestion: "suggestion", routine: "routine", runner: "runner", home_update: "home-update", cli_update: "cli-update", channel_ask: "channel", oracle: "oracle" };
+const ORDER: TodayFilter[] = ["answer", "review", "approve", "github", "fix"];
 
 function item(kind: TodayKind, filter: TodayFilter, record: string, title: string, place: Place, at: number, more: Partial<Draft> = {}): Draft {
   return { id: `${PREFIX[kind]}:${record}`, kind, filter, title, detail: "", record, session_id: null, action: null, github: null, at, outcome: null, grouped: [], message: null, count: null, place, ...more };
@@ -85,14 +85,6 @@ function drafts(): Draft[] {
     const last = c.history.at(-1);
     if (c.paused || c.bot_paused || !last || (last.outcome !== "failed" && last.outcome !== "interrupted")) continue;
     out.push(item("routine", "fix", c.id, `Routine “${c.title}” ${last.outcome === "failed" ? "failed" : "was interrupted"}`, specPlace(c.spec), last.at, { detail: last.detail ? line(last.detail) : "", session_id: last.session_id }));
-  }
-  for (const m of world.outbox) {
-    const more = { session_id: m.session_id, detail: `${m.connection} · drafted by ${m.author}` };
-    const add = (at: number, extra: Partial<Draft>) => out.push(item("outbox", "send", m.id, m.title?.trim() || line(m.body), m.session_id ? { session: m.session_id } : { everywhere: true }, at, { ...more, ...extra }));
-    if (m.status === "draft") add(m.created_at, { action: "outbox.send" });
-    else if (m.status === "uncertain" || m.status === "sending") add(m.created_at, { detail: `Uncertain: check ${m.connection} before anything else`, action: "outbox.discard" });
-    else if (m.status === "sent") add(m.sent_at ?? m.created_at, { outcome: `Sent to ${m.connection}` });
-    else add(m.created_at, { outcome: "Discarded" });
   }
   const reviewed = new Set<string>();
   for (const s of world.suggestions) {

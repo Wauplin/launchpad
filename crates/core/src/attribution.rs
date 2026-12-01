@@ -1,5 +1,5 @@
 //! The attribution line Launchpad adds to what agents publish: pull request and issue bodies, GitHub comments
-//! and reviews, Local PRs, Suggestions and Outbox messages. One line, in italics, always last:
+//! and reviews, Local PRs and Suggestions. One line, in italics, always last:
 //! `_Written by <name> via [Launchpad](…)_`, naming the harness for a one-time agent or the bot for a bot's
 //! session. Bots find their own past comments by it.
 //!
@@ -242,7 +242,7 @@ pub fn instruction(line: &str) -> String {
     let line = without_origin(line);
     let auto = with_origin(&line, Origin::Automatic);
     format!(
-        "Attribution: Launchpad ends what you publish through it with the line `{line}`: pull request and issue bodies, comments and reviews you post with `gh` or the GitHub API, Local PRs, Suggestions and Outbox messages. On GitHub, Launchpad adds who triggered the publication inside the line: `, posted automatically` when you or another agent publish (also when the owner asked you to), `, posted manually` when the owner clicks Post or Publish. Do not add that line, its ending or another attribution line (such as \"Generated with …\") to them yourself. Bot channel and DM posts (`launchpad channel post`, `launchpad dm`), your replies and everything else you write inside Launchpad itself (proposals, reports, the knowledge base, bot memory) never get an attribution line. When you publish text outside Launchpad yourself, end it with `{auto}` after a blank line.\n"
+        "Attribution: Launchpad ends what you publish through it with the line `{line}`: pull request and issue bodies, comments and reviews you post with `gh` or the GitHub API, Local PRs and Suggestions. On GitHub, Launchpad adds who triggered the publication inside the line: `, posted automatically` when you or another agent publish (also when the owner asked you to), `, posted manually` when the owner clicks Post or Publish. Do not add that line, its ending or another attribution line (such as \"Generated with …\") to them yourself. Bot channel and DM posts (`launchpad channel post`, `launchpad dm`), your replies and everything else you write inside Launchpad itself (proposals, reports, the knowledge base, bot memory) never get an attribution line. When you publish text outside Launchpad yourself, end it with `{auto}` after a blank line.\n"
     )
 }
 

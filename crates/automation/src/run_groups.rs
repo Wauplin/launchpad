@@ -2,7 +2,7 @@
 //! started (another bot's thread of its conversation, a channel or DM thread a post of the run woke, and so on,
 //! transitively, `MessageFrom.run`). A routine with `auto_archive` archives the whole group once every thread of it is
 //! Done and settled with nothing waiting (`group_waits`); anything failed, asking, sleeping, working, queued or
-//! waiting for the owner (a card, a Suggestion, an Outbox message, a Local PR, a merge) keeps the whole group.
+//! waiting for the owner (a card, a Suggestion, a Local PR, a merge) keeps the whole group.
 //! Threads that join after the run was archived go on their own once they settle (`crons::auto_archive`). Each
 //! thread's session is claimed once (`task_archive::claim`), so Bring back is never undone.
 

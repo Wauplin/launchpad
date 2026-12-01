@@ -32,7 +32,6 @@ import dev.launchpad.android.Graph
 import dev.launchpad.android.data.plural
 import dev.launchpad.android.data.runnersRowState
 import dev.launchpad.android.gen.Checklist
-import dev.launchpad.android.gen.Connection
 import dev.launchpad.android.gen.Hook
 import dev.launchpad.android.gen.Preset
 import dev.launchpad.android.gen.Profile
@@ -61,8 +60,6 @@ data class ProfilesPart(val profiles: List<Profile> = emptyList())
 data class ConnectionsOverview(
     val here: Boolean = false,
     val origin: String = "",
-    val names: List<String> = emptyList(),
-    val connections: List<Connection> = emptyList(),
     val hooks: List<Hook> = emptyList(),
 )
 

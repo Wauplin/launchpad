@@ -21,7 +21,7 @@ export const SETTINGS_NAV: { group: string; items: NavEntry[] }[] = [
     { to: "/settings/github", label: "GitHub", icon: "pr", keywords: "account login sign in gh git identity commit author name email" },
     { to: "/settings/slack", label: "Slack", icon: "send", keywords: "slack profiles token xoxp xoxb bot user app slackline read write messages" },
     { to: "/settings/tools", label: "Tools", icon: "sliders", keywords: "tools vault tokens secrets credentials api key mcp servers proxy leases launchpad cli access admin" },
-    { to: "/settings/connections", label: "Connections", icon: "send", keywords: "webhook outbox hooks messages notifications notify alerts" },
+    { to: "/settings/connections", label: "Connections", icon: "send", keywords: "incoming hooks webhook ci scripts" },
   ] },
   { group: "Machines", items: [
     { to: "/settings/runners", label: "Home and runners", icon: "window", keywords: "runner home burst vm jail update connect approve jobs machines computer exit routes egress allow list organization tailscale proxy" },

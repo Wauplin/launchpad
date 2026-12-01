@@ -1,14 +1,12 @@
-//! Connections on Home (`launchpad_channels::{connections, hooks}`): outgoing webhooks, the Outbox and incoming
-//! hooks. Runners forward `/api/connections` and `/api/outbox` to Home.
+//! Incoming hooks on Home (`launchpad_channels::hooks`). Runners forward `/api/connections` to Home.
 //! `POST /hooks/<id>` skips the browser sign-in: it authenticates with the hook's own secret.
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use launchpad_channels::connections::{self, Connection, Draft, DraftResult, Edit, NewConnection, OutboxMessage};
 use launchpad_channels::hooks::{self, CreatedHook, NewHook};
 use serde_json::{Value, json};
 
@@ -17,21 +15,26 @@ use crate::error::{ApiError, ApiResult};
 
 pub fn router() -> Router<Ctx> {
     Router::new()
-        .route("/api/connections", get(overview).post(add))
-        .route("/api/connections/send", post(send_draft))
-        .route("/api/connections/names", get(names))
-        .route("/api/connections/{id}", delete(remove))
+        .route("/api/connections", get(overview))
         .route("/api/connections/hooks", post(hook_create))
         .route("/api/connections/hooks/{id}", delete(hook_delete))
         .route("/api/bots/{id}/queued", get(queued))
         .route("/api/bots/{id}/queued/{n}", delete(queued_cancel))
-        .route("/api/outbox", get(outbox))
-        .route("/api/outbox/{id}", patch(edit))
-        .route("/api/outbox/{id}/send", post(send))
-        .route("/api/outbox/{id}/discard", post(discard))
-        .route("/api/outbox/{id}/mark-sent", post(mark_sent))
         .route("/api/context/hops", get(hops))
         .route("/hooks/{id}", post(receive).layer(DefaultBodyLimit::max(1 << 20)))
+}
+
+/// Home's address in hook URLs: the configured public origin, the Space's host, or the local port.
+fn home_origin(app: &launchpad_core::App) -> String {
+    if let Ok(Some(o)) = app.config.get().server.origin() {
+        return o;
+    }
+    if let Ok(h) = std::env::var("SPACE_HOST")
+        && !h.trim().is_empty()
+    {
+        return format!("https://{}", h.trim());
+    }
+    app.paths.base_url()
 }
 
 fn bad(e: anyhow::Error) -> ApiError {
@@ -43,31 +46,10 @@ async fn overview(State(s): State<Ctx>) -> ApiResult<Value> {
     let here = launchpad_core::vault::here(app);
     Ok(Json(json!({
         "here": here,
-        "origin": connections::home_origin(app),
-        "names": connections::names(app).await,
-        "connections": if here { connections::list(app).await? } else { vec![] },
+        "origin": home_origin(app),
         "hooks": if here { hooks::list(app).await? } else { vec![] },
     })))
 }
-/// The connection names agents can use, without the connections: what a runner reads (`home_client`'s runner list).
-async fn names(State(s): State<Ctx>) -> ApiResult<Value> {
-    Ok(Json(json!({"names": connections::names(&s.app).await})))
-}
-async fn add(State(s): State<Ctx>, Json(n): Json<NewConnection>) -> ApiResult<Connection> {
-    Ok(Json(connections::add(&s.app, n).await.map_err(bad)?))
-}
-async fn remove(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<Value> {
-    connections::delete(&s.app, &id).await.map_err(bad)?;
-    Ok(Json(json!({"ok": true})))
-}
-/// An agent's `launchpad send`: Home takes the session from its own record of the CLI token, never from the body.
-async fn send_draft(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>, Json(mut d): Json<Draft>) -> ApiResult<DraftResult> {
-    if let Some(a) = agent {
-        d.session_id = Some(a.0.0);
-    }
-    Ok(Json(connections::draft(&s.app, d).await.map_err(bad)?))
-}
-
 async fn hook_create(State(s): State<Ctx>, Json(n): Json<NewHook>) -> ApiResult<CreatedHook> {
     Ok(Json(hooks::create(&s.app, n).await.map_err(bad)?))
 }
@@ -83,22 +65,6 @@ async fn queued(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<Vec<h
 async fn queued_cancel(State(s): State<Ctx>, Path((id, n)): Path<(String, i64)>) -> ApiResult<Value> {
     hooks::cancel(&s.app, &id, n).await.map_err(bad)?;
     Ok(Json(json!({"ok": true})))
-}
-
-async fn outbox(State(s): State<Ctx>) -> ApiResult<Vec<OutboxMessage>> {
-    Ok(Json(connections::outbox(&s.app).await?))
-}
-async fn edit(State(s): State<Ctx>, Path(id): Path<String>, Json(e): Json<Edit>) -> ApiResult<OutboxMessage> {
-    Ok(Json(connections::edit(&s.app, &id, e).await.map_err(bad)?))
-}
-async fn send(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<OutboxMessage> {
-    Ok(Json(connections::send(&s.app, &id).await.map_err(bad)?))
-}
-async fn discard(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<OutboxMessage> {
-    Ok(Json(connections::discard(&s.app, &id).await.map_err(bad)?))
-}
-async fn mark_sent(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<OutboxMessage> {
-    Ok(Json(connections::mark_sent(&s.app, &id).await.map_err(bad)?))
 }
 
 /// `launchpad hops`: the hop count an agent sends with `X-Launchpad-Hops` when it calls an incoming hook, one after the

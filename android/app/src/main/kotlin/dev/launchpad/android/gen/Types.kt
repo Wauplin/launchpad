@@ -548,17 +548,6 @@ data class Config(
 )
 
 @Serializable
-data class Connection(
-    val id: String = "",
-    val name: String = "",
-    val kind: ConnectionKind = "",
-    val host: String = "",
-    val created_at: Double = 0.0,
-)
-
-typealias ConnectionKind = String
-
-@Serializable
 data class ContextProject(
     val project_id: String = "",
     val branch: String? = null,
@@ -2258,24 +2247,6 @@ data class OracleUser(
     val fire: GateFire? = null,
     val paused: Boolean = false,
 )
-
-@Serializable
-data class OutboxMessage(
-    val id: String = "",
-    val connection_id: String = "",
-    val connection: String = "",
-    val kind: ConnectionKind = "",
-    val title: String? = null,
-    val body: String = "",
-    val session_id: String? = null,
-    val author: String = "",
-    val created_at: Double = 0.0,
-    val status: OutboxStatus = "",
-    val sent_at: Double? = null,
-    val error: String? = null,
-)
-
-typealias OutboxStatus = String
 
 @Serializable
 data class PathHit(

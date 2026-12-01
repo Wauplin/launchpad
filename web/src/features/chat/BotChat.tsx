@@ -90,8 +90,8 @@ type Reply = { kind: "ask"; request_id: string; count: number; permission: boole
 /** Lets a question report's Reply (in a row) aim the message box at it. */
 const ReplyContext = createContext<(p: Proposal) => void>(() => {});
 
-/** Today kinds that are a ready click in a bot's chat: Send, Post, Review & publish. */
-const READY = new Set<TodayItem["kind"]>(["outbox", "suggestion", "local_pr"]);
+/** Today kinds that are a ready click in a bot's chat: Post, Review & publish. */
+const READY = new Set<TodayItem["kind"]>(["suggestion", "local_pr"]);
 
 
 // Display rows per log object: a session whose events did not change keeps its rows.
@@ -575,9 +575,9 @@ function ProposalRow({ p }: { p: Proposal }) {
   return <ProposalLine p={p} onReply={onReply} />;
 }
 
-/** A ready click the turn prepared (an Outbox message, a Suggestion, a Local PR) as one line, like a proposal: its
- * title and what it is, Review and ⋯. Review shows the full card in place (a Local PR opens its page), where Send or
- * Post runs with its confirmation. */
+/** A ready click the turn prepared (a Suggestion, a Local PR) as one line, like a proposal: its
+ * title and what it is, Review and ⋯. Review shows the full card in place (a Local PR opens its page), where Post or
+ * Publish runs with its confirmation. */
 function ReadyLine({ item, suggestion }: { item: TodayItem; suggestion: Suggestion | undefined }) {
   const [open, setOpen] = useState(false);
   const phone = usePhone();

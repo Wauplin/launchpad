@@ -131,7 +131,7 @@ fn note(item: &Item, kind: &str, channel: &str) -> PhoneNotification {
     }
 }
 
-/// What a waiting item of Today is on the phone; None: it does not notify (Local PRs, the Outbox, suggestions,
+/// What a waiting item of Today is on the phone; None: it does not notify (Local PRs, suggestions,
 /// runners, updates and oracles wait in Today only).
 fn of_item(app: &App, item: &Item) -> Option<PhoneNotification> {
     Some(match item.kind {
@@ -160,7 +160,7 @@ fn of_item(app: &App, item: &Item) -> Option<PhoneNotification> {
 
 /// Home: the notifications the phone should show now (`GET /api/phone/notifications`).
 pub async fn notifications(app: &App) -> Result<PhoneNotifications> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     let today = launchpad_core::today::latest(app).await?;
     let mut items: Vec<PhoneNotification> = today.items.iter().filter_map(|i| of_item(app, i)).collect();
     let mut st = state();
@@ -274,7 +274,7 @@ pub fn session_event(app: &App, s: &Session, event: &'static str) {
 
 /// Home: records a session event (`POST /api/phone/notify` for a runner's) and looks at the list again.
 pub async fn record_event(app: &App, session_id: &str, event: &str) -> Result<()> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     if let Some((kind, channel, text)) = event_note(event) {
         let s = app.sessions.get(session_id).context("session not found")?;
         let workspace_id = launchpad_core::kb::workspace_of_session(app, session_id).await;
@@ -341,7 +341,7 @@ async fn tokens(app: &App) -> Result<Vec<(String, String)>> {
 }
 
 pub async fn status(app: &App) -> Result<PushStatus> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     let key = key(app).await;
     let phones = tokens(app).await?.len() as u32;
     let st = state();
@@ -357,7 +357,7 @@ pub async fn status(app: &App) -> Result<PushStatus> {
 
 /// Saves the Firebase service-account key (the JSON file of Firebase → Project settings → Service accounts).
 pub async fn set_key(app: &App, text: &str) -> Result<PushStatus> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     let account: ServiceAccount = serde_json::from_str(text.trim()).context("paste the whole service-account JSON file (project_id, client_email, private_key)")?;
     ensure!(!account.project_id.is_empty() && !account.client_email.is_empty(), "the key has no project_id or client_email");
     signing_key(&account)?;
@@ -378,7 +378,7 @@ pub async fn remove_key(app: &App) -> Result<PushStatus> {
 
 /// Settings → Devices → Send a test wake-up: the phones answer with a "Test" notification of their own.
 pub async fn test(app: &App) -> Result<u32> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     ensure!(key(app).await.is_some(), "save the Firebase service-account key first");
     ensure!(!tokens(app).await?.is_empty(), "no phone registered for notifications yet: sign in on the phone and allow notifications");
     let seq = state().seq;

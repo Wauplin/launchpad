@@ -58,7 +58,7 @@ import type { LaunchpadAccess } from "@/gen/LaunchpadAccess";
 const CLI_ACCESS: { id: LaunchpadAccess; label: string; detail: string }[] = [
   { id: "read", label: "Read", detail: "reads Launchpad state: folders, agents, schedules, quotas" },
   { id: "propose", label: "Propose", detail: "reads, and writes proposals that wait for your click" },
-  { id: "admin", label: "Admin", detail: "also changes Launchpad itself: bots, routines, schedules, workspaces, launches and messages; never GitHub, the Outbox, credentials, the machine or paid usage" },
+  { id: "admin", label: "Admin", detail: "also changes Launchpad itself: bots, routines, schedules, workspaces, launches and messages; never GitHub, credentials, the machine or paid usage" },
 ];
 import { useScope } from "@/lib/workspace";
 import { PhoneBar } from "@/mobile/PhoneHeader";

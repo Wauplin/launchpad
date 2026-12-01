@@ -18,7 +18,7 @@ pub fn instruction(r: &RoutineLaunch) -> String {
     if !r.context.trim().is_empty() {
         out.push_str(&format!(" What started it:\n\n{}\n", r.context.trim_end()));
     }
-    out.push_str("\nPrepare work for the owner's review (branches, Local PRs, suggestions, drafts in the Outbox) unless these instructions explicitly ask you to publish. When you finish, write a short report for the owner. If there is nothing worth reporting, reply with exactly `no_update` and nothing else: Launchpad then stays silent.");
+    out.push_str("\nPrepare work for the owner's review (branches, Local PRs, suggestions) unless these instructions explicitly ask you to publish. When you finish, write a short report for the owner. If there is nothing worth reporting, reply with exactly `no_update` and nothing else: Launchpad then stays silent.");
     out
 }
 

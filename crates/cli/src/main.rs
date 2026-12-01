@@ -190,18 +190,6 @@ enum Command {
         #[command(subcommand)]
         command: Ci,
     },
-    /// Send a message through one of the owner's connections (Slack, Discord, webhooks): it waits in the owner's
-    /// Outbox until they click Send.
-    Send {
-        /// The connection name (Settings → Connections).
-        connection: String,
-        #[arg(long)]
-        body_file: std::path::PathBuf,
-        #[arg(long)]
-        title: Option<String>,
-        #[arg(long)]
-        session_id: Option<String>,
-    },
     /// Task worktrees managed by Launchpad (for agents).
     Work {
         #[command(subcommand)]
@@ -1622,13 +1610,6 @@ async fn run() -> Result<()> {
         Command::Ci { command: Ci::Approve { repo, number, head, session_id } } => {
             let value = Client::new(&paths)?.json("POST", "/api/ci/approve", Some(serde_json::json!({"repo": repo, "number": number, "head": head, "session_id": session_id}))).await?;
             println!("{value}");
-            Ok(())
-        }
-        Command::Send { connection, body_file, title, session_id } => {
-            let body = std::fs::read_to_string(&body_file).with_context(|| format!("read {}", body_file.display()))?;
-            let session_id = session_id.or_else(|| std::env::var("LAUNCHPAD_SESSION_ID").ok()).context("pass --session-id <your session id>")?;
-            let result = Client::new(&paths)?.json("POST", "/api/connections/send", Some(serde_json::json!({"connection": connection, "body": body, "title": title, "session_id": session_id}))).await?;
-            println!("{}", result["message"].as_str().unwrap_or("Done."));
             Ok(())
         }
         Command::Pr { command } => pr_command(&paths, command).await,

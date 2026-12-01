@@ -17,7 +17,6 @@ import { AskCard } from "@/features/agents/AskCard";
 import { buildRows } from "@/features/agents/rows";
 import { SessionStatus } from "@/features/agents/SessionBits";
 import { useSessionWorktrees, worktreeSession } from "@/features/agents/Worktrees";
-import { MessageCard, useOutboxMessages } from "@/features/outbox/MessageCard";
 import { ProposalCard } from "@/features/proposals/ProposalCard";
 import { SuggestionCard } from "@/features/suggestions/Suggestions";
 import { UpdateHomeButton, useHomeUpdate } from "@/features/settings/HomeUpdate";
@@ -35,7 +34,7 @@ import type { OracleTestAnswer } from "@/gen/OracleTestAnswer";
 import { OracleFailure, brokenItem, resultLine } from "@/features/schedules/OracleFailure";
 
 export const ICON: Record<TodayItem["kind"], IconName> = {
-  question: "alert", finished: "check", failed: "xcircle", local_pr: "pr-local", proposal: "spark", outbox: "send", suggestion: "comment", routine: "refresh", runner: "window", home_update: "download", cli_update: "download", channel_ask: "comment", oracle: "xcircle",
+  question: "alert", finished: "check", failed: "xcircle", local_pr: "pr-local", proposal: "spark", suggestion: "comment", routine: "refresh", runner: "window", home_update: "download", cli_update: "download", channel_ask: "comment", oracle: "xcircle",
 };
 
 
@@ -220,12 +219,6 @@ function ProposalItem({ item, p }: { item: TodayItem; p: Proposal | undefined })
   return <ProposalCard p={p} />;
 }
 
-function OutboxItem({ item }: { item: TodayItem }) {
-  const m = useOutboxMessages().data?.find((x) => x.id === item.record);
-  if (!m) return <Card item={item}><Loading what="the message" /></Card>;
-  return <MessageCard m={m} />;
-}
-
 function SuggestionItem({ item, s }: { item: TodayItem; s: Suggestion | undefined }) {
   if (!s || s.target.kind !== "git_hub") return <Card item={item}><Loading what="the suggestion" /></Card>;
   const t = s.target;
@@ -307,7 +300,6 @@ export const ItemCard = memo(function ItemCard({ item, proposal, suggestion }: {
     case "failed": return <FailedCard item={item} />;
     case "local_pr": return <LocalPrCard item={item} />;
     case "proposal": return <ProposalItem item={item} p={proposal} />;
-    case "outbox": return <OutboxItem item={item} />;
     case "suggestion": return <SuggestionItem item={item} s={suggestion} />;
     case "routine": return <RoutineCard item={item} />;
     case "runner": return <RunnerCard item={item} />;

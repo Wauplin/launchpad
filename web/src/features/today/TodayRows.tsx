@@ -24,7 +24,6 @@ import { AskCard } from "@/features/agents/AskCard";
 import { ChannelComposer } from "@/features/channels/ChannelComposer";
 import { MessageBox } from "@/features/agents/MessageBox";
 import { useSessionWorktrees } from "@/features/agents/Worktrees";
-import { MessageCard, useOutboxMessages } from "@/features/outbox/MessageCard";
 import { ProposalCard, proposalIcon, runProposalAction, START } from "@/features/proposals/ProposalCard";
 import { SuggestionCard } from "@/features/suggestions/Suggestions";
 import { launchThread } from "@/lib/bots";
@@ -48,7 +47,6 @@ export const LOOK: Record<TodayItem["kind"], { icon: IconName; color: string; na
   failed: { icon: "xcircle", color: "text-gh-closed", name: "Failed or interrupted agent" },
   local_pr: { icon: "pr-local", color: "text-teal", name: "Local PR to publish" },
   proposal: { icon: "spark", color: "text-work", name: "Proposal" },
-  outbox: { icon: "send", color: "text-work", name: "Message to send" },
   suggestion: { icon: "comment", color: "text-teal", name: "Suggestion to post on GitHub" },
   routine: { icon: "refresh", color: "text-gh-closed", name: "Routine whose last run failed" },
   runner: { icon: "window", color: "text-attn", name: "Runner to update" },
@@ -328,11 +326,6 @@ function ProposalRow({ p: proposal, ...p }: RowProps & { p: Proposal | undefined
     details={<ProposalCard p={proposal} />} card />;
 }
 
-function OutboxRow(p: RowProps) {
-  const m = useOutboxMessages().data?.find((x) => x.id === p.item.record);
-  return <Row {...p} main={<Expand {...p}>Review</Expand>} details={m ? <MessageCard m={m} /> : <Loading what="the message" />} card />;
-}
-
 function SuggestionRow({ s, ...p }: RowProps & { s: Suggestion | undefined }) {
   const url = s ? suggestionItemUrl(s) : null;
   return <Row {...p}
@@ -422,7 +415,6 @@ export const ItemRow = memo(function ItemRow({ proposal, suggestion, ...p }: Row
     case "failed": return <FailedRow {...p} />;
     case "local_pr": return <LocalPrRow {...p} />;
     case "proposal": return <ProposalRow {...p} p={proposal} />;
-    case "outbox": return <OutboxRow {...p} />;
     case "suggestion": return <SuggestionRow {...p} s={suggestion} />;
     case "routine": return <RoutineRow {...p} />;
     case "runner": return <RunnerRow {...p} />;

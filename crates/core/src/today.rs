@@ -6,8 +6,8 @@
 //!
 //! One card per session: the Local PRs of an agent that needs you go inside its card (`Item::grouped`).
 //!
-//! The same predicates as before decide membership: `Session::needs_you()` for agents, waiting proposals, Outbox
-//! drafts and unposted suggestions. Handled items of the last 30 days form the Done list.
+//! The same predicates as before decide membership: `Session::needs_you()` for agents, waiting proposals, bot
+//! channel asks and unposted suggestions. Handled items of the last 30 days form the Done list.
 use std::time::Duration;
 
 use anyhow::Result;
@@ -29,8 +29,6 @@ pub enum Filter {
     Review,
     /// Proposal cards.
     Approve,
-    /// Outbox drafts for other people.
-    Send,
     /// Suggestions to post.
     Github,
     /// Failed routines, failing oracles, outdated runners, Home updates and agent CLI updates that did not install.
@@ -46,7 +44,6 @@ pub enum Kind {
     Failed,
     LocalPr,
     Proposal,
-    Outbox,
     Suggestion,
     Routine,
     Runner,
@@ -68,8 +65,7 @@ pub enum Kind {
 /// is not listed. Only what Launchpad shares between workspaces shows in every one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Place {
-    /// Every workspace: what is shared (a runner, a tool or preset proposal without a workspace, an Outbox message
-    /// without a session).
+    /// Every workspace: what is shared (a runner, a tool or preset proposal without a workspace).
     #[default]
     Everywhere,
     /// None: not listed.
@@ -95,7 +91,7 @@ impl Place {
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq)]
 #[ts(rename = "TodayItem")]
 pub struct Item {
-    /// Stable: `<kind>:<record id>`, such as `session:<id>` or `outbox:<id>`.
+    /// Stable: `<kind>:<record id>`, such as `session:<id>` or `proposal:<id>`.
     pub id: String,
     pub kind: Kind,
     pub filter: Filter,
@@ -104,7 +100,7 @@ pub struct Item {
     pub detail: String,
     /// The workspaces whose Today lists it; empty: every workspace.
     pub workspaces: Vec<String>,
-    /// The record it is about: a session, proposal, Outbox message, suggestion, Local PR, routine or runner ID.
+    /// The record it is about: a session, proposal, suggestion, Local PR, routine or runner ID.
     pub record: String,
     /// The session that asked, finished, wrote or drafted it.
     pub session_id: Option<String>,
@@ -139,7 +135,6 @@ impl Item {
             Kind::Question | Kind::Finished | Kind::Failed => "session",
             Kind::LocalPr => "local-pr",
             Kind::Proposal => "proposal",
-            Kind::Outbox => "outbox",
             Kind::Suggestion => "suggestion",
             Kind::Routine => "routine",
             Kind::Runner => "runner",
@@ -426,7 +421,7 @@ pub async fn latest(app: &App) -> Result<std::sync::Arc<Today>> {
 }
 
 /// Bus topics whose changes can change the list.
-const TOPICS: &[&str] = &["sessions", "predrafts", "runners", "projects", "workspaces", "proposals", "outbox", "suggestions", "crons", "home_update", "cli_updates", "channels", "bots", "oracles"];
+const TOPICS: &[&str] = &["sessions", "predrafts", "runners", "projects", "workspaces", "proposals", "suggestions", "crons", "home_update", "cli_updates", "channels", "bots", "oracles"];
 
 /// What windows show of a waiting item: when it changes, they refetch.
 type ItemKey = (String, Vec<String>, Option<String>, String, String, Vec<String>);

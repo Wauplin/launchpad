@@ -197,7 +197,7 @@ pub enum LaunchpadAccess {
     #[default]
     Propose,
     /// Propose, and change Launchpad itself through its API: bots, routines, schedules, workspaces, folders,
-    /// presets, the tool registry, launches and messages. Never GitHub, the Outbox, credentials, devices,
+    /// presets, the tool registry, launches and messages. Never GitHub, credentials, devices,
     /// terminals, hosts, paid usage or the machine (`agent_auth::admin_allows`).
     Admin,
 }

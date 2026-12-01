@@ -248,12 +248,10 @@ fn reqwest_host(url: &str) -> String {
     url.split("://").nth(1).unwrap_or(url).split(['/', '?']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default().to_string()
 }
 
-/// Connections by name, kind and host (no URL), and the phone notifications' state.
+/// The phone notifications' state.
 async fn connections(State(s): State<Ctx>) -> ApiResult<Value> {
-    let list = launchpad_channels::connections::list(&s.app).await.unwrap_or_default();
     let push = launchpad_channels::push::status(&s.app).await.ok();
     Ok(Json(json!({
-        "connections": list.iter().map(|c| json!({"id": c.id, "name": c.name, "kind": c.kind, "host": c.host})).collect::<Vec<_>>(),
         "phone_push": push.map(|p| json!({"configured": p.configured, "project_id": p.project_id, "phones": p.phones, "last_sent_at": p.last_sent_at, "error": p.last_error.as_deref().map(logs::redact)})),
     })))
 }

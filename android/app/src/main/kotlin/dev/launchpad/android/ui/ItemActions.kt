@@ -48,7 +48,7 @@ private fun label(action: String, fallback: String) = Actions.get(action)?.label
 /**
  * The buttons of a Today item, acted on in place (design.md "Now", D-SHADE): a question's options and Reply, Start
  * and Dismiss of a card, Reply to a report or a channel that asks, Seen of a finished or failed agent, and Open.
- * Every button runs an action of the action list. A Local PR opens its page; an Outbox message or a Suggestion shows
+ * Every button runs an action of the action list. A Local PR opens its page; a Suggestion shows
  * its card here, with the owner's taps (ReviewCards.kt).
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,7 +64,6 @@ fun ItemActions(item: TodayItem, sessions: List<Session>) {
     if (item.kind == "question" && session != null) LaunchedEffect(item.id, item.at) { question = openQuestion(session) }
     val last = sends.lastOrNull()
 
-    if (item.kind == "outbox") { OutboxItem(item.record); return }
     if (item.kind == "suggestion") { SuggestionItem(item.record); return }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

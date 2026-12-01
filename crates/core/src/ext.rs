@@ -68,16 +68,15 @@ pub trait Extensions: Send + Sync {
     async fn selection_lines(&self, _app: &App, _selection: &crate::model::DiffSelection) -> Option<String> {
         None
     }
-    /// The Today items of the crates above the core (proposals, Outbox drafts, suggestions, failed
+    /// The Today items of the crates above the core (proposals, bot channel asks, suggestions, failed
     /// routines), waiting and handled (`today::Item::handled`).
     async fn today(&self, _app: &App) -> Vec<crate::today::Item> {
         vec![]
     }
-    /// Home: what an agent left for the owner in the crates above the core (Suggestions not posted, Outbox messages
-    /// not sent or uncertain), in words; None when nothing waits. An automatic archive (`task_archive`) needs
+    /// Home: what an agent left for the owner in the crates above the core (Suggestions not posted), in words; None when nothing waits. An automatic archive (`task_archive`) needs
     /// `Ok(None)`: an error, or no crates installed, keeps the session.
     async fn waiting_on_owner(&self, _app: &App, _session_id: &str) -> Result<Option<String>> {
-        anyhow::bail!("Suggestions and the Outbox are not available here")
+        anyhow::bail!("Suggestions are not available here")
     }
     /// Home: a GET of Home's own API (`path` with its query) as a read-level principal of workspace `ws`, in process
     /// (an oracle's `tools.launchpad`): the same routes and checks as a read-level session of that workspace

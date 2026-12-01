@@ -44,24 +44,24 @@ import kotlinx.coroutines.launch
 
 /** Today's filters, in Home's order (web/src/features/today/data.ts `FILTERS`). */
 val TODAY_FILTERS = listOf(
-    "answer" to "Answer", "review" to "Review", "approve" to "Approve", "send" to "Send", "github" to "GitHub", "fix" to "Fix",
+    "answer" to "Answer", "review" to "Review", "approve" to "Approve", "github" to "GitHub", "fix" to "Fix",
 )
 
 /** A short name of a Today item's kind, for its meta line. */
 val KIND_LABEL = mapOf(
-    "question" to "Question", "finished" to "Finished", "failed" to "Failed", "local_pr" to "Local PR", "proposal" to "Proposal", "outbox" to "Outbox",
+    "question" to "Question", "finished" to "Finished", "failed" to "Failed", "local_pr" to "Local PR", "proposal" to "Proposal",
     "suggestion" to "Suggestion", "routine" to "Routine", "runner" to "Runner", "home_update" to "Home update", "cli_update" to "Agent CLI update",
     "channel_ask" to "Asks you", "oracle" to "Oracle", "review_request" to "Review request",
 )
 
 private val KIND_ICON = mapOf(
-    "question" to "comment", "finished" to "okcircle", "failed" to "xcircle", "local_pr" to "pr-local", "proposal" to "spark", "outbox" to "mail",
+    "question" to "comment", "finished" to "okcircle", "failed" to "xcircle", "local_pr" to "pr-local", "proposal" to "spark",
     "suggestion" to "pr", "routine" to "clock", "runner" to "term", "home_update" to "download", "cli_update" to "download", "channel_ask" to "comment", "oracle" to "eye",
 )
 
 private val EMPTY = mapOf(
     "all" to "Nothing waits for you.", "done" to "Nothing handled in the last 30 days.", "answer" to "No question waits.", "review" to "Nothing to review.",
-    "approve" to "No card to approve.", "send" to "No message to send.", "github" to "Nothing to post on GitHub.", "fix" to "Nothing to fix.",
+    "approve" to "No card to approve.", "github" to "Nothing to post on GitHub.", "fix" to "Nothing to fix.",
 )
 
 /**
@@ -178,8 +178,8 @@ private fun TodayRow(item: TodayItem, open: Boolean, sessions: List<dev.launchpa
             }
         }
         if (open) Column(Modifier.fillMaxWidth().padding(start = 40.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // An Outbox message or a Suggestion shows its whole card instead (ItemActions).
-            if (item.detail.isNotBlank() && item.kind != "outbox" && item.kind != "suggestion") Markdown(item.detail)
+            // A Suggestion shows its whole card instead (ItemActions).
+            if (item.detail.isNotBlank() && item.kind != "suggestion") Markdown(item.detail)
             for (g in item.grouped) Text("· ${g.title}", fontSize = Type.small, color = c.ink2)
             ItemActions(item, sessions)
         }

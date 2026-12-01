@@ -47,7 +47,6 @@ import dev.launchpad.android.data.reviewersText
 import dev.launchpad.android.data.suggestionItemUrl
 import dev.launchpad.android.data.targetOf
 import dev.launchpad.android.gen.LineComment
-import dev.launchpad.android.gen.OutboxMessage
 import dev.launchpad.android.gen.Suggestion
 import dev.launchpad.android.net.HomeException
 import kotlinx.coroutines.launch
@@ -58,10 +57,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.net.URLEncoder
 
-// The cards of Today that need reading before an owner click (web/src/features/outbox/MessageCard.tsx,
-// web/src/features/suggestions/Suggestions.tsx), and the helpers of every owner write on the review pages.
+// The cards of Today that need reading before an owner click (web/src/features/suggestions/Suggestions.tsx), and
+// the helpers of every owner write on the review pages.
 
 /**
  * Runs one owner write: null when it ran, else what to show. An uncertain answer is never repeated: the owner checks
@@ -113,95 +111,6 @@ fun AttnLine(text: String) {
 @Composable
 fun StateChip(text: String, color: androidx.compose.ui.graphics.Color) {
     Text(text, Modifier.border(1.dp, color, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp), fontSize = Type.tiny, color = color, fontWeight = FontWeight.SemiBold, maxLines = 1)
-}
-
-private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-
-// ------------------------------------------------------------------------------------------------ Outbox
-
-private val CONNECTION_KIND = mapOf("slack" to "Slack", "discord" to "Discord", "generic" to "Webhook")
-
-/** Today's outbox row, opened: its message's card (found by `record` in `/api/outbox`). */
-@Composable
-fun OutboxItem(record: String) {
-    val read = rememberRead("outbox", "/api/outbox", ListSerializer(OutboxMessage.serializer()), "outbox")
-    val m = read.value?.firstOrNull { it.id == record }
-    when {
-        m != null -> OutboxCard(m, read.reload)
-        read.value == null && read.error != null -> ErrorLine("Could not load the message: ${read.error}")
-        read.value != null && !read.stale -> Muted("This message is no longer in the Outbox.")
-        else -> Muted("Loading the message…")
-    }
-}
-
-/**
- * An Outbox message (MessageCard.tsx): drafts are editable; Send, It arrived and Discard are the owner's taps with the
- * web's confirmations. A send that did not complete shows Uncertain and is never sent again.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun OutboxCard(m: OutboxMessage, reload: () -> Unit) {
-    val c = LocalLp.current
-    var body by remember(m.id, m.body) { mutableStateOf(m.body) }
-    var title by remember(m.id, m.title) { mutableStateOf(m.title ?: "") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember(m.id) { mutableStateOf<String?>(null) }
-    var confirm by remember { mutableStateOf<Confirm?>(null) }
-    val draft = m.status == "draft"
-    val edited = body != m.body || title != (m.title ?: "")
-    val uncertain = m.status == "uncertain" || m.status == "sending"
-    val save: suspend () -> Unit = {
-        if (edited) Graph.home.write("PATCH", "/api/outbox/${enc(m.id)}", buildJsonObject { put("body", body); if (title.isNotBlank()) put("title", title.trim()) else put("title", JsonNull) })
-    }
-    fun run(what: String, done: String?, block: suspend () -> Unit) {
-        busy = true; error = null
-        Graph.scope.launch {
-            error = ownerWrite(what, block)
-            if (error == null && done != null) Graph.toast(done)
-            busy = false
-            reload()
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().background(c.paper, RoundedCornerShape(10.dp)).border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            LpIcon("send", size = 12.dp)
-            Text(m.connection, fontSize = Type.small, fontWeight = FontWeight.SemiBold, color = c.ink2)
-            Text("${CONNECTION_KIND[m.kind] ?: m.kind} · drafted by ${m.author} ${ago(m.created_at)}", fontSize = Type.small, color = c.ink3)
-            if (m.status == "sent") StateChip("Sent" + (m.sent_at?.let { " ${ago(it)}" } ?: ""), c.ok)
-            if (uncertain) StateChip(if (m.status == "sending") "Sending" else "Uncertain", c.attn)
-            if (m.status == "discarded") StateChip("Discarded", c.ink3)
-        }
-        if (draft) {
-            if (m.title != null || title.isNotEmpty()) OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), enabled = !busy, label = { Text("Title") }, placeholder = { Text("Title (optional)") }, singleLine = true)
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp), enabled = !busy, label = { Text("Message") })
-        } else {
-            m.title?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = c.ink) }
-            Text(m.body, fontSize = Type.body, color = c.ink2)
-        }
-        if (uncertain) AttnLine("Uncertain, check the destination: the send did not complete and may have arrived in ${m.connection}. Launchpad never sends it again.")
-        if (draft) ErrorLine(m.error)
-        ErrorLine(error)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (draft) {
-                Button(onClick = {
-                    confirm = Confirm("Sends this message to ${m.connection} now.", "Send now") {
-                        run("${m.connection}", "Sent to ${m.connection}") { save(); Graph.home.runAction("outbox.send", mapOf("id" to m.id)) }
-                    }
-                }, enabled = !busy && body.isNotBlank(), modifier = Modifier.heightIn(min = 44.dp)) { Text("Send") }
-                if (edited) SmallButton(null, "Save edit", enabled = !busy && body.isNotBlank()) { run("the Outbox", null) { save() } }
-                if (edited) SmallButton(null, "Cancel edit", enabled = !busy) { body = m.body; title = m.title ?: "" }
-            }
-            if (m.status == "uncertain") SmallButton("check", "It arrived", enabled = !busy) { run("the Outbox", null) { Graph.home.write("POST", "/api/outbox/${enc(m.id)}/mark-sent") } }
-            if (draft || m.status == "uncertain") SmallButton(null, "Discard", enabled = !busy) {
-                val text = if (m.status == "uncertain") "Check the destination first: it may already be there." else "Moves the draft to Discarded."
-                confirm = Confirm(text, "Discard") { run("the Outbox", "Message discarded") { Graph.home.runAction("outbox.discard", mapOf("id" to m.id)) } }
-            }
-        }
-    }
-    ConfirmDialog(confirm) { confirm = null }
 }
 
 // ------------------------------------------------------------------------------------------------ Suggestions

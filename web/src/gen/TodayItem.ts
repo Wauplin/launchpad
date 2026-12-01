@@ -4,7 +4,7 @@ import type { TodayKind } from "./TodayKind";
 
 export type TodayItem = { 
 /**
- * Stable: `<kind>:<record id>`, such as `session:<id>` or `outbox:<id>`.
+ * Stable: `<kind>:<record id>`, such as `session:<id>` or `proposal:<id>`.
  */
 id: string, kind: TodayKind, filter: TodayFilter, title: string, 
 /**
@@ -16,7 +16,7 @@ detail: string,
  */
 workspaces: Array<string>, 
 /**
- * The record it is about: a session, proposal, Outbox message, suggestion, Local PR, routine or runner ID.
+ * The record it is about: a session, proposal, suggestion, Local PR, routine or runner ID.
  */
 record: string, 
 /**

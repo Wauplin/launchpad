@@ -47,19 +47,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.URLEncoder
 
-// Settings → Connections (web/src/features/settings/ConnectionsView.tsx): outgoing webhooks (their messages wait in
-// the Outbox) and incoming hooks. Webhook URLs and hook secrets are write-only: the URL the owner types goes to Home
-// and is never kept on the phone; a new hook's secret shows once, only in this page's memory.
+// Settings → Connections (web/src/features/settings/ConnectionsView.tsx): incoming hooks. Hook secrets are
+// write-only: a new hook's secret shows once, only in this page's memory.
 
 private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-
-private data class Kind(val id: String, val label: String, val placeholder: String, val hint: String)
-
-private val KINDS = listOf(
-    Kind("slack", "Slack", "https://hooks.slack.com/services/…", "A Slack incoming webhook (Slack app → Incoming Webhooks). Sends {\"text\": …}."),
-    Kind("discord", "Discord", "https://discord.com/api/webhooks/…", "A Discord webhook (channel settings → Integrations → Webhooks). Sends {\"content\": …}, without mentions."),
-    Kind("generic", "Webhook", "https://…", "Any HTTPS URL receiving JSON: {\"text\": …, \"title\": …, \"session_id\": …}."),
-)
 
 private fun curl(origin: String, id: String, secret: String) =
     "curl -X POST $origin/hooks/$id \\\n  -H \"Authorization: Bearer \$HF_TOKEN\" \\\n  -H \"X-Launchpad-Hook-Secret: $secret\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"event\": \"build_failed\", \"url\": \"https://…\"}'"
@@ -70,59 +61,10 @@ fun ConnectionsScreen() {
     val bots by Graph.repo.bots.collectAsStateWithLifecycle()
     var created by remember { mutableStateOf<CreatedHook?>(null) }
     Page("Connections", actions = { BrowserGlyph("/settings/connections") }) {
-        item { Muted("How agents reach other people, and how outside tools reach your agents. Home keeps these. URLs, tokens and secrets are never shown again.", Modifier.padding(16.dp)) }
+        item { Muted("How outside tools reach your agents. Home keeps these; secrets are never shown again.", Modifier.padding(16.dp)) }
         item { ReadState(read, "connections") }
         val d = read.value ?: return@Page
-        item { Outgoing(d, read.reload) }
         item { Incoming(d, bots, created, { created = it }, read.reload) }
-    }
-}
-
-@Composable
-private fun Outgoing(d: ConnectionsOverview, reload: () -> Unit) {
-    val c = LocalLp.current
-    var open by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf("slack") }
-    var url by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val k = KINDS.first { it.id == kind }
-    SettingsSection("Outgoing: other people") {
-        if (d.connections.isEmpty()) Muted("No outgoing connection yet.")
-        for (x in d.connections) key(x.id) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(x.name, fontSize = Type.body, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = c.ink)
-                    Text("${KINDS.firstOrNull { it.id == x.kind }?.label ?: x.kind} · ${x.host} · added ${ago(x.created_at)}", fontSize = Type.small, color = c.ink3)
-                }
-                ConfirmButton("Delete", "Deletes ${x.name} and its URL from Home. Its drafts stay in Today but cannot be sent.", icon = "trash") {
-                    Graph.scope.launch { if (settingsWrite { Graph.home.write("DELETE", "/api/connections/${enc(x.id)}") } != null) reload() }
-                }
-            }
-        }
-        if (!open) SmallButton("plus", "Add a connection") { open = true }
-        else Column(Modifier.fillMaxWidth().border(1.dp, c.line2, RoundedCornerShape(10.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (x in KINDS) FilterChip(selected = kind == x.id, onClick = { kind = x.id }, label = { Text(x.label, fontSize = Type.small) })
-            }
-            Muted("${k.hint} The URL is a credential: Home stores it in the vault and never shows it again.")
-            OutlinedTextField(name, { name = connectionName(it) }, Modifier.fillMaxWidth(), label = { Text("Name (agents use it)") }, placeholder = { Text("team-chat") }, singleLine = true)
-            OutlinedTextField(
-                url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Webhook URL") }, placeholder = { Text(k.placeholder) }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallButton(null, "Save on Home", filled = true, enabled = !busy && name.isNotBlank() && url.isNotBlank()) {
-                    busy = true
-                    Graph.scope.launch {
-                        val r = settingsWrite("Saved on Home") { Graph.home.write("POST", "/api/connections", buildJsonObject { put("name", name); put("kind", kind); put("url", url) }) }
-                        busy = false
-                        if (r != null) { open = false; name = ""; url = ""; reload() }
-                    }
-                }
-                SmallButton(null, "Cancel") { open = false; url = "" }
-            }
-        }
     }
 }
 

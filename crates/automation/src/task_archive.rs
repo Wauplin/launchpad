@@ -1,7 +1,7 @@
 //! Home: bots' task sessions archive themselves once they finished cleanly. A session a bot started on its own (a
 //! direct launch, a card started without the owner's click, a scheduled launch or a run of a routine the bot created)
 //! goes to Archived once it is Done with its work saved on Home and nothing left for the owner: no question, no
-//! failure, no merge, Local PR, Suggestion, Outbox message, card or follow-up that waits. The owner's own launches,
+//! failure, no merge, Local PR, Suggestion, card or follow-up that waits. The owner's own launches,
 //! bots' own threads and sessions the owner took part in (a message, an answer) are never archived here; routines
 //! with their own `auto_archive` keep it (`crons::auto_archive`).
 //!

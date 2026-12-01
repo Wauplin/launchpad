@@ -29,7 +29,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 
 | Web | Android | Status |
 | --- | --- | --- |
-| Chips All · Answer · Review · Approve · Send · GitHub · Fix (shown when they have items) · Done | `ui/TodayScreen.kt` | Native |
+| Chips All · Answer · Review · Approve · GitHub · Fix (shown when they have items) · Done | `ui/TodayScreen.kt` | Native |
 | Headings before each kind under All, with counts | `Heading` | Native |
 | Row: icon, title, meta (kind, age), tap to open details | `TodayRow` | Native |
 | `/?card=<id>` opens and scrolls to a card (notifications, links) | `Navigator.openCard`, `TodayScreen` | Native |
@@ -40,7 +40,6 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Failed: Resume (`session.resume` continue_turn), Open, Seen, Archive | `ItemActions` | Native |
 | Local PR: Review | Opens `LocalPrScreen` (below) | Native |
 | Proposal: Start / Send / Create…, Dismiss, Reply to a report, Mark read | `proposal.start`, `proposal.dismiss`, `proposal.reply` | Partial: the proposal card body (spec preview, Start all) ↗ Browser |
-| Outbox message: Review expands the card in place: edit title and body (Save edit), Send ("Send now"), It arrived (uncertain), Discard, the uncertain text | `OutboxCard` (`ui/ReviewCards.kt`) | Native (unsaved edits stay on the phone, not on Home) |
 | Suggestion: Review expands the card: kind, body, line comments, edit (review type, After posting, remove line comments), action ticks the owner can untick, Post with the web's label and confirmation (`postPlan`), Discard, Open on GitHub, follow-up errors | `SuggestionCard` (`ui/ReviewCards.kt`, `data/Review.kt`) | Native (unsaved edits stay on the phone) |
 | Review request: Open | ↗ GitHub page | ↗ Browser |
 | Routine failed: Open | Opens Schedules | Native |
@@ -124,7 +123,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Settings → Home and runners: Home update (Check, Update with "Then update the runners", Cancel), pending runners (Approve, Refuse), runners (badges, Remove, Update with progress, Check network), Agent CLI updates | `RunnersScreen` | Partial: Add a runner (its install command), Exit routes, Burst and Recall ↗ |
 | Settings → Usage: month, Agents · Tokens · Cost, per day and per harness × profile | `UsageScreen` | Native (read-only) |
 | Settings → Profiles: list, default model and effort (`profile.set`) | `ProfilesScreen` | Partial: new profiles, environment, Logins, billing and limits ↗ |
-| Settings → Connections: outgoing (add, delete), incoming hooks (create with the secret shown once, copy, delete) | `ConnectionsScreen` | Native |
+| Settings → Connections: incoming hooks (create with the secret shown once, copy, delete) | `ConnectionsScreen` | Native |
 | Settings → GitHub, Slack, Tools, Onboarding | ↗ | ↗ Browser (tokens stay out of the app) |
 | Finish setup (steps left) | `SetupScreen` (`/api/setup/checklist`), shown when steps are left | Partial: each step ↗ Browser |
 

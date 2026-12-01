@@ -1,36 +1,6 @@
-# Connections and the Outbox
+# Connections
 
-Connections link your agents to chats and outside tools. They live on Home. Outgoing webhooks and incoming hooks are in **Settings → Connections**. There are two kinds:
-
-- **Outgoing** (Slack, Discord, any webhook): other people. Agents only draft messages; each one waits in the **Outbox** (shown in [Today](today.md) → Send) until you click **Send**. To let agents read and post in Slack themselves, use [Slack profiles](slack.md) instead.
-- **Incoming hooks**: a URL that turns a request from a script or a CI job into a message to a bot.
-
-## The Outbox
-
-The Outbox holds everything Launchpad would send to other people for you: messages agents drafted for your outgoing connections, and GitHub suggestions (comments and reviews written by agents). There is no Outbox page: drafts wait as cards in [Today](today.md) → **Send**, and suggestions in Today → **GitHub**.
-
-- Each draft shows who drafted it (with a link to the session), the connection and the text. Edit it, then **Send** (it asks you to confirm) or **Discard**. A sent message ends with the agent's [attribution line](agents.md#attribution).
-- Today → **Done** keeps the history of the last 30 days: sent and discarded messages, posted suggestions. Discarded GitHub suggestions are deleted, so they are not listed.
-
-Nothing is sent on its own, and nothing is sent twice. When a send does not complete (the network dropped, or Launchpad stopped during it), the message is marked **Uncertain**: check the destination, then click **It arrived** or **Discard** (its confirmation reminds you to check the destination first). Launchpad never retries it. A destination that refuses the message (a wrong URL, a message too long for Discord) leaves the draft editable, with the reason.
-
-## Outgoing connections
-
-Click **Add a connection**, choose Slack, Discord or Webhook, give it a name (lowercase letters, digits and dashes, for example `team-chat`) and paste the webhook URL:
-
-- **Slack**: an incoming webhook (`https://hooks.slack.com/services/…`). Launchpad sends `{"text": …}`.
-- **Discord**: a channel webhook (`https://discord.com/api/webhooks/…`). Launchpad sends `{"content": …}` without mentions; Discord accepts at most 2,000 characters.
-- **Webhook**: any HTTPS URL that accepts JSON. Launchpad sends `{"text": …, "title": …, "session_id": …}`.
-
-A webhook URL is a credential: Home keeps it in the vault, encrypted in backups, and never shows it again. It is never lent to sessions.
-
-Agents draft a message with:
-
-```sh
-launchpad send team-chat --body-file message.md [--title "Release 2.4"] --session-id <session id>
-```
-
-The command saves the draft in the Outbox and tells the agent that nothing was sent; you send it from Today. Agents learn the connection names from their session prompt.
+Connections link outside tools to your agents. They live on Home, in **Settings → Connections**: **incoming hooks**, URLs that turn a request from a script or a CI job into a message to a bot. To let agents read and post in Slack, use [Slack profiles](slack.md).
 
 ## Incoming hooks
 

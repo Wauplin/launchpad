@@ -180,13 +180,13 @@ async fn access_of(app: &App, id: &str) -> Option<LaunchpadAccess> {
 }
 
 /// Admin access: reads (except the closed list) and the `Admin` actions of the action list
-/// (`launchpad_core::actions`). GitHub, the Outbox, connections, credentials, devices, terminals, hosts, runners
+/// (`launchpad_core::actions`). GitHub, connections, credentials, devices, terminals, hosts, runners
 /// (except updating one to Home's build, `runner.update`), setup fixes, backups, Burst and config.toml (except the
 /// shared settings list, `settings.set`) are never `Admin` actions, whatever the access.
 fn admin_allows(method: &Method, path: &str) -> bool {
     if *method == Method::GET {
         let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-        const CLOSED: &[&str] = &["config", "devices", "terminals", "vault", "git", "handoff", "runners", "runner", "setup", "burst", "home", "connections", "phone", "outbox", "review-state", "topics", "plain", "kb", "knowledge", "code", "ext", "egress"];
+        const CLOSED: &[&str] = &["config", "devices", "terminals", "vault", "git", "handoff", "runners", "runner", "setup", "burst", "home", "connections", "phone", "review-state", "topics", "plain", "kb", "knowledge", "code", "ext", "egress"];
         return p.first() == Some(&"api") && p.get(1).is_some_and(|a| !CLOSED.contains(a));
     }
     actions::find(method.as_str(), path).is_some_and(|a| a.access == ActionAccess::Admin)
@@ -481,7 +481,7 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
         (_, ["mcp", ..] | ["settings", "shared"] | ["home", "update"] | ["home", "update", "check"] | ["cli-updates", ..]) => Shared,
         // Runner updates are Launchpad-wide, like Home's (only `runner.update` and its cancel are admin actions).
         (false, ["runners", _, "update"]) => Shared,
-        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["assets"] | ["suggestions"] | ["notes"] | ["connections", "send"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
+        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["assets"] | ["suggestions"] | ["notes"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
         (true, ["predrafts", "resolve"]) => Shared,
         (true, ["context", "folders" | "bots" | "sessions" | "schedules" | "topics" | "notes" | "ref" | "archive-done"] | ["proposals"] | ["today"] | ["activity"] | ["predrafts"] | ["channels"]) => Listed,
         (false, ["channels"] | ["channels", "dm"]) => Body,
@@ -728,7 +728,7 @@ mod tests {
             assert!(!read_allowed(path));
             assert!(!own_write(path));
         }
-        for path in ["/api/predrafts/p/publish", "/api/predrafts/p/merge-local", "/api/suggestions/s/post", "/api/outbox/o/send", "/api/connections", "/api/phone/push/key", "/api/phone/push"] {
+        for path in ["/api/predrafts/p/publish", "/api/predrafts/p/merge-local", "/api/suggestions/s/post", "/api/connections", "/api/phone/push/key", "/api/phone/push"] {
             assert!(!own_write(path));
         }
         assert!(read_allowed("/api/context/folders"));
@@ -876,7 +876,7 @@ mod tests {
         for (m, path) in [(Method::PATCH, "/api/bots/b"), (Method::POST, "/api/bots/b/message"), (Method::POST, "/api/launch/crons"), (Method::DELETE, "/api/launch/crons/c"), (Method::POST, "/api/proposals/p/accept"), (Method::POST, "/api/sessions"), (Method::POST, "/api/sessions/s/input")] {
             assert!(admin_allows(&m, path), "{m} {path}");
         }
-        for (m, path) in [(Method::POST, "/api/suggestions/s/post"), (Method::POST, "/api/predrafts/p/publish"), (Method::POST, "/api/outbox/o/send"), (Method::POST, "/api/items/o/r/1/run-ci"), (Method::PUT, "/api/vault/entries/github"), (Method::POST, "/api/vault/entries/codex/refresh"), (Method::PUT, "/api/vault/tools/x"), (Method::PUT, "/api/config"), (Method::POST, "/api/terminals"), (Method::POST, "/api/sessions/s/resume-paid"), (Method::POST, "/api/sessions/s/paid-usage"), (Method::POST, "/api/devices/pair"), (Method::POST, "/api/runners/r/approve"), (Method::GET, "/api/vault"), (Method::GET, "/api/devices"), (Method::POST, "/api/home-git/f/merge"), (Method::POST, "/api/proposals/p/accept/"), (Method::POST, "/api/sessions//input"), (Method::PUT, "/api/egress")] {
+        for (m, path) in [(Method::POST, "/api/suggestions/s/post"), (Method::POST, "/api/predrafts/p/publish"), (Method::POST, "/api/items/o/r/1/run-ci"), (Method::PUT, "/api/vault/entries/github"), (Method::POST, "/api/vault/entries/codex/refresh"), (Method::PUT, "/api/vault/tools/x"), (Method::PUT, "/api/config"), (Method::POST, "/api/terminals"), (Method::POST, "/api/sessions/s/resume-paid"), (Method::POST, "/api/sessions/s/paid-usage"), (Method::POST, "/api/devices/pair"), (Method::POST, "/api/runners/r/approve"), (Method::GET, "/api/vault"), (Method::GET, "/api/devices"), (Method::POST, "/api/home-git/f/merge"), (Method::POST, "/api/proposals/p/accept/"), (Method::POST, "/api/sessions//input"), (Method::PUT, "/api/egress")] {
             assert!(!admin_allows(&m, path), "{m} {path}");
         }
         assert!(!admin_allows(&Method::GET, "/api/config"));
@@ -892,7 +892,7 @@ mod tests {
         assert!(!admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["github", "huggingface"]}), &held));
         assert!(!admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["huggingface"]}), &held));
         assert_eq!(oracle_tools_not_held(&["github".into(), "huggingface".into(), "launchpad".into()], &held), vec!["huggingface"]);
-        assert!(!direct(serde_json::json!({"kind": "tool"})) && !direct(serde_json::json!({"kind": "ready", "action": "outbox.send"})));
+        assert!(!direct(serde_json::json!({"kind": "tool"})) && !direct(serde_json::json!({"kind": "ready", "action": "suggestion.post"})));
         let folder = actions::get("folder.set").unwrap();
         assert_eq!(unknown_field(folder, Some(&serde_json::json!({"worktree_setup": "x"}))).as_deref(), Some("worktree_setup"));
         assert!(unknown_field(folder, Some(&serde_json::json!({"when_done": "keep"}))).is_none());

@@ -3,4 +3,4 @@
 /**
  * The filter chips of the Today page, in the order decisions are made.
  */
-export type TodayFilter = "answer" | "review" | "approve" | "send" | "github" | "fix";
+export type TodayFilter = "answer" | "review" | "approve" | "github" | "fix";

@@ -171,8 +171,6 @@ export function connectEvents(queryClient: QueryClient) {
       for (const key of ["code-files", "code-file", "code-commit"]) void queryClient.invalidateQueries({ queryKey: [key] });
     } else if (topic === "suggestions") {
       void queryClient.invalidateQueries({ queryKey: ["suggestions"] });
-    } else if (topic === "outbox") {
-      void queryClient.invalidateQueries({ queryKey: ["outbox"] });
     } else if (topic === "connections") {
       void queryClient.invalidateQueries({ queryKey: ["connections"] });
     } else if (topic === "chats") {

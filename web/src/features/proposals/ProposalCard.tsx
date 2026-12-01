@@ -228,7 +228,6 @@ function readyLink(body: Ready): { to?: string; href?: string; params?: Record<s
   const id = body.args[0] ?? "";
   switch (body.action) {
     case "local-pr.publish": case "local-pr.merge": return { to: "/predrafts/$id", params: { id }, label: "Review the Local PR" };
-    case "outbox.send": return { to: "/", search: { filter: "send" }, label: "Open in Today" };
     case "suggestion.post": return { to: "/", search: { filter: "github" }, label: "Open in Today" };
     case "home.update": return { to: "/settings/runners", label: "Open Home and runners" };
     case "github.run-ci": case "branch.push-to-pr": { const href = githubItemUrl(`${body.args[0] ?? ""}/${body.args[1] ?? ""}`, Number(body.args[2]), { kind: "pr" }); return href ? { href, label: "Open the pull request on GitHub" } : null; }

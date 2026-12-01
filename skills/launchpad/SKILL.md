@@ -1,6 +1,6 @@
 ---
 name: launchpad
-description: Prepare Local PRs and agent-written comment or review suggestions in Launchpad, send messages through the owner's connections, and work in Launchpad task worktrees. Use in a Launchpad worktree, or when asked to prepare a local PR, a suggested GitHub response or a message to a connection.
+description: Prepare Local PRs and agent-written comment or review suggestions in Launchpad, and work in Launchpad task worktrees. Use in a Launchpad worktree, or when asked to prepare a local PR or a suggested GitHub response.
 ---
 
 # Local pull requests
@@ -47,9 +47,7 @@ Notes are a private timeline of an issue or pull request: the owner and the work
 
 When your instructions list Slack profiles, use Slack with `launchpad slack --profile <handle> <command>`: the commands and options of slackline (`launchpad slack --profile <handle> --help`), for example `search messages "from:@alice deploy"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `messages send <channel id> "text" --thread-ts <ts>`. `messages send` and `dms send` take Launchpad's own `--no-unfurl` (no link or media previews; links stay clickable), `--no-unfurl-links` (`unfurl_links=false`) and `--no-unfurl-media` (`unfurl_media=false`); Home then posts the message itself, so give the channel as an ID. Home runs it with the profile's token; you never hold one. Each profile can do only what its description says (its token's scopes, in your owner's name or as an app's bot): pick the one that fits. Never add an attribution line to a message: Home adds it when the profile says so. `files upload <path>` sends a file of your folder (at most 8 MB); `files download <id> -o <path>` writes into your folder; `watch` is not available.
 
-## Connections
-
-When the session prompt lists the owner's connections, send a message only when the task asks for it: write it to a file, then run `launchpad send <connection> --body-file /path/to/message.md [--title "…"] --session-id <session-id>`. Connections (Slack, Discord, webhooks) reach other people: the command only saves a draft in the owner's Outbox, and the owner edits and sends it. Never send the same message twice and never use other tools to post to these connections. Slack itself is separate from these connections: use `launchpad slack` with one of your Slack profiles (see Slack above), only when the task asks for it.
+## Incoming hooks
 
 When you call an incoming hook of Launchpad (a `…/hooks/<id>` URL with `X-Launchpad-Hook-Secret`), add `-H "X-Launchpad-Hops: $(launchpad hops)"`. It carries the loop guard's hop count, so a chain of automatic messages between bots stops; a hook answers 409 "loop guard" when the chain is too long.
 

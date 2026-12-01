@@ -32,11 +32,7 @@ impl launchpad_core::ext::Extensions for Extensions {
         launchpad_automation::schedules::update_wake(app, session_id, &text).await
     }
     fn suggestion_instruction(&self, app: &App, session_id: &str) -> Option<String> {
-        let text = format!("{}\n\n{}", launchpad_github::suggestions::instruction(app, session_id), launchpad_github::notes::instruction(app, session_id));
-        Some(match launchpad_channels::connections::instruction(app, session_id) {
-            Some(connections) => format!("{text}\n\n{connections}"),
-            None => text,
-        })
+        Some(format!("{}\n\n{}", launchpad_github::suggestions::instruction(app, session_id), launchpad_github::notes::instruction(app, session_id)))
     }
     async fn bot_paused(&self, app: &App, bot_id: &str, paused: bool) -> Result<()> {
         crons::set_bot_paused(app, bot_id, paused).await
@@ -63,10 +59,7 @@ impl launchpad_core::ext::Extensions for Extensions {
         out
     }
     async fn waiting_on_owner(&self, app: &App, session_id: &str) -> Result<Option<String>> {
-        if let Some(why) = launchpad_github::suggestions::waiting_for(app, session_id).await? {
-            return Ok(Some(why));
-        }
-        launchpad_channels::connections::outbox_waiting_for(app, session_id).await
+        launchpad_github::suggestions::waiting_for(app, session_id).await
     }
     async fn oracle_read(&self, app: &App, ws: &str, path: &str) -> Result<(u16, String)> {
         launchpad_server::oracle_read(app, ws, path).await

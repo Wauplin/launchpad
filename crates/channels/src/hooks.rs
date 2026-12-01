@@ -99,7 +99,7 @@ async fn save(app: &App, h: &Hook, secret_hash: Option<String>) -> Result<()> {
 }
 
 pub async fn create(app: &App, n: NewHook) -> Result<CreatedHook> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     let name = n.name.trim().to_string();
     ensure!(!name.is_empty() && name.chars().count() <= 60 && !name.contains(['\n', '"', '`']), "give the hook a short name (at most 60 characters, no quotes)");
     let Target::Bot { id } = &n.target;
@@ -112,7 +112,7 @@ pub async fn create(app: &App, n: NewHook) -> Result<CreatedHook> {
 }
 
 pub async fn delete(app: &App, id: &str) -> Result<()> {
-    crate::connections::ensure_home(app)?;
+    crate::ensure_home(app)?;
     let key = id.to_string();
     app.state_db.call(move |c| Ok(c.execute("DELETE FROM incoming_hook WHERE id = ?1", [key])?)).await?;
     app.bus.publish("connections", "changed", Value::Null);
