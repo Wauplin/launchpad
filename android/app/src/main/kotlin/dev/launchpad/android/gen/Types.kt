@@ -3037,27 +3037,12 @@ data class Task(
     val number: Double = 0.0,
     val short: String = "",
     val title: String = "",
-    val description: String = "",
-    val state: String = "",
-    val waiting_on: String = "",
-    val waiting_bot: String? = null,
-    val waiting_note: String = "",
-    val parked_until: Double? = null,
-    val long_running: Boolean = false,
-    val area: String = "",
-    val assignee: String? = null,
-    val followers: List<String> = emptyList(),
-    val done_when: List<TaskLine> = emptyList(),
-    val topic_id: String? = null,
-    val merged_into: String? = null,
-    val created_by: TaskActor = TaskActor(),
+    val notes: String = "",
+    val done: Boolean = false,
     val created_at: Double = 0.0,
     val updated_at: Double = 0.0,
-    val verified_at: Double? = null,
-    val closed_at: Double? = null,
-    val group: String = "",
-    val resources: List<TaskResource> = emptyList(),
-    val latest: TaskEvent? = null,
+    val done_at: Double? = null,
+    val links: List<TaskLink> = emptyList(),
 )
 
 @Serializable
@@ -3106,10 +3091,15 @@ data class TaskLine(
 )
 
 @Serializable
+data class TaskLink(
+    val url: String = "",
+    val key: String = "",
+    val at: Double = 0.0,
+)
+
+@Serializable
 data class TaskList(
     val tasks: List<Task> = emptyList(),
-    val coverage: List<TaskCoverage> = emptyList(),
-    val today: Map<String, Double> = emptyMap(),
 )
 
 @Serializable
@@ -3151,8 +3141,6 @@ data class TaskWorktree(
 data class TaskWrite(
     val result: String = "",
     val task: Task = Task(),
-    val kept: List<String> = emptyList(),
-    val related: List<String> = emptyList(),
 )
 
 @Serializable

@@ -264,8 +264,8 @@ async fn render(app: &App, ws: &str, r: &LpRef, before: usize, after: usize) -> 
             out.push_str(&format!("{fence}json\n{text}\n{fence}\n"));
         }
         RefKind::Task => {
-            let d = launchpad_automation::tasks::detail(app, ws, &r.id).await?;
-            out.push_str(&format!("{}\nMore: `{cli} task show {}`\n", launchpad_automation::tasks::summary(&d), d.task.short));
+            let t = launchpad_automation::tasks::get(app, ws, &r.id).await?;
+            out.push_str(&format!("{}\nMore: `{cli} task show {}`\n", launchpad_automation::tasks::summary(&t), t.short));
         }
         RefKind::Oracle => out.push_str(&format!("An oracle: a small Python check Home runs. `{cli} oracle show {0}`, `{cli} oracle history {0}`\n", r.id)),
         RefKind::Routine => {

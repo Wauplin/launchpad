@@ -205,6 +205,16 @@ pub fn open_state(path: &Path) -> Result<Db> {
             conn.execute_batch("ALTER TABLE channel RENAME TO connection;")?;
         }
     }
+    // Tasks became a shared todo list (`launchpad_automation::tasks`): the earlier records stay as a backup under
+    // `task_v1*`, and Home folds the kept tasks into the new tables at start (`tasks::migrate_v1`).
+    let old_task = conn.prepare("PRAGMA table_info(task)")?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|c| c == "waiting_on");
+    if old_task && !table("task_v1")? {
+        conn.execute_batch(
+            "BEGIN; ALTER TABLE task RENAME TO task_v1; DROP INDEX IF EXISTS task_number;
+             ALTER TABLE task_key RENAME TO task_v1_key; ALTER TABLE task_resource RENAME TO task_v1_resource;
+             ALTER TABLE task_event RENAME TO task_v1_event; ALTER TABLE task_coverage RENAME TO task_v1_coverage; COMMIT;",
+        )?;
+    }
     conn.execute_batch(
         "DROP TABLE IF EXISTS browser_action;
 DROP TABLE IF EXISTS browser_grant;
@@ -310,14 +320,11 @@ CREATE TABLE IF NOT EXISTS folio_render (folio_id TEXT NOT NULL, rev INTEGER NOT
 CREATE TABLE IF NOT EXISTS folio_version (folio_id TEXT NOT NULL, rev INTEGER NOT NULL, name TEXT NOT NULL, files TEXT NOT NULL, author TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (folio_id, rev));
 CREATE TABLE IF NOT EXISTS folio_share (folio_id TEXT PRIMARY KEY, space TEXT NOT NULL, rev INTEGER NOT NULL, visibility TEXT NOT NULL, expires_at INTEGER, decisions INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, state TEXT NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS folio_block_use (folio_id TEXT NOT NULL, name TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (folio_id, name));
-CREATE TABLE IF NOT EXISTS task (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'open', waiting_on TEXT NOT NULL DEFAULT '', waiting_bot TEXT, waiting_note TEXT NOT NULL DEFAULT '', parked_until INTEGER, long_running INTEGER NOT NULL DEFAULT 0, area TEXT NOT NULL DEFAULT '', assignee TEXT, followers TEXT NOT NULL DEFAULT '[]', done_when TEXT NOT NULL DEFAULT '[]', topic_id TEXT, merged_into TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, verified_at INTEGER, closed_at INTEGER);
+CREATE TABLE IF NOT EXISTS task (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, done_at INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS task_number ON task (workspace_id, number);
-CREATE TABLE IF NOT EXISTS task_key (workspace_id TEXT NOT NULL, key TEXT NOT NULL, task_id TEXT NOT NULL, PRIMARY KEY (workspace_id, key));
-CREATE TABLE IF NOT EXISTS task_resource (task_id TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL, role TEXT NOT NULL, title TEXT, added_by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (task_id, key));
-CREATE INDEX IF NOT EXISTS task_resource_key ON task_resource (key);
-CREATE TABLE IF NOT EXISTS task_event (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, kind TEXT NOT NULL, link TEXT, link_key TEXT, text TEXT NOT NULL, happened_at INTEGER NOT NULL, observed_at INTEGER NOT NULL, author TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS task_event_once ON task_event (task_id, kind, link_key);
-CREATE TABLE IF NOT EXISTS task_coverage (workspace_id TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL, partial INTEGER NOT NULL, note TEXT NOT NULL, author TEXT NOT NULL, PRIMARY KEY (workspace_id, source));",
+CREATE TABLE IF NOT EXISTS task_link (task_id TEXT NOT NULL, key TEXT NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (task_id, key));
+CREATE INDEX IF NOT EXISTS task_link_key ON task_link (key);
+CREATE TABLE IF NOT EXISTS task_seq (workspace_id TEXT PRIMARY KEY, last INTEGER NOT NULL);",
     )?;
     // Some development databases retain schema numbers from reverted work. Check these
     // additive columns directly, like the unversioned tables above.

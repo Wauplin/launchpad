@@ -164,16 +164,5 @@ struct Publish {
 }
 async fn publish(State(s): State<Ctx>, Path(id): Path<String>, body: Option<Json<Publish>>) -> ApiResult<Value> {
     let b = body.map(|Json(b)| b).unwrap_or_default();
-    let posted = suggestions::post(&s.app, &id, b.close, b.actions).await?;
-    // Evidence on the tasks of the item it answers (Home knows it posted: no call).
-    let resource = match &posted.target {
-        launchpad_github::suggestions::SuggestionTarget::GitHub { repo, number, .. } => format!("{repo}#{number}"),
-        launchpad_github::suggestions::SuggestionTarget::Predraft { id } => format!("lp:local-pr/{id}"),
-    };
-    let ws = match posted.session_id.as_deref() {
-        Some(sid) => launchpad_core::scope::of_session(&s.app, sid).await,
-        None => None,
-    };
-    launchpad_automation::tasks::observe(&s.app, ws.as_deref(), &resource, "replied", posted.url.as_deref(), "Suggestion posted").await;
-    Ok(Json(json!(posted)))
+    Ok(Json(json!(suggestions::post(&s.app, &id, b.close, b.actions).await?)))
 }

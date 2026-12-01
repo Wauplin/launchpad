@@ -38,8 +38,7 @@ fn tool_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
 }
 
 /// `launchpad task …` (`/api/tasks/{workspace}…`, in the session's own workspace): every level reads; propose
-/// writes (create, edit, close and reopen, events, links, merge, verified, coverage, link its own session), as the
-/// session's own writes. Ask (a message to the assignee's thread) is the owner's.
+/// writes (add, edit, done and reopen, links, delete), like the owner.
 fn task_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
     let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     if p.len() < 3 || p[..2] != ["api", "tasks"] || p.iter().any(|s| s.is_empty()) {
@@ -50,10 +49,9 @@ fn task_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
     }
     let write = match (&p[2..], method) {
         ([_ws], &Method::POST) => true,
-        ([_ws, "_verified" | "_coverage"], &Method::POST) => true,
-        ([_ws, task], &Method::PATCH) => !task.starts_with('_'),
-        ([_ws, task, "events" | "resources" | "link" | "merge"], &Method::POST) => !task.starts_with('_'),
-        ([_ws, task, "resources", "remove"], &Method::POST) => !task.starts_with('_'),
+        ([_ws, task], &Method::PATCH | &Method::DELETE) => !task.starts_with('_'),
+        ([_ws, task, "links"], &Method::POST) => !task.starts_with('_'),
+        ([_ws, task, "links", "remove"], &Method::POST) => !task.starts_with('_'),
         _ => false,
     };
     write.then_some(LaunchpadAccess::Propose)
@@ -1018,10 +1016,10 @@ mod tests {
             assert_eq!(task_need(&Method::GET, p), Some(LaunchpadAccess::Read), "{p}");
             assert_eq!(names(&Method::GET, p), Names::Workspace("w1"));
         }
-        for (m, p) in [(Method::POST, "/api/tasks/w1"), (Method::PATCH, "/api/tasks/w1/T-3"), (Method::POST, "/api/tasks/w1/T-3/events"), (Method::POST, "/api/tasks/w1/T-3/resources"), (Method::POST, "/api/tasks/w1/T-3/resources/remove"), (Method::POST, "/api/tasks/w1/T-3/link"), (Method::POST, "/api/tasks/w1/T-3/merge"), (Method::POST, "/api/tasks/w1/_verified"), (Method::POST, "/api/tasks/w1/_coverage")] {
+        for (m, p) in [(Method::POST, "/api/tasks/w1"), (Method::PATCH, "/api/tasks/w1/T-3"), (Method::DELETE, "/api/tasks/w1/T-3"), (Method::POST, "/api/tasks/w1/T-3/links"), (Method::POST, "/api/tasks/w1/T-3/links/remove")] {
             assert_eq!(task_need(&m, p), Some(LaunchpadAccess::Propose), "{p}");
         }
-        for (m, p) in [(Method::POST, "/api/tasks/w1/T-3/ask"), (Method::DELETE, "/api/tasks/w1/T-3"), (Method::PATCH, "/api/tasks/w1/_find"), (Method::POST, "/api/tasks//x/events")] {
+        for (m, p) in [(Method::POST, "/api/tasks/w1/T-3/events"), (Method::DELETE, "/api/tasks/w1/_find"), (Method::PATCH, "/api/tasks/w1/_find"), (Method::POST, "/api/tasks//x/links")] {
             assert_eq!(task_need(&m, p), None, "{p}");
         }
     }

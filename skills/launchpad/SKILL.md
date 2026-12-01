@@ -109,14 +109,14 @@ Present a report, plan, audit, brief, status board or sketchbook you want the ow
 10. **Style.** Short sentences, plain words, facts in the meta line, no filler.
 11. **Final message.** Link the folio (`/folios/<slug>`), say what changed and which decisions wait for the owner.
 
-## Tasks: commitments the owner follows
+## Tasks: the shared todo list
 
-Tasks (`/tasks`, `lp:task/T-12`) are shared records of the workspace: you, other agents and the owner create, edit, close and reopen them; the assignee keeps one true. Track a commitment worth following across Slack, GitHub and releases, not every pull request you review.
+Tasks (`/tasks`, `lp:task/T-12`) are the workspace's todo list, shared by you, other agents and the owner, who all read and write it alike. A task is a title, a done checkbox, free-form notes and a flat list of links.
 
-1. **Look up first.** `launchpad task find --resource <url>` (or `--key <key>`, or words), `launchpad task list [--waiting-on you] [--repo owner/repo]`, `launchpad task show T-12`.
-2. **Write with a key.** `launchpad task upsert --key <link or your id> [--key-slug <slug>] --title "…" [--origin <url>] [--file desc.md] [--waiting-on you|others|<bot>] [--assignee you|<bot>] [--done-when "PR merged"]…` returns the task that holds the key or creates it. An existing task keeps its fields: never pass `--retitle` to undo the owner's wording.
-3. **Evidence.** `launchpad task event T-12 --kind merged --link <url> [--text "…"]` (written once per kind and link) and `launchpad task resource add T-12 <url> --role work`. Evidence is not completion: close with `launchpad task set T-12 --state done [--reason "…"]` only when its "done when" notes and your instructions say so; `--state open` reopens.
-4. **Freshness.** `launchpad task verified T-12 | --all-mine` after a recheck that found nothing new (no event), and `launchpad task coverage --source slack [--partial] --note "…"` at the end of a scan.
+1. **Look up first.** `launchpad task find --resource <url>` (any form of the link) or `launchpad task find <words>`, `launchpad task list [--state open|done]`, `launchpad task show T-12`.
+2. **Add.** `launchpad task add "<title>" [--notes "…" | --notes-file <file>] [--link <url>]…`: only the title is required.
+3. **Update.** `launchpad task edit T-12 --append "2026-12-01: PR merged (<url>)"` adds a line to the notes without losing another writer's text (prefer it to `--notes-file`, which replaces them and is refused when they changed since you read them); `launchpad task link add|rm T-12 <url>`; `--title` renames.
+4. **Done.** `launchpad task done T-12` once the outcome is reached; `launchpad task reopen T-12` brings it back. `launchpad task delete T-12` only for a task added by mistake.
 
 ## Task worktrees
 

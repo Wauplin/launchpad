@@ -95,17 +95,5 @@ async fn action(State(s): State<Ctx>, Path((id, a)): Path<(String, String)>, age
         "merge-local" => json!(predrafts::merge_local(&s.app, &id, serde_json::from_value::<MergeLocal>(q)?).await?),
         _ => return Err(anyhow::anyhow!("unknown Local PR action").into()),
     };
-    // Evidence on the tasks that name this Local PR (or its pull request).
-    if matches!(a.as_str(), "publish" | "merge-local")
-        && let Ok(p) = predrafts::get(&s.app, &id).await
-    {
-        let ws = launchpad_core::scope::of_project(&s.app, &p.project_id).await;
-        let resource = format!("lp:local-pr/{id}");
-        if a == "publish" {
-            launchpad_automation::tasks::observe(&s.app, ws.as_deref(), &resource, "opened", p.published_url.as_deref(), &format!("Local PR published: {}", p.title)).await;
-        } else {
-            launchpad_automation::tasks::observe(&s.app, ws.as_deref(), &resource, "merged", Some(&resource), &format!("Local PR merged: {}", p.title)).await;
-        }
-    }
     Ok(Json(v))
 }

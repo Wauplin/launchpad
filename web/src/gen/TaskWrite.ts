@@ -2,14 +2,6 @@
 import type { Task } from "./Task";
 
 /**
- * What a write did: `created`, `found` (an upsert that changed nothing), `updated` or `unchanged`.
+ * What a write did (`created`, `updated`, `unchanged` or `deleted`) and the task after it.
  */
-export type TaskWrite = { result: string, task: Task, 
-/**
- * Fields an upsert of an existing task left alone (pass `--retitle`, or edit with `task set`).
- */
-kept: Array<string>, 
-/**
- * Other open tasks that share an origin or work resource with it: reuse or merge one when it is the same work.
- */
-related: Array<string>, };
+export type TaskWrite = { result: string, task: Task, };

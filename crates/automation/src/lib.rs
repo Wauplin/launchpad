@@ -44,6 +44,7 @@ pub async fn start(app: &App) -> Result<()> {
     oracle_eval::spawn(app);
     crons::spawn(app);
     folios::spawn(app);
+    tasks::start(app).await;
     Ok(())
 }
 
@@ -88,7 +89,6 @@ pub fn gen_types(cfg: &ts_rs::Config) -> Result<()> {
     oracle_views::ToolInfo::export_all(cfg)?;
     folios::FolioDetail::export_all(cfg)?;
     tasks::TaskList::export_all(cfg)?;
-    tasks::TaskDetail::export_all(cfg)?;
     tasks::TaskWrite::export_all(cfg)?;
     folios::Rev::export_all(cfg)?;
     folios::Activity::export_all(cfg)?;

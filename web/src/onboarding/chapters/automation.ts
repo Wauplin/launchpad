@@ -62,12 +62,12 @@ export const automation: Chapter = {
     {
       id: "automation.tasks", route: "/tasks", anchor: "tasks.page",
       title: "Tasks",
-      body: "Tasks are outcomes you committed to, grouped by whose move it is: you, a bot, others, parked until a date, long-running. You and your bots create, edit, close and reopen them; bots write with a key, so a routine that sees the same thread every morning finds its task instead of making a new one.",
+      body: "Tasks is a todo list you share with your agents. Type a title and press Enter to add one; tick the box when it is done, and untick it in Done to bring it back. Agents read and write the same list with `launchpad task`, and look a link up before they add a task for it.",
     },
     {
       id: "automation.task", route: "/tasks/T-4", anchor: "task.page",
       title: "One task",
-      body: "Its done-when notes, a timeline of evidence (a merge, a release, a note) and its links. Evidence never closes a task on its own: a merged pull request may still leave a thread to answer. Close and Reopen keep the whole history.",
+      body: "A task is its title, free-form notes and the links you pasted (a Slack thread, a pull request). Everything saves as you type. T-4 is its short ID, to name it in a message or `lp:task/T-4`.",
     },
   ],
 };

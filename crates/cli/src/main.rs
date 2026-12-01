@@ -392,8 +392,8 @@ enum Command {
         #[command(subcommand)]
         command: folio::FolioCommand,
     },
-    /// Tasks of this session's workspace: outcomes the owner committed to, with their links and timeline (`list`,
-    /// `show`, `find`, `upsert`, `event`, `resource add|rm`, `set`, `verified`, `coverage`, `link`, `merge`).
+    /// The shared todo list of this session's workspace: a task is a title, a done checkbox, notes and links (`list`,
+    /// `show`, `find`, `add`, `edit`, `done`, `reopen`, `link add|rm`, `delete`).
     Task {
         /// Workspace ID (default: this session's workspace).
         #[arg(long, global = true)]

@@ -581,11 +581,6 @@ pub async fn create(app: &App, c: Create) -> Result<Proposal> {
     app.state_db.call(move |db| store_created(db, &stored, replaces.as_deref())).await?;
     app.bus.publish("proposals", "changed", serde_json::to_value(&p)?);
     drop(_lock);
-    // A report about a task's GitHub item is evidence on that task (Home already knows it: no call).
-    if let ProposalBody::Report { github: Some(g), outcome, .. } = &p.body {
-        let text = format!("Report: {} ({})", p.title, serde_json::to_value(outcome).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default());
-        crate::tasks::observe(app, p.workspace_id.as_deref(), g, "report", Some(&format!("lp:card/{}", p.id)), &text).await;
-    }
     if auto && held.is_none() {
         return accept_inner(app, &p.id, false, None, None).await;
     }
