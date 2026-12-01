@@ -3,4 +3,4 @@
 /**
  * What a reference points at.
  */
-export type RefKind = "session" | "chat" | "channel" | "folio" | "topic" | "bot" | "local_pr" | "folder" | "card" | "oracle" | "routine" | "note";
+export type RefKind = "session" | "chat" | "channel" | "folio" | "topic" | "bot" | "local_pr" | "folder" | "card" | "oracle" | "routine" | "note" | "task";

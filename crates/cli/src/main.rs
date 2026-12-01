@@ -10,6 +10,7 @@ mod folio;
 mod oracle;
 mod recall;
 mod slack;
+mod task;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -390,6 +391,15 @@ enum Command {
         workspace: Option<String>,
         #[command(subcommand)]
         command: folio::FolioCommand,
+    },
+    /// Tasks of this session's workspace: outcomes the owner committed to, with their links and timeline (`list`,
+    /// `show`, `find`, `upsert`, `event`, `resource add|rm`, `set`, `verified`, `coverage`, `link`, `merge`).
+    Task {
+        /// Workspace ID (default: this session's workspace).
+        #[arg(long, global = true)]
+        workspace: Option<String>,
+        #[command(subcommand)]
+        command: task::TaskCommand,
     },
     /// The hop count to send with `X-Launchpad-Hops` when this session calls an incoming hook of Launchpad (for agents).
     Hops,
@@ -1711,6 +1721,7 @@ async fn run() -> Result<()> {
             };
             std::process::exit(code)
         }
+        Command::Task { workspace, command } => task::command(&paths, workspace, command).await,
         Command::Hops => {
             let v = Client::new(&paths)?.json("GET", "/api/context/hops", None).await?;
             println!("{}", v["hops"].as_u64().context("Home did not return a hop count")?);

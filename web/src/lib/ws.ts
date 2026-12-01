@@ -148,6 +148,9 @@ export function connectEvents(queryClient: QueryClient) {
       void queryClient.invalidateQueries({ queryKey: ["cli-updates"] });
     } else if (topic === "burst") {
       void queryClient.invalidateQueries({ queryKey: ["burst"] });
+    } else if (topic === "tasks") {
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
     } else if (topic === "topics") {
       void queryClient.invalidateQueries({ queryKey: ["topics"] });
     } else if (topic === "kb") {

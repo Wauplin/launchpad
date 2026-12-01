@@ -37,6 +37,8 @@ function parentOf(path: string, search: URLSearchParams): string | null {
   if (path.startsWith("/channels/") && path.endsWith("/settings")) return path.replace(/\/settings$/, "");
   if (path.startsWith("/bots/") || path.startsWith("/channels/")) return "/chats";
   if (path === "/chats" || path === "/bots") return search.has("new") || search.has("view") ? "/chats" : null;
+  if (path.startsWith("/tasks/")) return "/tasks";
+  if (path === "/tasks") return "/more";
   if (path.startsWith("/topics/")) return "/topics";
   if (path === "/topics") return "/more";
   if (path.startsWith("/folios/")) return "/folios";

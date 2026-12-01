@@ -8,13 +8,13 @@ import type { RefKind } from "../gen/RefKind.ts";
 
 const WORD: Record<RefKind, string> = {
   session: "session", chat: "chat", channel: "channel", folio: "folio", topic: "topic", bot: "bot",
-  local_pr: "local-pr", folder: "folder", card: "card", oracle: "oracle", routine: "routine", note: "note",
+  local_pr: "local-pr", folder: "folder", card: "card", oracle: "oracle", routine: "routine", note: "note", task: "task",
 };
 
 /** What a reference is, in words (`RefKind::label`). */
 export const REF_LABEL: Record<RefKind, string> = {
   session: "Agent session", chat: "Chat", channel: "Channel", folio: "Folio", topic: "Topic", bot: "Bot",
-  local_pr: "Local PR", folder: "Folder", card: "Card", oracle: "Oracle", routine: "Routine", note: "Knowledge base note",
+  local_pr: "Local PR", folder: "Folder", card: "Card", oracle: "Oracle", routine: "Routine", note: "Knowledge base note", task: "Task",
 };
 
 /** The short ID: `lp:<kind>/<id>[/…]`. Also the key of a reference in a message's context. */
@@ -53,6 +53,7 @@ export function refPath(r: LpRef): string {
     case "oracle": return `/schedules${query([["tab", "oracles"], ["oracle", r.id]])}`;
     case "routine": return `/schedules${query([["tab", "routines"], ["routine", r.id]])}`;
     case "note": return `/knowledge${query([["note", r.id]])}`;
+    case "task": return `/tasks/${r.id}`;
   }
 }
 
@@ -64,7 +65,7 @@ export function refLink(r: LpRef, origin: string, workspace?: string | null): st
 }
 
 /** Pages whose addresses are references (`launchpad_core::refs::parse`). */
-const PAGES = /^\/(agents|bots\/[^/]+(\/settings)?|channels\/[^/]+(\/settings)?|folios\/[^/]+|topics\/[^/]+|predrafts\/[^/]+|projects\/[^/]+|schedules|knowledge)?\/?$/;
+const PAGES = /^\/(agents|bots\/[^/]+(\/settings)?|channels\/[^/]+(\/settings)?|folios\/[^/]+|topics\/[^/]+|tasks\/[^/]+|predrafts\/[^/]+|projects\/[^/]+|schedules|knowledge)?\/?$/;
 
 /** Pure: a root-relative Markdown link to a Launchpad page (`/folios/<slug>?section=…`, `/agents?session=…`), as
  * the full address on `origin`; null for anything else (`//host` links, file paths such as `/home/…/x.ts`). */
@@ -87,7 +88,7 @@ export function looksLikeRef(text: string, origin?: string): boolean {
   if (!PAGES.test(url.pathname)) return false;
   if (url.pathname === "/" || url.pathname === "") return /^(session|proposal|local-pr):/.test(url.searchParams.get("card") ?? "");
   if (origin && url.origin === origin) return true;
-  return ["session", "thread", "msg", "note", "oracle", "routine"].some((k) => url.searchParams.has(k)) || /^\/(channels|folios|topics|predrafts)\//.test(url.pathname);
+  return ["session", "thread", "msg", "note", "oracle", "routine"].some((k) => url.searchParams.has(k)) || /^\/(channels|folios|topics|tasks|predrafts)\//.test(url.pathname);
 }
 
 /** The words of a reference (`refs::describe`): its kind, title and the part it names. */
@@ -109,5 +110,5 @@ export function refToken(r: LpRef): string {
 /** The icon of a reference's kind (an `IconName` of the sprite). */
 export const REF_ICON: Record<RefKind, "comment" | "agents" | "folio" | "tag" | "pr-local" | "folder" | "spark" | "check" | "refresh" | "book"> = {
   session: "agents", chat: "comment", channel: "comment", folio: "folio", topic: "tag", bot: "agents",
-  local_pr: "pr-local", folder: "folder", card: "spark", oracle: "check", routine: "refresh", note: "book",
+  local_pr: "pr-local", folder: "folder", card: "spark", oracle: "check", routine: "refresh", note: "book", task: "check",
 };

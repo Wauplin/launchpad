@@ -33,8 +33,30 @@ fn tool_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
     } else if oracle_test(method, path) || bot_publish(method, path).is_some() {
         Some(LaunchpadAccess::Propose)
     } else {
-        folio_need(method, path)
+        folio_need(method, path).or_else(|| task_need(method, path))
     }
+}
+
+/// `launchpad task …` (`/api/tasks/{workspace}…`, in the session's own workspace): every level reads; propose
+/// writes (create, edit, close and reopen, events, links, merge, verified, coverage, link its own session), as the
+/// session's own writes. Ask (a message to the assignee's thread) is the owner's.
+fn task_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
+    let p: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    if p.len() < 3 || p[..2] != ["api", "tasks"] || p.iter().any(|s| s.is_empty()) {
+        return None;
+    }
+    if *method == Method::GET {
+        return Some(LaunchpadAccess::Read);
+    }
+    let write = match (&p[2..], method) {
+        ([_ws], &Method::POST) => true,
+        ([_ws, "_verified" | "_coverage"], &Method::POST) => true,
+        ([_ws, task], &Method::PATCH) => !task.starts_with('_'),
+        ([_ws, task, "events" | "resources" | "link" | "merge"], &Method::POST) => !task.starts_with('_'),
+        ([_ws, task, "resources", "remove"], &Method::POST) => !task.starts_with('_'),
+        _ => false,
+    };
+    write.then_some(LaunchpadAccess::Propose)
 }
 
 /// `launchpad folio …` (`/api/folios/{workspace}…`, in the session's own workspace): every level reads (list,
@@ -328,7 +350,7 @@ async fn check_access(app: &App, id: &str, req: Request) -> Result<Request, ApiE
         };
         return Err(ApiError::new(axum::http::StatusCode::FORBIDDEN, why));
     }
-    if tool_need(req.method(), &path) == Some(LaunchpadAccess::Admin) || oracle_read(req.method(), &path) || recall_read(req.method(), &path) || oracle_test(req.method(), &path) || folio_need(req.method(), &path).is_some() {
+    if tool_need(req.method(), &path) == Some(LaunchpadAccess::Admin) || oracle_read(req.method(), &path) || recall_read(req.method(), &path) || oracle_test(req.method(), &path) || folio_need(req.method(), &path).is_some() || task_need(req.method(), &path).is_some() {
         return Ok(req);
     }
     if access == Some(LaunchpadAccess::Admin) && admin_direct(req.method(), &path) {
@@ -490,6 +512,7 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
         (_, ["recall", "config"]) => Shared,
         (_, ["recall", ws, ..]) => Workspace(ws),
         (_, ["folios", ws, ..]) => Workspace(ws),
+        (_, ["tasks", ws, ..]) => Workspace(ws),
         _ => Unscoped,
     }
 }
@@ -990,6 +1013,20 @@ mod tests {
     /// Oracles: every level lists, shows and runs them in its own workspace; propose tests drafts and saving is
     /// admin (the handlers refuse added access), the rest is the owner's.
     #[test]
+    fn tasks_read_at_every_level_and_write_at_propose() {
+        for p in ["/api/tasks/w1", "/api/tasks/w1/T-3", "/api/tasks/w1/_find"] {
+            assert_eq!(task_need(&Method::GET, p), Some(LaunchpadAccess::Read), "{p}");
+            assert_eq!(names(&Method::GET, p), Names::Workspace("w1"));
+        }
+        for (m, p) in [(Method::POST, "/api/tasks/w1"), (Method::PATCH, "/api/tasks/w1/T-3"), (Method::POST, "/api/tasks/w1/T-3/events"), (Method::POST, "/api/tasks/w1/T-3/resources"), (Method::POST, "/api/tasks/w1/T-3/resources/remove"), (Method::POST, "/api/tasks/w1/T-3/link"), (Method::POST, "/api/tasks/w1/T-3/merge"), (Method::POST, "/api/tasks/w1/_verified"), (Method::POST, "/api/tasks/w1/_coverage")] {
+            assert_eq!(task_need(&m, p), Some(LaunchpadAccess::Propose), "{p}");
+        }
+        for (m, p) in [(Method::POST, "/api/tasks/w1/T-3/ask"), (Method::DELETE, "/api/tasks/w1/T-3"), (Method::PATCH, "/api/tasks/w1/_find"), (Method::POST, "/api/tasks//x/events")] {
+            assert_eq!(task_need(&m, p), None, "{p}");
+        }
+    }
+
+    #[test]
     fn folios_read_at_every_level_and_write_at_propose() {
         for p in ["/api/folios/w1", "/api/folios/w1/roadmap", "/api/folios/w1/roadmap/file", "/api/folios/w1/roadmap/feedback", "/api/folios/w1/_activity"] {
             assert_eq!(folio_need(&Method::GET, p), Some(LaunchpadAccess::Read), "{p}");
@@ -1126,9 +1163,10 @@ mod tests {
                 assert!(admin_direct(&method, &path), "{}", a.name);
             }
             let line = format!("`{}`", actions::usage("launchpad", a));
-            // Oracle and folio actions have their own commands (`launchpad oracle …`, `launchpad folio …`), and so has
+            // Oracle, folio and task actions have their own commands (`launchpad oracle …`, `launchpad folio …`,
+            // `launchpad task …`), and so has
             // a channel edit (`launchpad channel edit`).
-            assert_eq!(reference.contains(&line), a.access == ActionAccess::Admin && !a.name.starts_with("oracle.") && !a.name.starts_with("folio.") && !a.name.starts_with("recall.") && a.name != "channel.rename", "{line}");
+            assert_eq!(reference.contains(&line), a.access == ActionAccess::Admin && !a.name.starts_with("oracle.") && !a.name.starts_with("folio.") && !a.name.starts_with("recall.") && !a.name.starts_with("task.") && a.name != "channel.rename", "{line}");
             assert!(!propose.contains(&line), "{line}");
             if matches!(a.effect, actions::ActionEffect::Outside | actions::ActionEffect::Machine) {
                 assert_eq!(a.access, ActionAccess::Owner, "{}", a.name);

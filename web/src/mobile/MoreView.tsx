@@ -33,6 +33,7 @@ export function MoreView() {
   return (
     <div className="h-full overflow-y-auto" data-tour="phone.more">
       <nav aria-label="Places">
+        <Place to="/tasks" icon="check" label="Tasks" tour="phone.tasks" />
         <Place to="/schedules" icon="clock" label="Schedules" attn={failed > 0} state={failed ? `${failed} failed` : undefined} />
         <Place to="/projects" icon="folder" label="Folders" />
         <Place to="/folios" icon="folio" label="Folios" tour="phone.folios" state={folioUnsent ? `${folioUnsent} unsent` : undefined} />

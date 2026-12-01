@@ -44,6 +44,9 @@ const routeTree = root.addChildren([
   // Folios: the list, and the full-screen reader (`page`, `rev` and the side `panel` in the address).
   createRoute({ getParentRoute: () => root, path: "/folios", component: lazyRouteComponent(() => import("@/features/folios/FoliosView"), "FoliosView"), validateSearch: (s: Record<string, unknown>): { archived?: true; shared?: true } => (s.archived === true || s.archived === "true" ? { archived: true as const } : s.shared === true || s.shared === "true" ? { shared: true as const } : {}) }),
   createRoute({ getParentRoute: () => root, path: "/folios/$slug", component: lazyRouteComponent(() => import("@/features/folios/FolioReader"), "FolioRoute"), validateSearch: (s: Record<string, unknown>): { page?: string; rev?: number; section?: string; panel?: "comments" | "versions" | "problems" | "ask" | "share" } => ({ ...(typeof s.page === "string" && s.page ? { page: s.page } : {}), ...(typeof s.section === "string" && s.section ? { section: s.section } : {}), ...(Number.isInteger(Number(s.rev)) && Number(s.rev) > 0 ? { rev: Number(s.rev) } : {}), ...(s.panel === "comments" || s.panel === "versions" || s.panel === "problems" || s.panel === "ask" || s.panel === "share" ? { panel: s.panel } : {}) }) }),
+  // Tasks: the list grouped by whose move it is, and one task (`/tasks/T-12`).
+  createRoute({ getParentRoute: () => root, path: "/tasks", component: lazyRouteComponent(() => import("@/features/tasks/TasksView"), "TasksView") }),
+  createRoute({ getParentRoute: () => root, path: "/tasks/$id", component: lazyRouteComponent(() => import("@/features/tasks/TasksView"), "TaskRoute") }),
   createRoute({ getParentRoute: () => root, path: "/topics", component: lazyRouteComponent(() => import("@/features/topics/TopicsView"), "TopicsView") }),
   createRoute({ getParentRoute: () => root, path: "/topics/$id", component: lazyRouteComponent(() => import("@/features/topics/TopicsView"), "TopicDetail") }),
   // Phone pages.

@@ -22,7 +22,7 @@ function fastForward() {
 
 export const automation: Chapter = {
   ...meta("automation"),
-  learned: ["Start later waits for a time, other agents or quota; all conditions must be met", "Repeat on a schedule creates a routine; Schedules lists every routine and scheduled launch",
+  learned: ["Tasks group your commitments by whose move it is; bots keep them true with keys and evidence", "Start later waits for a time, other agents or quota; all conditions must be met", "Repeat on a schedule creates a routine; Schedules lists every routine and scheduled launch",
     "Oracles answer True, False or Failed; a routine gated on one runs only when it says so", "Quota protection pauses agents before paid usage, and continues them when quota is back", "Send later delivers a message to an agent later"],
   setup: () => useWorkspace.getState().switchTo(WS.acme),
   steps: [
@@ -58,6 +58,16 @@ export const automation: Chapter = {
       id: "automation.followup", route: `/agents?session=${PAUSED}`, anchor: "session.reply",
       title: "Scheduled launches and follow-ups",
       body: "The quota reset also started the scheduled launch that waited for it. Send later, from an agent's message box, delivers a message to that same agent at a time or when quota is back.",
+    },
+    {
+      id: "automation.tasks", route: "/tasks", anchor: "tasks.page",
+      title: "Tasks",
+      body: "Tasks are outcomes you committed to, grouped by whose move it is: you, a bot, others, parked until a date, long-running. You and your bots create, edit, close and reopen them; bots write with a key, so a routine that sees the same thread every morning finds its task instead of making a new one.",
+    },
+    {
+      id: "automation.task", route: "/tasks/T-4", anchor: "task.page",
+      title: "One task",
+      body: "Its done-when notes, a timeline of evidence (a merge, a release, a note) and its links. Evidence never closes a task on its own: a merged pull request may still leave a thread to answer. Close and Reopen keep the whole history.",
     },
   ],
 };

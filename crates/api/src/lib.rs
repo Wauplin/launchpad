@@ -27,6 +27,7 @@ mod review_state;
 mod setup;
 mod slack;
 mod suggestions;
+mod tasks;
 mod today;
 mod topics;
 mod vault;
@@ -63,6 +64,7 @@ pub fn router() -> Router<Ctx> {
         .merge(oracles::router())
         .merge(recall::router())
         .merge(folios::router())
+        .merge(tasks::router())
         .merge(egress::router())
         .merge(slack::router())
         .merge(refs::router())

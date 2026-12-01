@@ -213,6 +213,17 @@ A folio (`crates/automation`) is a report an agent writes as Markdown with typed
 
 The routes (`crates/api/src/folios.rs`, `/api/folios/{workspace}…`) are Home-owned and runners forward them (a write up to `agent_auth::FOLIO_BODY_MAX`, 8 MB). The `{workspace}` in the path is the agent boundary (`Names::Workspace`), and `agent_auth::folio_need` gives reads to every Launchpad CLI level and writes to propose, as the session's own writes (Home takes the author from its session record). Marks, Send feedback, Ask, render reports, Restore, Unpin, Share, Archive and Delete are owner actions. The CLI is `crates/cli/src/folio.rs`. The UI is `web/src/features/folios/`: the Folios page, the reader, its renderer (markdown-it with raw HTML off, then DOMPurify), sketch frames (`Sketch.tsx`, `web/src/lib/folioSketch.ts`), and Mermaid and charts as lazy chunks.
 
+## Tasks
+
+A task (`crates/automation/src/tasks.rs`) is a shared workspace record; see [Tasks](tasks.md). Tables: `task` (number per workspace, title, description, state, waiting on, parked until, long-running, area, assignee, followers, done-when lines as JSON, topic, `merged_into`, author, times), `task_key` (workspace, key → task), `task_resource` (task, canonical key, URL, kind, role), `task_event` (append-only, unique on task, kind and the link's canonical key) and `task_coverage` (workspace, source). The store is synchronous functions on one connection, each in one transaction on Home's single writer (`Db::call`), so two upserts of one key give one task.
+
+- `resource_key` computes every canonical key on Home (GitHub items and releases, Slack threads by parent timestamp, `lp:` IDs, other URLs without tracking parameters); bots never format one. `upsert` finds a task by key (following merges) or creates one; an existing task keeps its fields unless `retitle`. `edit` records each change as an `edit` or `state` event with its author. `merge` moves keys, resources and evidence and leaves a dropped redirect that `find_task` follows.
+- Home's own evidence (`tasks::observe`) is written where Home already acts: Suggestion Post (`api/suggestions.rs`), Local PR publish and merge (`api/predrafts.rs`), report cards (`proposals::create`) and item links (`api/topics.rs`). Nothing polls.
+- The route adds Today's items about a task's resources (`today::compute`, `tasks::today_matches`: GitHub item, Local PR, session); Today stays the only source of attention counts.
+- `link` gives a task one topic on first use (`T-12: <title>`); its sessions are that topic's plus the item topics of its GitHub resources. Ask sends the owner's message through `bots::message_with` to the assignee's thread with key `task:<id>`, with `lp:task/T-12` as a context reference (`RefKind::Task`, resolved by `refs::resolve` from the `task` table).
+
+The routes (`crates/api/src/tasks.rs`, `/api/tasks/{workspace}…`) are Home-owned and runners forward them. The `{workspace}` in the path is the agent boundary (`Names::Workspace`); `agent_auth::task_need` gives reads to every Launchpad CLI level and writes to propose, stamped from Home's session record (`tasks::Actor`). Ask is the owner's. The CLI is `crates/cli/src/task.rs`; the UI `web/src/features/tasks/` (data in `web/src/lib/tasks.ts`).
+
 ## Storage
 
 | Store | Content | Lifetime |
@@ -228,6 +239,7 @@ The routes (`crates/api/src/folios.rs`, `/api/folios/{workspace}…`) are Home-o
 | Librarian (`librarian.rs`) | a normal bot, created once per workspace (existing and new) with its paused `routines/weekly-tidy.toml`; a `seeded` row records it | Home |
 | Oracles (`oracles.rs`, `oracle_eval.rs`) | Files `oracles/<slug>.py` stored like a plain folder (store `oracles-<workspace>`, history with author); tables `oracle` (authors, paused), `oracle_eval` (with the log and call log), `oracle_cursor` and `oracle_streak` in `state.db` | Home only; evaluations kept 30 days, at most 2,000 per oracle |
 | Folios (`folios.rs`, `folio_data.rs`, `folio_share.rs`) | Files of each folio stored like a plain folder (store `folio-<id>`, written only by Home); tables `folio`, `folio_rev`, `folio_link`, `folio_mark`, `folio_data`, `folio_render`, `folio_version`, `folio_share` and `folio_block_use` in `state.db`; readable copies in the backup destination | Home only; a rev's files kept 30 days, named versions for good; a folio archives itself after 30 quiet days; a shared snapshot's Space is deleted after 30 days unless kept |
+| Tasks (`tasks.rs`) | Tables `task`, `task_key`, `task_resource`, `task_event` and `task_coverage` in `state.db` | Home only; done and dropped tasks keep their keys and history |
 | Vault (`vault.rs`) | Credentials (write-only), tools, leases, access log, in `state.db` | Home only |
 
 Posting a suggestion claims it before the GitHub write and records success before any merge or CI follow-up; follow-ups never retry. Local PR line notes store path, line and side separately from their text.

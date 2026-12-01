@@ -80,6 +80,7 @@ Before changing an area, read its page (index: [docs/invariants/README.md](docs/
 - Oracles and routine gates: [docs/invariants/oracles.md](docs/invariants/oracles.md)
 - Recall (the derived search index over past sessions): [docs/invariants/recall.md](docs/invariants/recall.md)
 - Folios: [docs/invariants/folios.md](docs/invariants/folios.md)
+- Tasks: [docs/invariants/tasks.md](docs/invariants/tasks.md)
 - Desktop companion: [docs/invariants/desktop.md](docs/invariants/desktop.md)
 - Terminals: [docs/invariants/terminals.md](docs/invariants/terminals.md)
 - Home and runners (replication, placement, moves, updates, backups, Burst, exit routes, trace copies): [docs/invariants/home-and-runners.md](docs/invariants/home-and-runners.md)

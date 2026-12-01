@@ -1,0 +1,12 @@
+# Tasks
+
+The design invariants every change in this area must keep. Read this page before changing the area, and update it in the same commit when a rule changes or a new one appears. [AGENTS.md](../../AGENTS.md) keeps only the cross-cutting rules; index of all areas: [README.md](README.md).
+
+- Tasks are shared workspace records on Home (`launchpad_automation::tasks`, tables `task`, `task_key`, `task_resource`, `task_event`, `task_coverage`). The owner and every session with propose access to the Launchpad CLI of the workspace create, edit, assign, close and reopen any task; assignment and following are coordination, never permissions. There are no task-specific approval gates and no per-bot task settings. Ask (a message to the assignee's thread) is the owner's.
+- Home stamps every write's author from its own records (`tasks::Actor::of_session`, the session's bot or title; the owner for a window), never from a request body. `/api/tasks/{workspace}…` is the agent boundary (`Names::Workspace`); an agent links only its own session.
+- Every write runs in one transaction on Home's single writer: an upsert finds the task that holds its key or creates it, so racing upserts of one key give one task. Home computes every canonical key (`resource_key`); keys outlive the task (done, dropped and merged tasks keep them, a merge moves them to the target and `find_task` follows the redirect).
+- An upsert of an existing task adds evidence and links and leaves its fields alone (the title only with `retitle`, the description only when empty or with `retitle`), and answers which fields it kept. Explicit edits record who changed what as `edit`/`state` events; `verified` changes no timeline.
+- Evidence is not completion: events never change a task's state; closing and reopening are ordinary, reversible edits. An event is unique per task, kind and the link's canonical key.
+- Home writes events only for what it already knows (Suggestion posted, Local PR published or merged, report card filed, item link); nothing polls GitHub or Slack, and a failed observation only logs. Task edits wake no bot.
+- Today stays the only source of attention counts: a task shows the Today items about its resources (GitHub item, Local PR, session) and the list counts them per task, but tasks waiting on you add nothing to Today's count.
+- A task owns no sessions: it has one topic on first use, and its sessions derive from that topic, the item topics of its GitHub resources and the sessions it links.

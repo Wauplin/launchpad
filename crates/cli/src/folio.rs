@@ -634,7 +634,7 @@ fn check_dir(dir: &Path, fix: bool, strict: bool, json: bool) -> Result<i32> {
 }
 
 /// The workspace: `--workspace`, else the workspace of this session (`LAUNCHPAD_SESSION_ID`).
-async fn workspace_of(client: &Client, workspace: Option<String>) -> Result<String> {
+pub(crate) async fn workspace_of(client: &Client, workspace: Option<String>) -> Result<String> {
     if let Some(w) = workspace.filter(|w| !w.trim().is_empty()) {
         return Ok(w.trim().to_string());
     }

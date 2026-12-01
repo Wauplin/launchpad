@@ -15,5 +15,6 @@
   { "ref": { "kind": "card", "id": "p-5" }, "id": "lp:card/p-5", "path": "/?card=proposal%3Ap-5" },
   { "ref": { "kind": "oracle", "id": "ci-red" }, "id": "lp:oracle/ci-red", "path": "/schedules?tab=oracles&oracle=ci-red" },
   { "ref": { "kind": "routine", "id": "r-8" }, "id": "lp:routine/r-8", "path": "/schedules?tab=routines&routine=r-8" },
-  { "ref": { "kind": "note", "id": "howto/slack.md" }, "id": "lp:note/howto/slack.md", "path": "/knowledge?note=howto%2Fslack.md" }
+  { "ref": { "kind": "note", "id": "howto/slack.md" }, "id": "lp:note/howto/slack.md", "path": "/knowledge?note=howto%2Fslack.md" },
+  { "ref": { "kind": "task", "id": "T-12" }, "id": "lp:task/T-12", "path": "/tasks/T-12" }
 ]

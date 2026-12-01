@@ -106,6 +106,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 
 | Web place | Android | Status |
 | --- | --- | --- |
+| Tasks (`/tasks`, `/tasks/<T-n>`, `features/tasks/TasksView.tsx`): the list grouped by whose move it is, New task, a task's Close, Reopen, Edit, Park, Drop, Ask, done-when lines, notes and links (`task.*`) | — | Missing (web first, V1 of first-class tasks) |
 | Schedules (failed count) | `SchedulesScreen`: Routines (Run now, Pause/Resume), Launches (Start now, Cancel), Oracles (Test now, Pause/Resume) | Partial: routine, launch and oracle editors, history and versions ↗ Browser |
 | Folders | `FoldersScreen`, `FolderScreen` (details, its agents, Launch here, Files) | Partial: Add folder and folder settings ↗ Browser |
 | Files (`/projects/<id>/code`): source (checkout, worktrees, branches and tags), folders with Git changes, a file's text with line numbers, images; read-only | `ui/FilesScreen.kt` | Partial: search, commit diffs and syntax colors ↗ Browser (⋯ ↗) |

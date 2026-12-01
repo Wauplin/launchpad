@@ -3031,6 +3031,99 @@ typealias SuggestionTarget = JsonElement
 typealias Target = JsonElement
 
 @Serializable
+data class Task(
+    val id: String = "",
+    val workspace_id: String = "",
+    val number: Double = 0.0,
+    val short: String = "",
+    val title: String = "",
+    val description: String = "",
+    val state: String = "",
+    val waiting_on: String = "",
+    val waiting_bot: String? = null,
+    val waiting_note: String = "",
+    val parked_until: Double? = null,
+    val long_running: Boolean = false,
+    val area: String = "",
+    val assignee: String? = null,
+    val followers: List<String> = emptyList(),
+    val done_when: List<TaskLine> = emptyList(),
+    val topic_id: String? = null,
+    val merged_into: String? = null,
+    val created_by: TaskActor = TaskActor(),
+    val created_at: Double = 0.0,
+    val updated_at: Double = 0.0,
+    val verified_at: Double? = null,
+    val closed_at: Double? = null,
+    val group: String = "",
+    val resources: List<TaskResource> = emptyList(),
+    val latest: TaskEvent? = null,
+)
+
+@Serializable
+data class TaskActor(
+    val kind: String = "",
+    val id: String? = null,
+    val name: String = "",
+    val session_id: String? = null,
+)
+
+@Serializable
+data class TaskCoverage(
+    val source: String = "",
+    val at: Double = 0.0,
+    val partial: Boolean = false,
+    val note: String = "",
+    val by: TaskActor = TaskActor(),
+)
+
+@Serializable
+data class TaskDetail(
+    val task: Task = Task(),
+    val keys: List<String> = emptyList(),
+    val events: List<TaskEvent> = emptyList(),
+    val sessions: List<String> = emptyList(),
+    val today: List<TodayItem> = emptyList(),
+    val redirected_from: String? = null,
+)
+
+@Serializable
+data class TaskEvent(
+    val id: Double = 0.0,
+    val kind: String = "",
+    val link: String? = null,
+    val text: String = "",
+    val happened_at: Double = 0.0,
+    val observed_at: Double = 0.0,
+    val by: TaskActor = TaskActor(),
+)
+
+@Serializable
+data class TaskLine(
+    val text: String = "",
+    val done: Boolean = false,
+    val link: String? = null,
+)
+
+@Serializable
+data class TaskList(
+    val tasks: List<Task> = emptyList(),
+    val coverage: List<TaskCoverage> = emptyList(),
+    val today: Map<String, Double> = emptyMap(),
+)
+
+@Serializable
+data class TaskResource(
+    val key: String = "",
+    val url: String = "",
+    val kind: String = "",
+    val role: String = "",
+    val title: String? = null,
+    val added_by: TaskActor = TaskActor(),
+    val at: Double = 0.0,
+)
+
+@Serializable
 data class TaskWorktree(
     val id: String = "",
     val sessions: List<String> = emptyList(),
@@ -3052,6 +3145,14 @@ data class TaskWorktree(
     val head: String? = null,
     val leftovers: Leftovers? = null,
     val created_at: Double = 0.0,
+)
+
+@Serializable
+data class TaskWrite(
+    val result: String = "",
+    val task: Task = Task(),
+    val kept: List<String> = emptyList(),
+    val related: List<String> = emptyList(),
 )
 
 @Serializable

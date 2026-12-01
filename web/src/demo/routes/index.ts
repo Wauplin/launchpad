@@ -16,4 +16,5 @@ import "./ask";
 import "./oracles";
 import "./folios";
 
+import "./tasks";
 import "./topics";

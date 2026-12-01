@@ -176,6 +176,7 @@ export function Sidebar() {
       <NavItem narrow={narrow} tour="sidebar.today" to="/" icon="okcircle" mark={{ count: today }} title={label("Today", today > 0 && todayTitle)} end={<Count n={today} needs title={todayTitle} />}>
         Today
       </NavItem>
+      <NavItem narrow={narrow} tour="sidebar.tasks" to="/tasks" icon="check" title="Tasks">Tasks</NavItem>
       <NavItem narrow={narrow} tour="sidebar.agents" to="/agents" icon="agents" mark={quotaPaused ? "paused" : running ? "running" : null} title={label("Agents", [quotaPaused && `${quotaPaused} quota paused`, running && `${running} running`].filter(Boolean).join(", "))} end={<AgentCounts quotaPaused={quotaPaused} running={running} />}>
         Agents
       </NavItem>

@@ -23,6 +23,7 @@ pub mod proposals;
 pub mod run_groups;
 pub mod schedules;
 pub mod task_archive;
+pub mod tasks;
 pub mod today;
 
 use anyhow::Result;
@@ -86,6 +87,9 @@ pub fn gen_types(cfg: &ts_rs::Config) -> Result<()> {
     oracle_check::Refused::export_all(cfg)?;
     oracle_views::ToolInfo::export_all(cfg)?;
     folios::FolioDetail::export_all(cfg)?;
+    tasks::TaskList::export_all(cfg)?;
+    tasks::TaskDetail::export_all(cfg)?;
+    tasks::TaskWrite::export_all(cfg)?;
     folios::Rev::export_all(cfg)?;
     folios::Activity::export_all(cfg)?;
     folios::Written::export_all(cfg)?;

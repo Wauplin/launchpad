@@ -51,6 +51,8 @@ pub enum RefKind {
     Routine,
     /// A knowledge base note (`id` its path).
     Note,
+    /// A task (`id` its short number, `T-12`).
+    Task,
 }
 
 impl RefKind {
@@ -69,6 +71,7 @@ impl RefKind {
             RefKind::Oracle => "oracle",
             RefKind::Routine => "routine",
             RefKind::Note => "note",
+            RefKind::Task => "task",
         }
     }
 
@@ -86,6 +89,7 @@ impl RefKind {
             "oracle" => RefKind::Oracle,
             "routine" => RefKind::Routine,
             "note" | "kb" => RefKind::Note,
+            "task" => RefKind::Task,
             _ => return None,
         })
     }
@@ -105,6 +109,7 @@ impl RefKind {
             RefKind::Oracle => "Oracle",
             RefKind::Routine => "Routine",
             RefKind::Note => "Knowledge base note",
+            RefKind::Task => "Task",
         }
     }
 }
@@ -252,6 +257,7 @@ impl LpRef {
             RefKind::Oracle => format!("/schedules{}", q(&[("tab", "oracles".into()), ("oracle", self.id.clone())])),
             RefKind::Routine => format!("/schedules{}", q(&[("tab", "routines".into()), ("routine", self.id.clone())])),
             RefKind::Note => format!("/knowledge{}", q(&[("note", self.id.clone())])),
+            RefKind::Task => format!("/tasks/{}", self.id),
         }
     }
 
@@ -351,6 +357,7 @@ fn parse_url(t: &str) -> Option<LpRef> {
             _ => None,
         },
         ["knowledge"] => simple(RefKind::Note, &get("note")?),
+        ["tasks", id] => simple(RefKind::Task, id),
         _ => None,
     }
 }
@@ -507,6 +514,19 @@ pub async fn resolve(app: &App, ws: Option<&str>, r: &mut LpRef) -> Result<Strin
             let v = json_record(app, "cron_agent", &r.id).await.ok_or_else(|| anyhow::anyhow!(UNKNOWN))?;
             r.title = v["title"].as_str().filter(|t| !t.is_empty()).or_else(|| v["spec"]["text"].as_str()).map(|t| crate::compose::title_from(t, "Routine")).unwrap_or_else(|| "Routine".into());
             inside(crate::scope::of_launch_record(app, "cron_agent", &r.id).await)?
+        }
+        RefKind::Task => {
+            // `T-12` (per workspace: the caller's, else the newest), or the task's ID.
+            let n = r.id.trim_start_matches(['T', 't']).trim_start_matches('-').parse::<i64>().ok();
+            let (id, w0) = (r.id.clone(), ws.map(str::to_string));
+            let found: Option<(String, i64, String)> = app
+                .state_db
+                .call(move |c| Ok(c.query_row("SELECT workspace_id, number, title FROM task WHERE (number = ?1 OR id = ?2) AND (?3 IS NULL OR workspace_id = ?3) ORDER BY created_at DESC LIMIT 1", rusqlite::params![n, id, w0], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?))).optional()?))
+                .await?;
+            let (w, number, title) = found.ok_or_else(|| anyhow::anyhow!(UNKNOWN))?;
+            r.id = format!("T-{number}");
+            r.title = title;
+            inside(Some(w))?
         }
         RefKind::Note => {
             // A note of the knowledge base: the workspace is the caller's (an owner's window names it).

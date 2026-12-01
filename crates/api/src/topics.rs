@@ -117,5 +117,8 @@ struct Link {
 }
 async fn link(State(s): State<Ctx>, Json(q): Json<Link>) -> ApiResult<Value> {
     launchpad_core::ref_use::link(&s.app, &q.session_id, &q.repo, q.number, q.comment_url).await?;
+    let ws = launchpad_core::scope::of_session(&s.app, &q.session_id).await;
+    let title = s.app.sessions.get(&q.session_id).map(|x| x.title.clone()).unwrap_or_default();
+    launchpad_automation::tasks::observe(&s.app, ws.as_deref(), &format!("{}#{}", q.repo, q.number), "session", Some(&format!("lp:session/{}", q.session_id)), &format!("Session linked: {title}")).await;
     Ok(Json(json!({"ok": true})))
 }
