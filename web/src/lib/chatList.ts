@@ -4,13 +4,16 @@
 // its most urgent state and its newest activity. Channels have their own section, except unread ones (Unread) and
 // archived ones (Archived). A routine run's handoffs (other conversations whose threads record the run,
 // `BotThread.run`) fold under the run's row as one group: they leave the sections, and the run's row takes their
-// question, failure or work (a handoff that finished adds nothing). Pure, so it is tested without the app
+// question, failure or work (a handoff that finished adds nothing). A conversation about GitHub items lists them
+// (`items`, shown as a tag before its title): its threads' `github:` keys, its sessions' GitHub references and the
+// item topics (`repo#N`) its sessions joined. Pure, so it is tested without the app
 // (tests/chatList.test.mjs).
 
 import type { Bot } from "../gen/Bot";
 import type { BotThread } from "../gen/BotThread";
 import type { Channel } from "../gen/Channel";
 import type { Session } from "../gen/Session";
+import type { Topic } from "../gen/Topic";
 import { threadOf } from "./botThread.ts";
 import { byName } from "./channelRows.ts";
 import { mainBotOf } from "./conversations.ts";
@@ -49,6 +52,8 @@ export type ThreadChat = {
   routine: string | null;
   /** The newest answer of its bots, one line. */
   line: string;
+  /** The GitHub issues and pull requests it is about (`repo#N`, `chatItems`), first known first. */
+  items: string[];
   last: number;
   section: ChatSection;
   /** The routine run it belongs to (`BotThread.run`, the run's own conversation), when it is one of its handoffs. */
@@ -166,10 +171,34 @@ export type ChatInputs = {
   workspaceId: string | null | undefined;
   /** Channel ID → messages that ask you there (Today's channel rows). */
   asks?: ReadonlyMap<string, number>;
+  /** The workspace's topics: those named after a GitHub item (`repo#N`) tag the chats of their sessions. */
+  topics?: readonly Pick<Topic, "name" | "session_ids">[];
 };
 
+const ITEM = /^(?:[\w.-]+\/)?([\w.-]+)#(\d+)$/;
+/** A GitHub item (`owner/repo#N` or `repo#N`) as `repo#N`, the name of its topic; null for anything else. */
+export function itemName(text: string): string | null {
+  const m = ITEM.exec(text.trim());
+  return m ? `${m[1]}#${m[2]}` : null;
+}
+
+/** The GitHub items a conversation is about, first known first, without repeats: its threads' `github:owner/repo#N`
+ * keys, its sessions' GitHub references (oldest session first), then the item topics its sessions joined (a suggestion,
+ * a note or `launchpad link` adds a session to its item's topic). */
+export function chatItems(keys: readonly (string | null)[], sessions: readonly Session[], topicsOf: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
+  const out = new Map<string, string>();
+  const add = (name: string | null) => { if (name && !out.has(name.toLowerCase())) out.set(name.toLowerCase(), name); };
+  for (const k of keys) if (k?.startsWith("github:")) add(itemName(k.slice(7)));
+  for (const s of sessions) for (const r of s.launch_spec.github_refs ?? []) if (r.number != null) add(itemName(`${r.repo}#${r.number}`));
+  for (const s of sessions) for (const t of topicsOf.get(s.id) ?? []) add(itemName(t));
+  return [...out.values()];
+}
+
 /** Every chat of the workspace, newest activity first. */
-export function buildChats({ bots, sessions, threads, channels, workspaceId, asks }: ChatInputs): Chat[] {
+export function buildChats({ bots, sessions, threads, channels, workspaceId, asks, topics }: ChatInputs): Chat[] {
+  // Each session's item topics.
+  const topicsOf = new Map<string, string[]>();
+  for (const t of topics ?? []) if (itemName(t.name)) for (const id of t.session_ids) topicsOf.set(id, [...(topicsOf.get(id) ?? []), t.name]);
   const mine = new Map(bots.filter((b) => b.workspace_id === workspaceId).map((b) => [b.id, b]));
   // Each bot thread's sessions, oldest first.
   const byThread = new Map<string, Session[]>();
@@ -223,6 +252,7 @@ export function buildChats({ bots, sessions, threads, channels, workspaceId, ask
       participants: parts.map((p) => p.bot), session: state, sessionIds: all.map((s) => s.id), ...status,
       unseen: current.some(unseenTurn), archived, routine,
       line: isNoUpdateText(answer) ? "No update (a routine with nothing to report)" : answer,
+      items: chatItems(list.map((t) => t.key), [...all].sort((x, y) => x.started_at - y.started_at), topicsOf),
       last: Math.max(newest[0]?.status_since ?? 0, ...list.map((t) => t.archived_at ?? t.created_at)),
       section: sectionOf(current, archived),
       run: list.find((t) => t.run && t.run !== id)?.run ?? null, parent: null, children: [],
@@ -279,10 +309,10 @@ function channelLine(c: Channel): string {
 /** The bots a chat involves: a conversation's participants, a channel's members. */
 export const chatBots = (c: Chat): string[] => (c.kind === "thread" ? c.participants.map((b) => b.id) : c.members);
 
-/** The lower-cased text the search box matches: title, last line, bots, a channel's purpose. */
+/** The lower-cased text the search box matches: title, last line, bots, GitHub items, a channel's purpose. */
 export function chatSearchText(c: Chat): string {
   const names = c.kind === "thread" ? c.participants.map((b) => b.settings.name) : c.channel.members.map((m) => m.name);
-  return [c.title, c.line, ...names, c.kind === "channel" ? `${c.channel.title} ${c.channel.purpose}` : c.routine ?? ""].join("\n").toLocaleLowerCase();
+  return [c.title, c.line, ...names, c.kind === "channel" ? `${c.channel.title} ${c.channel.purpose}` : [c.routine ?? "", ...c.items].join("\n")].join("\n").toLocaleLowerCase();
 }
 
 /** The chats a search and a bot filter keep. Every selected bot must take part in the chat (a conversation's bots,

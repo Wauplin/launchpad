@@ -317,6 +317,14 @@ export function BotChip({ name, routine, className = "" }: { name: string; routi
   return <span title={title} aria-label={routine ? `${name}, routine run` : undefined} className={`inline-flex h-4 max-w-[45%] shrink-0 items-center gap-1 rounded px-1.5 align-[1px] text-[11px] font-semibold whitespace-nowrap bg-teal-soft text-teal-ink ${className}`}>{routine && <Icon name="refresh" size={12} />}<span className="truncate">{name}</span></span>;
 }
 
+/** The GitHub issues or pull requests a chat is about (`repo#N`), as a small chip before its title (Chats list), shaped
+ * like `BotChip`: the first one's number, and how many more. */
+export function ItemChip({ items, className = "" }: { items: readonly string[]; className?: string }) {
+  if (!items.length) return null;
+  const first = items[0].slice(items[0].lastIndexOf("#"));
+  return <span title={`About ${items.join(", ")}`} className={`inline-flex h-4 shrink-0 items-center gap-1 rounded px-1.5 align-[1px] text-[11px] font-semibold whitespace-nowrap bg-teal-soft text-teal-ink ${className}`}>{first}{items.length > 1 && <span className="font-normal">+{items.length - 1}</span>}</span>;
+}
+
 /** A routine run that is no bot's session, as a small repeat icon before its title (Agents list). */
 export function RoutineMark({ routine }: { routine: string }) {
   return <span title={`Started by the routine “${routine}”`} aria-label="Routine run" className="inline-flex shrink-0 text-teal-ink"><Icon name="refresh" size={12} /></span>;

@@ -1,6 +1,7 @@
 // The Chats list (the laptop's side column, the phone's Chats tab): a search and a bot filter over every chat of the
 // workspace, grouped by state like Agents (Needs you, Unread, Running, Quota paused, Sleeping, Failed, Done,
-// Channels, Archived). Rows look like agent rows: a conversation of bots has its bots' square marks, a channel or DM
+// Channels, Archived). Rows look like agent rows (a conversation about GitHub items has a `#N` chip before its title, like the bot chip of an
+// agent row): a conversation of bots has its bots' square marks, a channel or DM
 // a grey "#" or "↔" mark and the word Channel or DM. A row opens the chat; its ⋯ pins it (a sidebar shortcut),
 // renames (in the chat's header), mutes a channel for you (no unread mark or count), archives or brings back a conversation and opens its trace in Agents. Channels are archived from their
 // settings, never from this list. On the phone, swiping an open conversation's row to the right uncovers Archive; only a
@@ -19,7 +20,7 @@ import { PullToRefresh } from "@/components/PullToRefresh";
 import { SwipeReveal } from "@/components/SwipeReveal";
 import { toast, toastError } from "@/components/Toast";
 import { ActionMenuItem } from "@/components/ActionButton";
-import { Count, Empty, ErrorState, Loading, MoreMenu, RoutineMark, StatusBadge } from "@/components/ui";
+import { Count, Empty, ErrorState, ItemChip, Loading, MoreMenu, RoutineMark, StatusBadge } from "@/components/ui";
 import { useArchiveThread, useRenameRequest } from "@/features/chat/BotThreads";
 import type { Bot } from "@/gen/Bot";
 import { runAction } from "@/lib/actions";
@@ -69,6 +70,7 @@ const ChatRow = memo(function ChatRow({ chat, selected, pinned, onPin, onArchive
         <span className={`flex min-w-0 items-center gap-1.5 text-[13px] leading-[1.35] ${chat.archived ? "font-medium text-ink-2" : bold ? "font-semibold" : "font-medium"}`} title={chat.title}>
           {thread?.routine && <RoutineMark routine={thread.routine} />}
           {pinned && <span className="inline-flex shrink-0 text-teal-ink" title="Pinned in the sidebar" aria-hidden><Icon name="pin" size={12} /></span>}
+          {thread && <ItemChip items={thread.items} />}
           <span className="min-w-0 truncate">{chat.title}</span>
           {channel?.channel.owner_muted && <span className="inline-flex shrink-0 text-ink-3" title="Muted: only asks and mentions of you add an unread mark" aria-hidden><Icon name="bell-off" size={12} /></span>}
         </span>

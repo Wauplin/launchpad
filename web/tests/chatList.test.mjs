@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildChats, chatSections, chatTitle, filterChats, participantOrder } from "../src/lib/chatList.ts";
+import { buildChats, chatItems, chatSections, chatTitle, filterChats, itemName, participantOrder } from "../src/lib/chatList.ts";
 
 const bot = (id, workspace_id = "w") => ({ id, workspace_id, settings: { name: id.toUpperCase() } });
 let n = 0;
@@ -132,4 +132,19 @@ test("a routine run's handoffs fold under its row and only their questions, fail
   const archived = new Map([...threads, ["h", [thread("h", "run", 10, { key: "routine:brief.toml", run, archived_at: 200 })]]]);
   chats = buildChats({ bots, sessions: [session("h", "run", 100, { status: "closed" }), session("py", "hub", 110), session("docs", "hub", 120), session("docs", "own", 50)], threads: archived, channels: [], workspaceId: "w" });
   assert.equal(chats.find((c) => c.id === "py:hub").parent, null);
+});
+
+test("a conversation lists its GitHub items: thread keys, session references, then item topics", () => {
+  assert.equal(itemName("huggingface/huggingface_hub#5428"), "huggingface_hub#5428");
+  assert.equal(itemName("hub-docs#3057"), "hub-docs#3057");
+  assert.equal(itemName("Agent status check"), null);
+  const s1 = { id: "s1", launch_spec: { github_refs: [{ repo: "huggingface/hub-docs", number: 3057, kind: "pr" }, { repo: "o/r", number: null, kind: "pr" }] } };
+  const s2 = { id: "s2", launch_spec: { github_refs: [] } };
+  const topics = new Map([["s2", ["huggingface.js#2858", "hub-docs#3057", "Agent status check"]]]);
+  assert.deepEqual(chatItems(["github:huggingface/huggingface_hub#5428", "routine:x.toml", null], [s1, s2], topics), ["huggingface_hub#5428", "hub-docs#3057", "huggingface.js#2858"]);
+  // Through buildChats: topics tag the chats of their sessions, and the search finds them.
+  const s = session("a", "t", 10);
+  const chats = buildChats({ bots: [bot("a")], sessions: [s], threads: new Map([["a", [thread("a", "t", 1)]]]), channels: [], workspaceId: "w", topics: [{ name: "huggingface_hub#5428", session_ids: [s.id] }, { name: "Misc", session_ids: [s.id] }] });
+  assert.deepEqual(chats[0].items, ["huggingface_hub#5428"]);
+  assert.equal(filterChats(chats, { needle: "5428" }).length, 1);
 });

@@ -15,6 +15,7 @@ import { useChatsStore } from "@/stores/chats";
 import { useSessions } from "@/lib/queries";
 import { useScope } from "@/lib/workspace";
 import { useChannelAsks, useTodayHere } from "@/features/today/data";
+import { useTopics } from "@/features/topics/data";
 
 export type ChatPin = { target: string; workspace_id: string; at: number };
 
@@ -69,12 +70,13 @@ export function useChats(): { chats: Chat[]; loading: boolean; error: Error | nu
   const asks = useChannelAsks();
   const pins = useChatPins().data;
   const threads = useChatThreads().data;
+  const topics = useTopics().data;
   const chats = useMemo(() => {
     const mine = (botsQuery.data ?? []).filter((b) => b.workspace_id === ws);
     // Loaded: every bot has its list (possibly empty); while loading, the threads its sessions name stand in.
     const byBot = new Map<string, BotThread[] | undefined>(mine.map((b) => [b.id, threads ? threads.threads.filter((t) => t.bot_id === b.id) : undefined]));
-    return sharedChats({ bots: mine, sessions: sessions ?? [], threads: byBot, channels, workspaceId: ws, asks }, [botsQuery.data, sessions, channels, ws, asks, threads]);
-  }, [botsQuery.data, sessions, channels, ws, asks, threads]);
+    return sharedChats({ bots: mine, sessions: sessions ?? [], threads: byBot, channels, workspaceId: ws, asks, topics }, [botsQuery.data, sessions, channels, ws, asks, threads, topics]);
+  }, [botsQuery.data, sessions, channels, ws, asks, threads, topics]);
   const pinned = useMemo(() => new Set((pins ?? []).map((p) => p.target)), [pins]);
   const loadedArchived = useMemo(() => new Set(chats.filter((c) => c.kind === "thread" && c.archived).map((c) => c.id)).size, [chats]);
   return { chats, loading: botsQuery.isLoading, error: botsQuery.error, pinned, archivedMore: Math.max(0, (threads?.archived_total ?? 0) - loadedArchived) };
