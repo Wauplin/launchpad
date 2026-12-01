@@ -34,6 +34,7 @@ object Links {
         "chat" -> ref.thread?.let { Route.Conversation(ref.id, it, label) }
         "channel" -> Route.ChannelChat(ref.id, label)
         "folio" -> Route.FolioReader(ref.id, label)
+        "task" -> Route.Task(ref.id, label)
         else -> null
     }
 

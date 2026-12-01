@@ -104,6 +104,15 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** A one-line Markdown title (a task's): its inline Markdown in the title size; `done` greys and strikes it. */
+@Composable
+fun MarkdownTitle(text: String, modifier: Modifier = Modifier, done: Boolean = false) {
+    val doc = remember(text) { parser.parse(text) }
+    val only = doc.children().singleOrNull() as? Paragraph
+    if (only == null) { Markdown(text, modifier); return }
+    SelectionContainer { Box(modifier) { InlineText(only, size = Type.title, weight = FontWeight.SemiBold, muted = done) } }
+}
+
 @Composable
 private fun Block(node: Node, depth: Int = 0) {
     val c = LocalLp.current
@@ -166,7 +175,7 @@ private fun Table(table: TableBlock) {
 }
 
 @Composable
-private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Type.body, weight: FontWeight = FontWeight.Normal) {
+private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Type.body, weight: FontWeight = FontWeight.Normal, muted: Boolean = false) {
     val c = LocalLp.current
     val context = LocalContext.current
     val handler = LocalLinkHandler.current
@@ -194,7 +203,7 @@ private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Typ
             node.children().forEach(::walk)
         }
     }
-    Text(text, fontSize = size, fontWeight = weight, color = c.ink)
+    Text(text, fontSize = size, fontWeight = weight, color = if (muted) c.ink3 else c.ink, textDecoration = if (muted) TextDecoration.LineThrough else null)
 }
 
 /** Plain text with its links made tappable (messages that are not Markdown: channel posts, the owner's own text). */

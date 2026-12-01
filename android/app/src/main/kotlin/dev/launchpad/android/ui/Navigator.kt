@@ -34,6 +34,9 @@ sealed interface Route {
     data class Folder(val id: String, val title: String = "") : Route
     /** A folder's Files (`/projects/<id>/code`): read-only. */
     data class Files(val projectId: String, val title: String = "") : Route
+    data object Tasks : Route
+    /** A task (`/tasks/T-12`): `id` is its short ID. */
+    data class Task(val id: String, val title: String = "") : Route
     data object Topics : Route
     data class Topic(val id: String, val title: String = "") : Route
     data object Knowledge : Route
@@ -70,6 +73,7 @@ private fun parentOf(route: Route): Route? = when (route) {
     is Route.FolioReader -> Route.Folios
     is Route.Folder -> Route.Folders
     is Route.Files -> Route.Folder(route.projectId, route.title)
+    is Route.Task -> Route.Tasks
     is Route.Topic -> Route.Topics
     is Route.KnowledgeNote -> Route.Knowledge
     is Route.Terminal -> Route.Terminals
@@ -173,6 +177,8 @@ fun webPath(route: Route?, workspace: String, tab: Tab = Tab.Today): String {
         Route.Folders -> "/projects?ws=$ws"
         is Route.Folder -> "/projects/${e(route.id)}?ws=$ws"
         is Route.Files -> "/projects/${e(route.projectId)}/code?ws=$ws"
+        Route.Tasks -> "/tasks?ws=$ws"
+        is Route.Task -> "/tasks/${e(route.id)}?ws=$ws"
         Route.Topics -> "/topics?ws=$ws"
         is Route.Topic -> "/topics/${e(route.id)}?ws=$ws"
         Route.Knowledge -> "/knowledge?ws=$ws"

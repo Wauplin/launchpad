@@ -67,7 +67,7 @@ export const automation: Chapter = {
     {
       id: "automation.task", route: "/tasks/T-4", anchor: "task.page",
       title: "One task",
-      body: "A task is its title, free-form notes and the links you pasted (a Slack thread, a pull request). Everything saves as you type. T-4 is its short ID, to name it in a message or `lp:task/T-4`.",
+      body: "A task is its title, free-form notes and its links (a Slack thread, a pull request). Title and notes read as Markdown; Edit changes them and Save keeps them, and + adds a link. T-4 is its short ID, to name it in a message or `lp:task/T-4`.",
     },
   ],
 };

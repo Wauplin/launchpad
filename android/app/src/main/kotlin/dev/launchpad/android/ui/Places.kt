@@ -164,6 +164,7 @@ fun MoreScreen() {
     val unseen = rememberRead("knowledge-unseen", "/api/knowledge/unseen", MapSerializer(String.serializer(), Int.serializer()), "kb").value?.get(workspace) ?: 0
     val setup = rememberRead("setup-checklist", "/api/setup/checklist", Checklist.serializer()).value?.required_left?.toInt() ?: 0
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PlaceRow("check", "Tasks") { Graph.nav.open(Route.Tasks) }
         PlaceRow("clock", "Schedules", if (failed > 0) "$failed failed" else null, attn = failed > 0) { Graph.nav.open(Route.Schedules) }
         PlaceRow("folder", "Folders") { Graph.nav.open(Route.Folders) }
         PlaceRow("folio", "Folios", if (unsent > 0) "$unsent unsent" else null) { Graph.nav.open(Route.Folios) }

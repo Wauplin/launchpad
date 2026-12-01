@@ -12,9 +12,11 @@ Open **Tasks** in the laptop sidebar (under Today) or in **More** on the phone. 
 
 ## A task
 
-- The **title** and the **notes** save as you type: there is no Save button. When an agent changed the notes while you were typing, Launchpad says so and lets you keep your text or take theirs.
-- **Links**: paste one into the field and press Enter (a URL, `owner/repo#12` or an `lp:` ID); × removes it. The same link twice is kept once.
-- **Delete** (top of the task) is for a task added by mistake. **Copy link** is in ⋯.
+- The **title** and the **notes** show as Markdown (links, lists, code), with the short ID and when the task was added, done or last edited. The checkbox beside the title marks it done or reopens it.
+- **Edit** (top of the task, beside Delete) turns the title and the notes into fields; **Save** keeps both, **Cancel** leaves them as they were. Typed text survives leaving the page in the same window: the task opens in Edit again with "Draft kept" until you save or cancel. When an agent changed the notes while you were editing, Save says so and lets you keep your text or take theirs.
+- **Links**: tap one to open it (a URL in the browser, an `lp:` ID at its object); × removes it. **+** (Add link) shows a field: paste a URL, `owner/repo#12` or an `lp:` ID and press Enter or **Add**; the field hides again after adding or **Cancel**. The same link twice is kept once.
+- **Delete** (top of the task) is for a task added by mistake and asks first. **Copy link** is in ⋯.
+- The Android app has the same list and task pages (More → Tasks), and opens `lp:task/…` links there.
 
 ## Agents
 

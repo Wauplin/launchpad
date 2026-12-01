@@ -106,7 +106,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 
 | Web place | Android | Status |
 | --- | --- | --- |
-| Tasks (`/tasks`, `/tasks/<T-n>`, `features/tasks/TasksView.tsx`): the shared todo list with quick add and a done checkbox per row, Done below, and a task's title, notes (saved as you type), links and Delete (`task.*`) | — | Missing (web first) |
+| Tasks (`/tasks`, `/tasks/<T-n>`, `features/tasks/TasksView.tsx`): the shared todo list with quick add and a done checkbox per row, Done below; a task's title and notes as Markdown with the done checkbox, Edit (title and notes fields, Save, Cancel, the notes conflict choice), links (open, ×, + Add link reveals the field), Delete (confirmation) and ⋯ Copy link (`task.*`) | `TasksScreen`, `TaskScreen` (`ui/TasksScreen.kt`; `lp:task/` links open it) | Partial: no ⋯ Copy link; unsaved edits survive rotation, not leaving the page |
 | Schedules (failed count) | `SchedulesScreen`: Routines (Run now, Pause/Resume), Launches (Start now, Cancel), Oracles (Test now, Pause/Resume) | Partial: routine, launch and oracle editors, history and versions ↗ Browser |
 | Folders | `FoldersScreen`, `FolderScreen` (details, its agents, Launch here, Files) | Partial: Add folder and folder settings ↗ Browser |
 | Files (`/projects/<id>/code`): source (checkout, worktrees, branches and tags), folders with Git changes, a file's text with line numbers, images; read-only | `ui/FilesScreen.kt` | Partial: search, commit diffs and syntax colors ↗ Browser (⋯ ↗) |
