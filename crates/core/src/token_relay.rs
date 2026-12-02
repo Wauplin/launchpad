@@ -3,7 +3,7 @@
 //! log and streams the answer back. Revoke, Stop and Archive end the lease here at once.
 //!
 //! Every other connection of a Burst agent leaves from Home too (`tcp`): the job's traffic has one exit, Home's,
-//! limited to public addresses.
+//! limited to public addresses (and Hugging Face's in-VPC Xet hosts).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -127,7 +127,8 @@ pub async fn upstream(app: &App, runner_id: &str, lease_id: &str, host: &str, me
 }
 
 /// Home: opens a TCP connection for a Burst runner's agent and streams it both ways. Public addresses only
-/// (`netcap::public`), checked on the address Home connects to. Errors carry `errno <n>` for the agent.
+/// (`netcap::public`), plus private-network ones for Hugging Face's in-VPC Xet hosts (`netcap::hf_private_host`),
+/// checked on the address Home connects to. Errors carry `errno <n>` for the agent.
 pub async fn tcp(app: &App, runner_id: &str, host: &str, port: u16, body: ByteStream) -> Result<HttpReply> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     anyhow::ensure!(crate::runners::is_burst(app, runner_id).await, "errno {}: only Burst runners send their traffic through Home", libc::EACCES);
@@ -145,7 +146,9 @@ pub async fn tcp(app: &App, runner_id: &str, host: &str, port: u16, body: ByteSt
         Ok(ip) => vec![std::net::SocketAddr::new(ip, port)],
         Err(_) => tokio::net::lookup_host((host, port)).await.map_err(|e| anyhow::anyhow!("errno {}: {host}: {e}", libc::EHOSTUNREACH))?.collect(),
     };
-    let allowed: Vec<_> = addrs.into_iter().filter(|a| crate::netcap::public(a.ip())).collect();
+    // Hugging Face's in-VPC Xet hosts may also resolve to private-network addresses (never loopback or metadata).
+    let hf = crate::netcap::hf_private_host(host);
+    let allowed: Vec<_> = addrs.into_iter().filter(|a| crate::netcap::public(a.ip()) || (hf && crate::netcap::private_network(a.ip()))).collect();
     anyhow::ensure!(!allowed.is_empty(), "errno {}: {host} is not a public address", libc::EACCES);
     let mut last = libc::ECONNREFUSED;
     let mut stream = None;

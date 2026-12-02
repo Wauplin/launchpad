@@ -111,6 +111,23 @@ pub fn public(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether Home also relays a Burst connection to a private address of this host: Hugging Face's in-VPC Xet
+/// endpoints (`*.xethub.hf.co`, such as `cas-server-direct`), which huggingface.co hands to requests from Home's
+/// Space and whose DNS resolves only to private addresses.
+pub fn hf_private_host(host: &str) -> bool {
+    const SUFFIX: &str = ".xethub.hf.co";
+    let host = host.trim_end_matches('.');
+    host.len() > SUFFIX.len() && host.get(host.len() - SUFFIX.len()..).is_some_and(|s| s.eq_ignore_ascii_case(SUFFIX))
+}
+
+/// A private-network unicast address (IPv4 RFC 1918, IPv6 unique local): what `hf_private_host` may also reach.
+pub fn private_network(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.is_private(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00 && !refused(IpAddr::V6(v6), 0),
+    }
+}
+
 /// The first line the supervisor sends on a captured connection.
 pub fn capture_header(key: &str, dest: &SocketAddr) -> String {
     format!("LPCAP1 {key} {} {}\n", dest.ip().to_canonical(), dest.port())
@@ -354,6 +371,16 @@ pub fn last(runner_id: &str) -> Option<NetworkCheck> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hf_private_hosts_match_the_xethub_suffix_only() {
+        for h in ["cas-server-direct.xethub.hf.co", "CAS-Server.XetHub.HF.co", "cas-server-direct.xethub.hf.co."] {
+            assert!(hf_private_host(h), "{h}");
+        }
+        for h in ["xethub.hf.co", ".xethub.hf.co", "xethub.hf.co.evil.com", "evilxethub.hf.co", "huggingface.co", "cas-server-direct.xethub.hf.com", "é.xethub.hf.c"] {
+            assert!(!hf_private_host(h), "{h}");
+        }
+    }
 
     #[test]
     fn link_local_and_metadata_are_refused_except_dns() {
