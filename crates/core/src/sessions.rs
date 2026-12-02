@@ -682,6 +682,7 @@ impl Sessions {
     /// notification (forwarded to Home, which wakes the owner's phone).
     fn replica_turn_ended(&self, app: &App, s: &Session) {
         crate::ext::extensions().turn_ended(app, s);
+        crate::ref_use::answer(app, s);
     }
 
     /// Applies a change to a session record, stores it, and pushes it to the UI.

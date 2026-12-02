@@ -13,7 +13,7 @@
     "test:attachments": "node --experimental-strip-types --test tests/attachments.test.mjs",
     "test:terminals": "node --experimental-strip-types --test tests/terminals.test.mjs",
     "test:code": "node --experimental-strip-types --test tests/codeSafety.test.mjs",
-    "test:markdown": "node --experimental-strip-types --test tests/commitLinks.test.mjs tests/fileCitations.test.mjs",
+    "test:markdown": "node --experimental-strip-types --test tests/commitLinks.test.mjs tests/fileCitations.test.mjs tests/githubRefs.test.mjs",
     "test:proposals": "node --experimental-strip-types --test tests/proposals.test.mjs tests/oracleFile.test.mjs",
     "test:chat": "node --experimental-strip-types --test tests/chatList.test.mjs tests/chatRows.test.mjs tests/conversations.test.mjs tests/replyGroups.test.mjs tests/channels.test.mjs tests/askRecipient.test.mjs",
     "test:drafts": "node --experimental-strip-types --test tests/draftPersistence.test.mjs",

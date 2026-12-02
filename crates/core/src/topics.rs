@@ -404,7 +404,7 @@ pub async fn group(app: &App, workspace: &str, session: &str, sources: &[String]
 }
 
 /// The newest assistant message Home stored for a session.
-async fn last_answer(app: &App, id: &str) -> Option<String> {
+pub(crate) async fn last_answer(app: &App, id: &str) -> Option<String> {
     let id = id.to_owned();
     let json: String = app.state_db.call(move |c| {
         Ok(c.query_row("SELECT json FROM session_event WHERE session_id = ?1 AND kind = 'assistant_message' ORDER BY seq DESC LIMIT 1", [id], |r| r.get(0))?)

@@ -182,16 +182,17 @@ private fun InlineText(node: Node, size: androidx.compose.ui.unit.TextUnit = Typ
     val styles = TextLinkStyles(SpanStyle(color = c.tealInk, textDecoration = TextDecoration.Underline))
     val text = remember(node, c, handler) {
         buildAnnotatedString {
+            var inLink = false
             fun walk(n: Node) {
                 when (n) {
-                    is MdText -> append(n.literal)
+                    is MdText -> if (inLink) append(n.literal) else appendShortRefs(n.literal, styles) { url -> if (handler?.invoke(url) != true) Links.open(context, url) }
                     is Code -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = c.sunk)) { append(n.literal) }
                     is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { n.children().forEach(::walk) }
                     is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { n.children().forEach(::walk) }
                     is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { n.children().forEach(::walk) }
                     is Link -> {
                         val url = n.destination
-                        withLink(LinkAnnotation.Clickable(url, styles) { if (handler?.invoke(url) != true) Links.open(context, url) }) { n.children().forEach(::walk) }
+                        withLink(LinkAnnotation.Clickable(url, styles) { if (handler?.invoke(url) != true) Links.open(context, url) }) { inLink = true; n.children().forEach(::walk); inLink = false }
                     }
                     is MdImage -> append("[image: ${n.title ?: n.destination}]")
                     is SoftLineBreak -> append(" ")
@@ -216,16 +217,38 @@ fun LinkedText(text: String, color: androidx.compose.ui.graphics.Color = LocalLp
         buildAnnotatedString {
             var at = 0
             for (m in URL.findAll(text)) {
-                append(text.substring(at, m.range.first))
+                appendShortRefs(text.substring(at, m.range.first), styles) { Links.open(context, it) }
                 val url = m.value.trimEnd('.', ',', ')', ';', ':')
                 withLink(LinkAnnotation.Clickable(url, styles) { Links.open(context, url) }) { append(url) }
                 append(m.value.substring(url.length))
                 at = m.range.last + 1
             }
-            append(text.substring(at))
+            appendShortRefs(text.substring(at), styles) { Links.open(context, it) }
         }
     }
     SelectionContainer { Text(annotated, fontSize = Type.body, color = color) }
+}
+
+/**
+ * Short GitHub references (`huggingface/huggingface_hub#5516`) in plain text, linked to the item on github.com like the
+ * web's (`web/src/lib/githubRefs.ts`): GitHub's owner and repository characters, a word boundary before the owner.
+ */
+private val SHORT_REF = Regex("""(?<![\w./@#:\\-])([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})#([1-9]\d{0,9})(?![\w-])""")
+
+/** The github.com URLs of the `owner/repo#N` references of `text`, with their ranges. */
+fun shortRefs(text: String): List<Pair<IntRange, String>> =
+    if ('#' !in text) emptyList()
+    else SHORT_REF.findAll(text).filter { it.groupValues[2] != "." && it.groupValues[2] != ".." }
+        .map { it.range to "https://github.com/${it.groupValues[1]}/${it.groupValues[2]}/issues/${it.groupValues[3]}" }.toList()
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendShortRefs(text: String, styles: TextLinkStyles, open: (String) -> Unit) {
+    var at = 0
+    for ((range, url) in shortRefs(text)) {
+        append(text.substring(at, range.first))
+        withLink(LinkAnnotation.Clickable(url, styles) { open(url) }) { append(text.substring(range)) }
+        at = range.last + 1
+    }
+    append(text.substring(at))
 }
 
 private val URL = Regex("""(https?://\S+|lp:[A-Za-z_]+/\S+)""")

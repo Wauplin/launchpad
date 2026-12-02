@@ -381,9 +381,119 @@ fn parse_link(url: &str) -> Option<ParsedLink> {
     })
 }
 
+/// The issues and pull requests a Markdown text names, first named first, without repeats (at most 20): links
+/// (`https://github.com/o/r/pull/12`, `/issues/12`, with a comment anchor) and short references (`o/r#12`, GitHub's
+/// owner and repository characters, a word boundary before the owner). Code blocks and code spans are skipped, and a
+/// short reference inside a URL (`…/o/r#12`) is not one.
+pub fn items_in_text(text: &str) -> Vec<GitHubRef> {
+    let mut out: Vec<GitHubRef> = Vec::new();
+    let mut add = |repo: String, number: u64, kind: &str, url: String| {
+        if out.len() < 20 && !out.iter().any(|r| r.number == Some(number) && r.repo.eq_ignore_ascii_case(&repo)) {
+            out.push(GitHubRef { url, kind: kind.into(), repo, number: Some(number), title: None });
+        }
+    };
+    let mut fence: Option<(u8, usize)> = None;
+    for line in text.lines() {
+        let t = line.trim_start();
+        let run = |c: u8| t.bytes().take_while(|b| *b == c).count();
+        if let Some((c, n)) = fence {
+            if run(c) >= n && t.trim_start_matches(c as char).trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(c) = b"`~".iter().copied().find(|c| run(*c) >= 3) {
+            fence = Some((c, run(c)));
+            continue;
+        }
+        // Even segments between backticks are prose, odd ones code spans (an unclosed backtick stays prose).
+        let parts: Vec<&str> = line.split('`').collect();
+        let closed = if parts.len().is_multiple_of(2) { parts.len() - 1 } else { parts.len() };
+        for (i, part) in parts.iter().enumerate() {
+            if i % 2 == 1 && i < closed {
+                continue;
+            }
+            for (repo, number, kind, url) in items_in_prose(part) {
+                add(repo, number, kind, url);
+            }
+        }
+    }
+    out
+}
+
+/// One item found: repository, number, kind and canonical URL.
+type Found = (String, u64, &'static str, String);
+
+/// GitHub links and `owner/repo#N` references of prose without code, in order.
+fn items_in_prose(s: &str) -> Vec<Found> {
+    let b = s.as_bytes();
+    let mut found: Vec<(usize, Found)> = Vec::new();
+    // Links: up to a space or a closing bracket or quote, without trailing punctuation.
+    for scheme in ["https://github.com/", "http://github.com/"] {
+        for (at, _) in s.match_indices(scheme) {
+            let end = s[at..].find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '<' | '"' | '\'' | '`')).map_or(s.len(), |e| at + e);
+            let url = s[at..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+            if let Some(p) = parse_link(url).filter(|p| valid_repo(&p.repo)) {
+                let pr = url[scheme.len()..].split('/').nth(2) == Some("pull");
+                found.push((at, (p.repo, p.number, if pr { "pr" } else { "issue" }, p.canonical)));
+            }
+        }
+    }
+    let name = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.');
+    for (hash, _) in s.match_indices('#') {
+        let digits = b[hash + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let after = b.get(hash + 1 + digits);
+        if digits == 0 || digits > 10 || b[hash + 1] == b'0' || after.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')) {
+            continue;
+        }
+        let repo_start = b[..hash].iter().rposition(|c| !name(*c)).map_or(0, |i| i + 1);
+        if repo_start == 0 || b[repo_start - 1] != b'/' {
+            continue;
+        }
+        let slash = repo_start - 1;
+        let owner_start = b[..slash].iter().rposition(|c| !(c.is_ascii_alphanumeric() || *c == b'-')).map_or(0, |i| i + 1);
+        let owner = &s[owner_start..slash];
+        let repo = &s[repo_start..hash];
+        let bounded = owner_start == 0 || !matches!(b[owner_start - 1], b'_' | b'.' | b'/' | b'@' | b'#' | b':' | b'\\');
+        if !bounded || owner.is_empty() || owner.len() > 39 || owner.starts_with('-') || !valid_name(repo) {
+            continue;
+        }
+        let Ok(number) = s[hash + 1..hash + 1 + digits].parse::<u64>() else { continue };
+        let full = format!("{owner}/{repo}");
+        found.push((owner_start, (full.clone(), number, "issue", format!("https://github.com/{full}/issues/{number}"))));
+    }
+    found.sort_by_key(|(at, _)| *at);
+    found.into_iter().map(|(_, f)| f).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn items_in_text_finds_links_and_short_references_outside_code() {
+        let names = |t: &str| items_in_text(t).into_iter().map(|r| format!("{}#{} {}", r.repo, r.number.unwrap(), r.url)).collect::<Vec<_>>();
+        assert_eq!(
+            names("See huggingface/huggingface_hub#5516, and (https://github.com/o/r/pull/7#issuecomment-1). Also huggingface/huggingface_hub#5516 again."),
+            ["huggingface/huggingface_hub#5516 https://github.com/huggingface/huggingface_hub/issues/5516", "o/r#7 https://github.com/o/r/pull/7#issuecomment-1"]
+        );
+        assert_eq!(names("[the PR](https://github.com/a/b.js/pull/12): a/b.js#3"), ["a/b.js#12 https://github.com/a/b.js/pull/12", "a/b.js#3 https://github.com/a/b.js/issues/3"]);
+        for none in [
+            "`o/r#1` is code",
+            "```\no/r#1\n```",
+            "~~~md\nhttps://github.com/o/r/pull/2\n~~~",
+            "https://example.com/o/r#3",
+            "x.y/o/r#4",
+            "mail@o/r#5",
+            "o/r#6abc o/r#0 o/r#07 o/r#",
+            "-o/r#8 o/..#9 _o/r#10",
+            "https://github.com/o/r/commit/abc",
+        ] {
+            assert!(items_in_text(none).is_empty(), "{none}");
+        }
+        assert_eq!(names("start `code` o/r#11 `unclosed o/r#12").len(), 2);
+        assert_eq!(names("```\ncode\n```\nafter o/r#13"), ["o/r#13 https://github.com/o/r/issues/13"]);
+    }
 
     #[test]
     fn github_paths_stay_in_their_repository() {

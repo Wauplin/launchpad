@@ -53,10 +53,11 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Web | Android | Status |
 | --- | --- | --- |
 | Chats list by state (Needs you, Unread, Running, Quota paused, Sleeping, Failed, Done, Channels), newest first, collapsible groups | `ui/Lists.kt` `ChatsScreen` | Native |
-| GitHub item tag before a chat's title (`#N` and `+k`, from thread keys, attached references and `repo#N` topics; `ItemChip`) | — | Missing |
+| GitHub item tag before a chat's title (`#N` and `+k`, from thread keys, attached references, items named in answers and `repo#N` topics; `ItemChip`) | — | Missing |
 | New chat (`/chats?view=start`): pick a bot, first message starts a thread; starters | `NewChatScreen` | Native |
 | New channel (`/chats?new=channel`) | — | ↗ Browser |
 | Bot thread: messages, Markdown, attachments, questions, Send, draft kept | `ConversationScreen` (existing, kept) | Native |
+| Short GitHub references (`owner/repo#N`) in messages link to github.com (`lib/githubRefs.ts`) | `shortRefs` in `ui/Markdown.kt` (`Markdown`, `LinkedText`) | Native |
 | Thread menu: Trace, Rename thread, Archive thread, Bot settings | `ConversationScreen` (`bot.thread-rename`, `bot.thread-archive`) | Partial: Bot settings, pins and Auto title ↗ Browser |
 | Bot settings (`/bots/<id>/settings`) | ↗ | ↗ Browser |
 | Channel / DM: messages, load earlier, reply, mark read | `ChannelScreen` (existing, kept) | Native |

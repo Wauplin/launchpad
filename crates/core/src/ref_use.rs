@@ -42,6 +42,20 @@ pub async fn record(app: &App, session_id: &str, bot_id: Option<&str>, refs: &[G
     }
 }
 
+/// Home, at the end of a bot's turn: the issues and pull requests its answer names (links and `owner/repo#N`,
+/// `github::items_in_text`) are recorded like those of a message, so its chat gets their item tag.
+pub fn answer(app: &App, s: &crate::model::Session) {
+    let Some(bot) = s.launch_spec.bot.as_ref().map(|b| b.id.clone()) else { return };
+    let (app, id) = (app.clone(), s.id.clone());
+    tokio::spawn(async move {
+        let Some(text) = crate::topics::last_answer(&app, &id).await else { return };
+        let refs = crate::github::items_in_text(&text);
+        if !refs.is_empty() {
+            record(&app, &id, Some(&bot), &refs).await;
+        }
+    });
+}
+
 /// The anchor of the comment a reference names (`issuecomment-123`, `discussion_r45`), from its URL's fragment.
 fn comment_anchor(r: &GitHubRef) -> Option<String> {
     let (_, f) = r.url.rsplit_once('#')?;

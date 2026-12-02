@@ -5,7 +5,8 @@
 // Inside a session, inline code naming a file of the session's folder (`hf_file_system.py:407`)
 // becomes a link to the code viewer (CodeLinks context). The code viewer's Markdown preview resolves
 // relative images and links to files of the same source (`links` prop). Verified commit IDs in
-// prose and inline code link to their revision in the session project, even after worktree cleanup.
+// prose and inline code link to their revision in the session project, even after worktree cleanup. Short GitHub
+// references (`owner/repo#N`) link to the item on github.com.
 
 import { installFileCitations, type FileCitations } from "@/lib/fileCitations";
 import { openExternal } from "@/lib/platform";
@@ -18,6 +19,7 @@ import { copyText } from "@/lib/clipboard";
 import { useOpenTerminal, useTerminalsHere } from "@/features/terminals/lib";
 import { toast } from "./Toast";
 import { hasRefNavigator, internalHref, openRef } from "@/lib/refActions";
+import { shortRefs } from "@/lib/githubRefs";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false });
 
@@ -87,6 +89,31 @@ md.core.ruler.push("lp_refs", (state) => {
         last = start + m[2].length;
       }
       if (last === 0) { out.push(t); continue; }
+      if (last < t.content.length) { const x = new state.Token("text", "", 0); x.content = t.content.slice(last); out.push(x); }
+    }
+    block.children = out;
+  }
+});
+// Short GitHub references in prose (`owner/repo#N`, `lib/githubRefs.ts`) link to the item on github.com, like a full
+// URL (linkify). Not inside links or code.
+md.core.ruler.push("github_refs", (state) => {
+  for (const block of state.tokens) {
+    if (block.type !== "inline" || !block.children) continue;
+    const out: typeof block.children = [];
+    let inLink = 0;
+    for (const t of block.children) {
+      if (t.type === "link_open") inLink++;
+      if (t.type === "link_close") inLink--;
+      const refs = t.type === "text" && inLink === 0 ? shortRefs(t.content) : [];
+      if (!refs.length) { out.push(t); continue; }
+      let last = 0;
+      for (const r of refs) {
+        if (r.index > last) { const x = new state.Token("text", "", 0); x.content = t.content.slice(last, r.index); out.push(x); }
+        const open = new state.Token("link_open", "a", 1); open.attrs = [["href", r.url]];
+        const text = new state.Token("text", "", 0); text.content = r.text;
+        out.push(open, text, new state.Token("link_close", "a", -1));
+        last = r.index + r.text.length;
+      }
       if (last < t.content.length) { const x = new state.Token("text", "", 0); x.content = t.content.slice(last); out.push(x); }
     }
     block.children = out;
