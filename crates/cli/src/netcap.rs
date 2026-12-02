@@ -943,7 +943,7 @@ impl Supervisor {
     fn copy_fd(&self, n: &libc::seccomp_notif, fd: u64) -> Result<OwnedFd, i32> {
         // SAFETY: opens a pidfd and copies one descriptor into this process; both are owned below.
         unsafe {
-            let pidfd = libc::syscall(libc::SYS_pidfd_open, n.pid as libc::pid_t, 0) as RawFd;
+            let pidfd = pidfd_open(n.pid);
             if pidfd < 0 {
                 return Err(errno());
             }
@@ -1032,7 +1032,7 @@ impl Supervisor {
         // SAFETY: opens a pidfd, then (once the notification proves the PID still names the notifying process)
         // copies the descriptor into this process; both are closed below.
         unsafe {
-            let pidfd = libc::syscall(libc::SYS_pidfd_open, n.pid as libc::pid_t, 0) as RawFd;
+            let pidfd = pidfd_open(n.pid);
             if pidfd < 0 {
                 return Err(e);
             }
@@ -1177,6 +1177,24 @@ fn write_mem(pid: u32, addr: u64, data: &[u8]) -> bool {
 }
 
 /// The socket inode behind a descriptor of the agent, from `/proc/<pid>/fd`.
+/// A pidfd for the notifying task. Seccomp names the thread that made the call, which in a multi-threaded process
+/// (Go, a Node or Python worker thread) is often not the thread-group leader: plain `pidfd_open` refuses those, so a
+/// thread pidfd (`PIDFD_THREAD`, Linux 6.9) comes first, then one of its thread group. Descriptors are shared by the
+/// threads of a process, so either serves `pidfd_getfd`. A descriptor or -1 with errno set.
+fn pidfd_open(tid: u32) -> RawFd {
+    // SAFETY: pidfd_open takes a PID and flags; the caller owns the descriptor it returns.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, tid as libc::pid_t, libc::O_EXCL) } as RawFd;
+    if fd >= 0 {
+        return fd;
+    }
+    let tgid = std::fs::read_to_string(format!("/proc/{tid}/status"))
+        .ok()
+        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Tgid:").and_then(|v| v.trim().parse::<libc::pid_t>().ok())))
+        .unwrap_or(tid as libc::pid_t);
+    // SAFETY: as above.
+    unsafe { libc::syscall(libc::SYS_pidfd_open, tgid, 0) as RawFd }
+}
+
 fn proc_inode(pid: u32, fd: u64) -> Result<u64, i32> {
     let link = std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).map_err(|e| match e.raw_os_error() {
         Some(libc::ENOENT) => libc::EBADF,
@@ -1339,6 +1357,16 @@ pub fn probe(args: &[String]) -> ! {
     add("unix_path", unix.is_ok(), match &unix {
         Ok(_) => "a Unix socket at a path works".into(),
         Err(e) => format!("a Unix socket at a path failed: {e}"),
+    });
+    // The same from another thread than the main one (Go servers, worker threads): seccomp names that thread.
+    let path = std::env::temp_dir().join(format!("lp-netcap-{}-thread.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let p = path.clone();
+    let unix = std::thread::spawn(move || std::os::unix::net::UnixListener::bind(&p).and_then(|l| std::os::unix::net::UnixStream::connect(&p).map(|_| l)).map(|_| ())).join().unwrap_or_else(|_| Err(std::io::Error::other("the thread panicked")));
+    let _ = std::fs::remove_file(&path);
+    add("unix_thread", unix.is_ok(), match &unix {
+        Ok(_) => "a Unix socket at a path works from another thread".into(),
+        Err(e) => format!("a Unix socket at a path failed from another thread: {e}"),
     });
     let abs = {
         use std::os::linux::net::SocketAddrExt;
