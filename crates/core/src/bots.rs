@@ -987,11 +987,13 @@ pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     }
     let from = context.from.clone();
     let mut spec = next_spec(app, &bot, &thread_id, current.as_ref(), text, attachments, context).await?;
-    // The profile, model and effort chosen above (the thread's own, or a routine's).
-    spec.harness = Some(profile.harness);
-    spec.profile = Some(profile.id.clone());
-    spec.model = resolved.model.clone();
-    spec.effort = resolved.effort.clone();
+    // A routine's own profile, model and effort (its run thread, or a thread that continues one).
+    if run_as.is_some() {
+        spec.harness = Some(profile.harness);
+        spec.profile = Some(profile.id.clone());
+        spec.model = resolved.model.clone();
+        spec.effort = resolved.effort.clone();
+    }
     // The first message of the new session, from another bot or agent: under its header, like `runners::deliver`.
     if let Some(f) = from {
         spec.text = crate::senders::wrap(&f, &spec.text);

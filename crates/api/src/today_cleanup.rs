@@ -286,7 +286,11 @@ pub async fn apply(app: &App, ws: &str, ids: &[String]) -> Result<CleanupOutcome
             record.archived.push(tc::Archived { session_id: i.session_id.clone(), bot_id: i.bot_id.clone(), thread_id: i.thread_id.clone() });
             done.push(thread_item(i));
         }
-        let kept_of = |k: bulk_archive::Kept| CleanupKept { id: k.session_id, kind: "thread".into(), title: k.title, github: None, reason: k.reason };
+        // An ID that is no longer anywhere: removed by an earlier apply, or changed since the preview.
+        let kept_of = |k: bulk_archive::Kept| {
+            let reason = if k.reason == "not an open automation thread of this workspace" { "no longer in Today: already cleaned up, or changed since the preview".into() } else { k.reason };
+            CleanupKept { id: k.session_id, kind: "thread".into(), title: k.title, github: None, reason }
+        };
         kept.extend(out.kept.into_iter().map(kept_of));
         failed.extend(out.failed.into_iter().map(kept_of));
     }
