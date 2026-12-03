@@ -289,13 +289,26 @@ The bot can propose a routine for itself, for example after you say “check thi
 
 ### Routine files
 
-Each routine of a bot is a file of the bot: `routines/<name>.toml`, named after its title (`daily-check.toml`, then `daily-check-2.toml` for a second one with the same title). The file holds the definition: `title`, `paused`, `schedule`, `time_zone`, `instructions`, a `[trigger]` table with its `kind` (`schedule`, `session_done`, `failure` or `channel`) and its fields, `[[conditions]]`, and an optional `[gate]` table for a schedule trigger (see [Gates](oracles.md#gates)). Home keeps the rest in its records: the runs, the next run and what the routine has already seen.
+Each routine of a bot is a file of the bot: `routines/<name>.toml`, named after its title (`daily-check.toml`, then `daily-check-2.toml` for a second one with the same title). The file holds the definition: `title`, `paused`, `schedule`, `time_zone`, the optional `profile`, `model` and `effort` of its run threads, `instructions`, a `[trigger]` table with its `kind` (`schedule`, `session_done`, `failure` or `channel`) and its fields, `[[conditions]]`, and an optional `[gate]` table for a schedule trigger (see [Gates](oracles.md#gates)). Home keeps the rest in its records: the runs, the next run and what the routine has already seen.
 
 ```toml
 title = "Daily check"
 schedule = "0 9 * * 1-5"
 instructions = """
 Look at what changed in your folder since your last run. Report only what needs my attention."""
+
+[trigger]
+kind = "schedule"
+```
+
+**Model per routine.** A routine may run on another profile, model or effort than the bot's: `profile`, `model` and `effort` in its file (in the bot routine API, `routine` cards and `launchpad routine update` bodies too). They apply only to that routine's run threads (and the threads that continue them), never to the bot's other threads or to the profile's defaults. `profile` must be one of bot.toml's `profile` or `profiles`; `model` one of that profile's models (as Home lists them; any model when the list is unknown); `effort` one the model offers. A field left out keeps the default: with its own `profile`, that profile's default model and effort; with its own `model`, the profile's default effort; otherwise the bot's. Each run's quota check uses the routine's profile, and later messages in a run's thread (an answer from a handoff, your reply) keep the routine's settings instead of starting a new thread. A profile, model or effort that is no longer valid is an error of the file: the routine keeps its last good definition.
+
+```toml
+title = "Today cleanup"
+schedule = "0 */3 * * *"
+profile = "codex"
+model = "gpt-6.2-astra"
+instructions = "Run `launchpad today cleanup`, check the preview, then apply it."
 
 [trigger]
 kind = "schedule"

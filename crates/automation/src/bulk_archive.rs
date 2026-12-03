@@ -197,7 +197,7 @@ pub async fn workspace_id(app: &App, workspace: &str) -> Result<String> {
     launchpad_core::workspace::list(app).await?.into_iter().find(|x| x.id == w || x.name.eq_ignore_ascii_case(w)).map(|x| x.id).with_context(|| format!("no workspace {w}"))
 }
 
-async fn groups(app: &App, ws: &str, filter: &Filter) -> Result<Vec<Group>> {
+async fn groups(app: &App, ws: &str, filter: &Filter, except: &crate::task_archive::Except) -> Result<Vec<Group>> {
     let min_age = match filter.older_than.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(t) => i64::from(crate::schedules::parse_minutes(t).map_err(|_| anyhow::anyhow!("older_than takes minutes, hours or days: 45m, 2h, 3d"))?) * 60_000,
         None => 0,
@@ -242,7 +242,7 @@ async fn groups(app: &App, ws: &str, filter: &Filter) -> Result<Vec<Group>> {
         for m in &members {
             let why = match blocker(&m.session, now, min_age) {
                 Some(why) => Some(why),
-                None => match crate::task_archive::waits(app, &m.session).await {
+                None => match crate::task_archive::waits_except(app, &m.session, except).await {
                     Ok(why) => why,
                     Err(e) => Some(format!("a check could not be read: {e:#}")),
                 },
@@ -270,7 +270,12 @@ async fn groups(app: &App, ws: &str, filter: &Filter) -> Result<Vec<Group>> {
 
 /// What Archive automation threads would archive in workspace `ws` now, and the automation threads that stay.
 pub async fn preview(app: &App, ws: &str, filter: &Filter) -> Result<ArchivePreview> {
-    let groups = groups(app, ws, filter).await?;
+    preview_except(app, ws, filter, &crate::task_archive::Except::default()).await
+}
+
+/// `preview`, as if the cards and Suggestions of `except` were already gone (Today cleanup's preview).
+pub async fn preview_except(app: &App, ws: &str, filter: &Filter, except: &crate::task_archive::Except) -> Result<ArchivePreview> {
+    let groups = groups(app, ws, filter, except).await?;
     let mut items = vec![];
     let mut kept = vec![];
     for g in &groups {
@@ -292,7 +297,7 @@ static APPLY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub async fn apply(app: &App, ws: &str, filter: &Filter, ids: &[String]) -> Result<ArchiveOutcome> {
     let _one = APPLY.lock().await;
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let groups = groups(app, ws, filter).await?;
+    let groups = groups(app, ws, filter, &crate::task_archive::Except::default()).await?;
     let (mut archived, mut kept, mut failed) = (vec![], vec![], vec![]);
     let mut seen: HashSet<String> = HashSet::new();
     for g in groups {

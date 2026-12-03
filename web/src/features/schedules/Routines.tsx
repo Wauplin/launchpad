@@ -119,7 +119,7 @@ export function RoutineDetails({ cron, bot, onOpen, onDeleted, onEditFile }: { c
   const harnessName = useHarnessName();
   const projects = useProjects().data ?? [];
   const [busy, setBusy] = useState(false);
-  const [edit, setEdit] = useState<(RoutineDraft & { title: string; instructions: string }) | null>(null);
+  const [edit, setEdit] = useState<(RoutineDraft & { title: string; instructions: string; profile: string; model: string; effort: string }) | null>(null);
   const [editValid, setEditValid] = useState(true);
   const inThread = !!cron.bot_id;
   const channelName = useChannelName();
@@ -133,7 +133,7 @@ export function RoutineDetails({ cron, bot, onOpen, onDeleted, onEditFile }: { c
   };
   const save = () => act(async () => {
     if (!edit) return;
-    await api.patch(`/api/launch/crons/${cron.id}`, { title: edit.title, trigger: edit.trigger, schedule: edit.schedule, conditions: edit.conditions, auto_archive: !!edit.auto_archive, time_zone: browserZone(), gate: edit.trigger.kind === "schedule" ? edit.gate ?? null : null, ...(cron.bot_id ? { instructions: edit.instructions } : {}) });
+    await api.patch(`/api/launch/crons/${cron.id}`, { title: edit.title, trigger: edit.trigger, schedule: edit.schedule, conditions: edit.conditions, auto_archive: !!edit.auto_archive, time_zone: browserZone(), gate: edit.trigger.kind === "schedule" ? edit.gate ?? null : null, ...(cron.bot_id ? { instructions: edit.instructions, profile: edit.profile.trim() || null, model: edit.model.trim() || null, effort: edit.effort.trim() || null } : {}) });
     setEdit(null);
     toast("Routine saved");
   });
@@ -143,6 +143,13 @@ export function RoutineDetails({ cron, bot, onOpen, onDeleted, onEditFile }: { c
       {edit ? <>
         <label className="grid gap-1 text-[12px] font-semibold text-ink-2">Name<input className="field-input font-normal" value={edit.title} maxLength={80} onChange={(e) => setEdit({ ...edit, title: e.target.value })} /></label>
         {cron.bot_id && <label className="grid gap-1 text-[12px] font-semibold text-ink-2">What it does at each run<textarea className="field-input min-h-[90px] py-1.5 font-normal leading-5" value={edit.instructions} onChange={(e) => setEdit({ ...edit, instructions: e.target.value })} /></label>}
+        {cron.bot_id && <div className="grid gap-1 text-[12px] font-semibold text-ink-2">Runs on (optional: empty keeps the bot's)
+          <div className="grid grid-cols-3 gap-2">
+            <input className="field-input font-normal" aria-label="Profile" placeholder="Profile" value={edit.profile} onChange={(e) => setEdit({ ...edit, profile: e.target.value })} />
+            <input className="field-input font-normal" aria-label="Model" placeholder="Model" value={edit.model} onChange={(e) => setEdit({ ...edit, model: e.target.value })} />
+            <input className="field-input font-normal" aria-label="Effort" placeholder="Effort" value={edit.effort} onChange={(e) => setEdit({ ...edit, effort: e.target.value })} />
+          </div>
+        </div>}
         <TriggerFields draft={edit} harness={cron.spec.harness} workspaceId={cron.spec.workspace_id} inThread={inThread} botId={cron.bot_id} onChange={(d) => setEdit({ ...edit, ...d })} onValidityChange={setEditValid} />
         <div className="flex justify-end gap-2">
           <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setEdit(null)}>Cancel</button>
@@ -156,13 +163,13 @@ export function RoutineDetails({ cron, bot, onOpen, onDeleted, onEditFile }: { c
         {cron.file_error && <p className="m-0 rounded-control bg-attn-soft px-2 py-1 text-[12px] text-attn">{cron.file} cannot be used: {cron.file_error}. The routine keeps its last good definition{onEditFile ? "; fix it with Edit as file" : ""}.</p>}
         <p className="m-0 text-ink-2" title={cronTitle(cron)}>{triggerSummary(cron, (id) => projects.find((p) => p.id === id)?.name ?? "a removed folder", channelName, bot?.settings.name)}</p>
         {cron.gate && <p className="m-0 text-[12px] text-ink-2"><Link to="/schedules" search={{ tab: "oracles", oracle: cron.gate.oracle }}>{gateSummary(cron.gate)}</Link>{cron.gate.params && Object.keys(cron.gate.params).length > 0 ? <span className="text-ink-3"> · {Object.entries(cron.gate.params).map(([k, v]) => `${k} = ${String(v)}`).join(" · ")}</span> : null}</p>}
-        <p className="m-0 text-[12px] text-ink-3">{where}</p>
+        <p className="m-0 text-[12px] text-ink-3">{where}{cron.run_as ? ` · runs on ${[cron.run_as.profile, cron.run_as.model, cron.run_as.effort].filter(Boolean).join(" · ")}` : ""}</p>
         {cron.auto_archive && <p className="m-0 text-[12px] text-ink-3">Archives each run {inThread ? "chat " : ""}that ends Done with nothing waiting.</p>}
         {cron.conditions.length > 0 && <ul className="m-0 list-disc pl-5 text-[12px] text-ink-2">{cron.conditions.map((c, i) => <li key={i}>{conditionSummary(c, cron.spec.harness, harnessName)}</li>)}</ul>}
         <p className="m-0 text-[12px] text-ink-3">{success ? `Last successful run ${ago(success.at)} (${success.outcome === "report" ? "report" : "nothing to report"}).` : "No successful run yet."}{cron.last_outcome && !cron.last_outcome.startsWith("Report") && !cron.last_outcome.startsWith("No update") ? ` Last: ${cron.last_outcome}.` : ""}{cron.waiting ? ` Due, waiting: ${cron.waiting}.` : ""}</p>
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn btn-sm btn-primary" disabled={busy} title="Starts a run now, whatever the trigger and the conditions" onClick={() => void act(async () => { onOpen((await api.post<Session>(`/api/launch/crons/${cron.id}/run`)).id); })}><Icon name="play" size={12} />Run now</button>
-          <button className="btn btn-sm" disabled={busy} onClick={() => setEdit({ trigger: cron.trigger, schedule: cron.schedule, conditions: cron.conditions, auto_archive: cron.auto_archive, gate: cron.gate ?? null, title: cron.title, instructions: cron.spec.text })}><Icon name="pencil" size={12} />Edit</button>
+          <button className="btn btn-sm" disabled={busy} onClick={() => setEdit({ trigger: cron.trigger, schedule: cron.schedule, conditions: cron.conditions, auto_archive: cron.auto_archive, gate: cron.gate ?? null, title: cron.title, instructions: cron.spec.text, profile: cron.run_as?.profile ?? "", model: cron.run_as?.model ?? "", effort: cron.run_as?.effort ?? "" })}><Icon name="pencil" size={12} />Edit</button>
           <MoreMenu label={`More actions for ${cron.title}`} width={280}>{(close) => <>
             <MenuItem icon={<Icon name={cron.paused ? "play" : "stop"} size={14} />} label={cron.paused ? "Resume" : "Pause"} detail={cron.bot_paused ? "Resume the bot to resume its routines" : cron.paused ? "Runs start again from the next trigger" : "No run starts until you resume it"} disabled={busy || cron.bot_paused} onClick={() => { close(); void act(async () => { await api.patch(`/api/launch/crons/${cron.id}`, { paused: !cron.paused }); }); }} />
             {onEditFile && <MenuItem icon={<Icon name="file" size={14} />} label="Edit as file" detail={cron.file ?? undefined} onClick={() => { close(); onEditFile(); }} />}

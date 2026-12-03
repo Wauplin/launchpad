@@ -25,6 +25,7 @@ import { useBackClose } from "@/mobile/back";
 import { PullToRefresh } from "@/components/PullToRefresh";
 import { FILTERS, isView, useTodayHere, type TodayItem, type TodayView as View } from "./data";
 import { ItemRow, LOOK } from "./TodayRows";
+import { TodayCleanupDialog } from "./TodayCleanup";
 
 /** Handled in the last 30 days: what it was, what happened and when. */
 const DoneRow = memo(function DoneRow({ item }: { item: TodayItem }) {
@@ -135,6 +136,8 @@ export function TodayView() {
   // Start all applies to Approve cards only: in the Approve filter, and next to the APPROVE heading under All (laptop;
   // the phone keeps its chips row to themselves and shows it only in Approve). An outline button: questions may wait.
   const groupActions = view === "approve" && <StartAll cards={waitingProposals} />;
+  const [cleanup, setCleanup] = useState(false);
+  const headerActions = <>{groupActions}{current && <button className="btn btn-sm" title="Preview what no longer needs you here (cards and Suggestions about closed or merged GitHub items, superseded ones, finished automation threads), then remove it" onClick={() => setCleanup(true)}><Icon name="check" size={12} />Clean up…</button>}</>;
   const meta = items.length ? `${items.length} decision${items.length === 1 ? "" : "s"}` : "Nothing waits";
 
   return (
@@ -142,7 +145,7 @@ export function TodayView() {
       {phone
         // Phone: one first row, the chips (All carries the count) and Start all; its confirmation wraps below.
         ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-2 px-3 py-1"><div className="min-w-[40%] flex-1 basis-0">{chips}</div>{groupActions}</div>
-        : <PageHeader title="Today" meta={<span>{meta}</span>} intro="Everything that waits for your decision, one row each, grouped by what to do. Hover an icon to see what it is; click a title to read more. What waits here reaches GitHub or other people only with your click." actions={groupActions || undefined} tabs={<div className="pb-3">{chips}</div>} />}
+        : <PageHeader title="Today" meta={<span>{meta}</span>} intro="Everything that waits for your decision, one row each, grouped by what to do. Hover an icon to see what it is; click a title to read more. What waits here reaches GitHub or other people only with your click." actions={headerActions} tabs={<div className="pb-3">{chips}</div>} />}
       <div ref={ref} className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]" onScroll={() => useKept.setState({ scroll: ref.current?.scrollTop ?? 0 })}>
         {phone && <PullToRefresh target={ref} onRefresh={refresh} />}
         {error ? <ErrorState className="m-4" error={error} /> : loading ? <Loading what="Today" /> : shown.length === 0 && <Empty fill={phone} icon="check" className={phone ? "" : "max-w-text px-5 pt-6"}>{EMPTY[view]}</Empty>}
@@ -160,6 +163,7 @@ export function TodayView() {
         </div>
         <div className="h-4" />
       </div>
+      {cleanup && current && <TodayCleanupDialog workspace={current} onClose={() => setCleanup(false)} />}
     </div>
   );
 }

@@ -17,7 +17,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{BotHandoff, BotLaunch, FileAttachment, ContextProject, LaunchSpec, MessageContext, PermissionMode, Session, SessionStatus, Target, WorktreeOptions};
+use crate::model::{BotHandoff, BotLaunch, FileAttachment, ContextProject, LaunchSpec, MessageContext, PermissionMode, RunAs, Session, SessionStatus, Target, WorktreeOptions};
 use crate::plain;
 use crate::{App, util::now_ms};
 
@@ -146,6 +146,93 @@ pub fn launch_profile<'a>(app: &App, config: &'a crate::config::Config, s: &BotS
         [q.five_hour, q.weekly].into_iter().flatten().map(|w| w.used_percent).filter(|v| v.is_finite()).fold(0.0_f64, f64::max)
     };
     candidates.iter().enumerate().min_by_key(|(i, p)| (profile_rank(p.billing == crate::config::Billing::Subscription, usage(p)), *i)).map(|(_, p)| *p)
+}
+
+/// The profile a new session of the bot starts with: a routine's own (`RunAs.profile`), else `launch_profile`.
+pub fn launch_profile_as<'a>(app: &App, config: &'a crate::config::Config, s: &BotSettings, run_as: Option<&RunAs>) -> Result<&'a crate::config::Profile> {
+    match run_as.and_then(|r| r.profile.as_deref()) {
+        Some(id) => config.profiles.iter().find(|p| p.id == id).with_context(|| format!("the routine's profile {id} no longer exists: choose another one in its file")),
+        None => launch_profile(app, config, s).context("choose a profile for this bot on its page (About → Access)"),
+    }
+}
+
+/// Pure: the model and effort of a new session of the bot on `profile`. A routine's own model or effort wins; a
+/// routine's own profile (or model) takes the profile's defaults rather than bot.toml's, which may belong to another
+/// harness (or model).
+pub fn model_effort(s: &BotSettings, profile: &crate::config::Profile, run_as: Option<&RunAs>) -> (Option<String>, Option<String>) {
+    let own_profile = run_as.is_some_and(|r| r.profile.is_some());
+    let own_model = run_as.and_then(|r| r.model.clone());
+    let model = match &own_model {
+        Some(m) => Some(m.clone()),
+        None if own_profile => profile.model.clone(),
+        None => s.model.clone().or_else(|| profile.model.clone()),
+    };
+    let effort = match run_as.and_then(|r| r.effort.clone()) {
+        Some(e) => Some(e),
+        None if own_profile || own_model.is_some() => profile.effort.clone(),
+        None => s.effort.clone().or_else(|| profile.effort.clone()),
+    };
+    (model, effort)
+}
+
+/// Pure: the profiles a bot allows for its routines' `profile`: bot.toml's `profile` and `profiles`.
+pub fn allowed_profiles(s: &BotSettings) -> Vec<&str> {
+    let mut out: Vec<&str> = s.profile.iter().map(String::as_str).collect();
+    out.extend(s.profiles.iter().map(String::as_str).filter(|p| Some(*p) != s.profile.as_deref()));
+    out
+}
+
+/// Pure: why a routine's `profile`, `model` and `effort` cannot be used (None: they can). `allowed`: the bot's
+/// profiles (`allowed_profiles`); `profile`: the profile its runs would use; `models`: that profile's model list (empty
+/// when unknown: any model goes); `efforts`: the harness's effort levels when the model is not in the list.
+pub fn run_as_problem(run_as: &RunAs, allowed: &[&str], profile: &crate::config::Profile, models: &[crate::model::ModelInfo], efforts: &[String]) -> Option<String> {
+    if let Some(p) = &run_as.profile
+        && !allowed.contains(&p.as_str())
+    {
+        return Some(if allowed.is_empty() {
+            format!("profile: {p} is not one of the bot's profiles (set `profile` or `profiles` in its bot.toml first)")
+        } else {
+            format!("profile: {p} is not one of the bot's profiles ({})", allowed.join(", "))
+        });
+    }
+    let model = run_as.model.as_deref().or(profile.model.as_deref());
+    if let Some(m) = &run_as.model
+        && !models.is_empty()
+        && profile.model.as_deref() != Some(m.as_str())
+        && !models.iter().any(|x| &x.id == m)
+    {
+        let ids: Vec<&str> = models.iter().map(|x| x.id.as_str()).collect();
+        return Some(format!("model: {m} is not one of the models of profile {} ({})", profile.id, ids.join(", ")));
+    }
+    if let Some(e) = &run_as.effort {
+        let levels: &[String] = match model.and_then(|m| models.iter().find(|x| x.id == m)) {
+            Some(info) if !info.efforts.is_empty() => &info.efforts,
+            _ => efforts,
+        };
+        if levels.is_empty() {
+            return Some(format!("effort: {} does not offer effort levels", model.map_or_else(|| profile.id.clone(), str::to_string)));
+        }
+        if !levels.contains(e) {
+            return Some(format!("effort: {e} is not offered by {} ({})", model.unwrap_or("this harness"), levels.join(", ")));
+        }
+    }
+    None
+}
+
+/// Checks a routine's `profile`, `model` and `effort` against the bot and Home's model lists (`run_as_problem`). A
+/// profile with its own model list (`models_url`) is read now; when that read fails, any model goes.
+pub async fn check_run_as(app: &App, bot: &Bot, run_as: &RunAs) -> Result<()> {
+    let config = app.config.get();
+    let profile = launch_profile_as(app, &config, &bot.settings, Some(run_as))?.clone();
+    let defaults = app.models.defaults(app, profile.harness);
+    let models = match &profile.models_url {
+        Some(url) => crate::profiles::models(url).await.unwrap_or_default(),
+        None => defaults.models,
+    };
+    match run_as_problem(run_as, &allowed_profiles(&bot.settings), &profile, &models, &defaults.efforts) {
+        Some(why) => bail!("{why}"),
+        None => Ok(()),
+    }
 }
 
 fn profile_rank(subscription: bool, usage: f64) -> u8 {
@@ -769,11 +856,19 @@ pub async fn record_instructions(app: &App, session_id: &str, (version, instruct
 /// (`quota::hold_reason` of the thread's open session when it runs on the bot's profile, else of a new session with
 /// that profile), or None when it may go.
 pub fn quota_hold(app: &App, bot: &Bot, thread: Option<&str>) -> Option<String> {
+    quota_hold_as(app, bot, thread, None)
+}
+
+/// `quota_hold`, for a message with a routine's own profile (`RunAs`): a new thread waits for that profile's quota;
+/// a thread whose open session runs with a routine's own settings waits for that session's.
+pub fn quota_hold_as(app: &App, bot: &Bot, thread: Option<&str>, run_as: Option<&RunAs>) -> Option<String> {
     let config = app.config.get();
-    let profile = launch_profile(app, &config, &bot.settings)?;
+    let profile = launch_profile_as(app, &config, &bot.settings, run_as).ok()?;
     if let Some(t) = thread
         && let Some(c) = crate::bot_threads::open_session(app, &bot.id, t)
-        && (c.launch_spec.profile.as_deref() == Some(profile.id.as_str()) || (bot.settings.profile.is_none() && c.launch_spec.profile.as_ref().is_some_and(|id| bot.settings.profiles.contains(id))))
+        && (c.launch_spec.bot.as_ref().is_some_and(|b| b.run_as.is_some())
+            || c.launch_spec.profile.as_deref() == Some(profile.id.as_str())
+            || (bot.settings.profile.is_none() && c.launch_spec.profile.as_ref().is_some_and(|id| bot.settings.profiles.contains(id))))
     {
         return crate::quota::hold_reason(app, c.harness, &c.launch_spec);
     }
@@ -793,7 +888,7 @@ pub async fn effective_folder(app: &App, s: &BotSettings) -> Result<Option<crate
 /// Sends the owner's message to a thread of the bot (None: a new thread).
 pub async fn message(app: &App, id: &str, thread: Option<&str>, text: String, attachments: Vec<FileAttachment>, context: MessageContext) -> Result<Session> {
     let to = crate::bot_threads::route(crate::bot_threads::Source::Owner { thread });
-    message_with(app, id, Message { text, attachments, context, automatic: false, key: None, to }).await
+    message_with(app, id, Message { text, attachments, context, automatic: false, key: None, to, run_as: None }).await
 }
 
 /// One lock per bot: two messages to the same bot never both decide to start a session of a thread, and the check
@@ -813,6 +908,9 @@ pub struct Message {
     pub key: Option<String>,
     /// Its thread (`bot_threads::route`).
     pub to: crate::bot_threads::To,
+    /// A routine run's own profile, model or effort (`RunAs`): the new thread's session starts with them and keeps
+    /// them. None: the bot's, or those the thread's session already runs with.
+    pub run_as: Option<RunAs>,
 }
 
 /// A message to one of the bot's threads. `automatic` (routines, channels, other agents): a paused bot refuses it,
@@ -825,7 +923,7 @@ pub struct Message {
 /// message to the open session is sent after the lock is released. A session that cannot go on (`rotation`) makes
 /// the message continue in a new thread (`bot_threads::follow_up`); the returned session names it.
 pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
-    let Message { text, attachments, context, automatic, key, to } = m;
+    let Message { text, attachments, context, automatic, key, to, run_as } = m;
     ensure!(!text.trim().is_empty() || !attachments.is_empty() || !context.is_empty(), "the message is empty");
     if let Some(f) = &context.from {
         crate::senders::guard_from(f)?;
@@ -839,7 +937,7 @@ pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     }
     let s = &bot.settings;
     let config = app.config.get();
-    let profile = launch_profile(app, &config, s).context("choose a profile for this bot on its page (About → Access)")?;
+    launch_profile(app, &config, s).context("choose a profile for this bot on its page (About → Access)")?;
     // Checked before the thread is resolved: a message refused for its slot never leaves an empty new thread.
     if automatic && let Some(why) = crate::bot_threads::at_cap(app, &bot, crate::bot_threads::peek(app, id, &to).await?.as_deref()) {
         bail!("{why}");
@@ -852,11 +950,15 @@ pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     };
     crate::bot_threads::note_run(app, id, &thread_id, run.as_deref()).await?;
     let current = crate::bot_threads::session(app, id, &thread_id);
-    let profile = if s.profile.is_none() && !s.profiles.is_empty() {
+    // A routine run's thread keeps the routine's own settings for its later messages and follow-ups.
+    let run_as = run_as.or_else(|| current.as_ref().and_then(|c| c.launch_spec.bot.as_ref()?.run_as.clone()));
+    let profile = launch_profile_as(app, &config, s, run_as.as_ref())?;
+    let profile = if run_as.as_ref().is_none_or(|r| r.profile.is_none()) && s.profile.is_none() && !s.profiles.is_empty() {
         current.as_ref().and_then(|c| config.profiles.iter().find(|p| Some(&p.id) == c.launch_spec.profile.as_ref() && s.profiles.contains(&p.id))).unwrap_or(profile)
     } else { profile };
     let folder = effective_folder(app, s).await?.map(|p| p.id);
-    let resolved = BotSettings { profile: Some(profile.id.clone()), model: s.model.clone().or_else(|| profile.model.clone()), effort: s.effort.clone().or_else(|| profile.effort.clone()), folder, ..s.clone() };
+    let (model, effort) = model_effort(s, profile, run_as.as_ref());
+    let resolved = BotSettings { profile: Some(profile.id.clone()), model, effort, folder, ..s.clone() };
     let reason = rotation(&resolved, current.as_ref().map(Current::of));
     match reason {
         None => {
@@ -885,6 +987,11 @@ pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     }
     let from = context.from.clone();
     let mut spec = next_spec(app, &bot, &thread_id, current.as_ref(), text, attachments, context).await?;
+    // The profile, model and effort chosen above (the thread's own, or a routine's).
+    spec.harness = Some(profile.harness);
+    spec.profile = Some(profile.id.clone());
+    spec.model = resolved.model.clone();
+    spec.effort = resolved.effort.clone();
     // The first message of the new session, from another bot or agent: under its header, like `runners::deliver`.
     if let Some(f) = from {
         spec.text = crate::senders::wrap(&f, &spec.text);
@@ -892,6 +999,7 @@ pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     }
     if let Some(b) = &mut spec.bot {
         b.reason = reason.map(str::to_string);
+        b.run_as = run_as;
     }
     let session = key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let started = crate::runners::launch_anywhere(app, spec, session, automatic).await;
@@ -930,6 +1038,7 @@ pub async fn next_spec(app: &App, bot: &Bot, thread: &str, previous: Option<&Ses
             note: None,
             permission_mode: Some(s.permission_mode),
             previous,
+            run_as: None,
         }),
         mentions: context.mentions,
         skills: context.skills,
@@ -1097,5 +1206,51 @@ mod tests {
         let only: serde_json::Value = serde_json::from_str(&add_block(r#"{"files":[{"name":"a"}]}"#, "J").unwrap()).unwrap();
         assert_eq!(only["text"].as_str().unwrap(), changed_block("J"));
         assert!(add_block("not json", "J").is_none());
+    }
+
+    fn profile(id: &str, model: Option<&str>, effort: Option<&str>) -> crate::config::Profile {
+        serde_json::from_value(serde_json::json!({"id": id, "name": id, "harness": "codex", "model": model, "effort": effort})).unwrap()
+    }
+
+    fn info(id: &str, efforts: &[&str]) -> crate::model::ModelInfo {
+        crate::model::ModelInfo { id: id.into(), display_name: String::new(), description: String::new(), efforts: efforts.iter().map(|e| e.to_string()).collect(), providers: vec![] }
+    }
+
+    #[test]
+    fn a_routine_overrides_only_what_it_names() {
+        let bot = BotSettings { profile: Some("claude".into()), model: Some("opus".into()), effort: Some("max".into()), ..Default::default() };
+        let claude = profile("claude", Some("sonnet"), None);
+        let codex = profile("codex", Some("gpt-default"), Some("medium"));
+        let some = |p: Option<&str>, m: Option<&str>, e: Option<&str>| RunAs { profile: p.map(Into::into), model: m.map(Into::into), effort: e.map(Into::into) };
+        let pair = |m: &str, e: &str| (Some(m.to_string()), Some(e.to_string()));
+        // No override: bot.toml's.
+        assert_eq!(model_effort(&bot, &claude, None), pair("opus", "max"));
+        // Its own profile: that profile's defaults, never bot.toml's model of another harness.
+        assert_eq!(model_effort(&bot, &codex, Some(&some(Some("codex"), None, None))), pair("gpt-default", "medium"));
+        assert_eq!(model_effort(&bot, &codex, Some(&some(Some("codex"), Some("gpt-6.2-astra"), None))), pair("gpt-6.2-astra", "medium"));
+        // Its own model on the bot's profile: the profile's effort, not bot.toml's (another model may not offer it).
+        assert_eq!(model_effort(&bot, &claude, Some(&some(None, Some("haiku"), None))).1, None);
+        assert_eq!(model_effort(&bot, &claude, Some(&some(None, None, Some("low")))), pair("opus", "low"));
+    }
+
+    #[test]
+    fn routine_settings_are_checked_against_the_bot_and_the_model_list() {
+        let bot = BotSettings { profile: Some("claude".into()), profiles: vec!["claude".into(), "codex".into()], ..Default::default() };
+        let allowed = allowed_profiles(&bot);
+        assert_eq!(allowed, ["claude", "codex"]);
+        let codex = profile("codex", None, None);
+        let models = [info("gpt-6.2-astra", &["low", "high"]), info("gpt-mini", &[])];
+        let levels = vec!["minimal".to_string()];
+        let run = |p: Option<&str>, m: Option<&str>, e: Option<&str>| RunAs { profile: p.map(Into::into), model: m.map(Into::into), effort: e.map(Into::into) };
+        assert_eq!(run_as_problem(&run(Some("codex"), Some("gpt-6.2-astra"), Some("high")), &allowed, &codex, &models, &levels), None);
+        assert!(run_as_problem(&run(Some("paid"), None, None), &allowed, &codex, &models, &levels).unwrap().starts_with("profile: paid"));
+        assert!(run_as_problem(&run(Some("codex"), Some("gpt-9"), None), &allowed, &codex, &models, &levels).unwrap().starts_with("model: gpt-9"));
+        assert!(run_as_problem(&run(None, Some("gpt-6.2-astra"), Some("max")), &allowed, &codex, &models, &levels).unwrap().starts_with("effort: max"));
+        // A model without its own levels takes the harness's; an unknown model list accepts any model.
+        assert_eq!(run_as_problem(&run(None, Some("gpt-mini"), Some("minimal")), &allowed, &codex, &models, &levels), None);
+        assert_eq!(run_as_problem(&run(None, Some("anything"), None), &allowed, &codex, &[], &levels), None);
+        assert!(run_as_problem(&run(None, None, Some("high")), &allowed, &codex, &[], &[]).is_some(), "no levels at all");
+        // A bot with no profile in bot.toml allows none.
+        assert!(run_as_problem(&run(Some("codex"), None, None), &[], &codex, &models, &levels).unwrap().contains("bot.toml"));
     }
 }

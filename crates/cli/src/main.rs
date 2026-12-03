@@ -253,10 +253,13 @@ enum Command {
         #[command(subcommand)]
         command: ListOnly,
     },
-    /// What waits for the owner today (JSON), optionally of one workspace.
+    /// What waits for the owner today (JSON), optionally of one workspace; `today cleanup` previews (and with
+    /// `--apply` runs) Today cleanup.
     Today {
         #[arg(long)]
         workspace: Option<String>,
+        #[command(subcommand)]
+        command: Option<TodayCommand>,
     },
     /// What sessions with admin access changed directly, with the values before (JSON).
     Activity {
@@ -549,6 +552,31 @@ async fn logs_command(paths: &Paths, runner: Option<String>, home: bool, local: 
 }
 
 #[derive(Subcommand)]
+enum TodayCommand {
+    /// Today cleanup: lists what would leave the workspace's Today (Suggestions and report cards about GitHub items
+    /// now closed or merged, read live, or superseded by a newer one of the same author; finished automation threads
+    /// with nothing waiting), and what stays with why. Changes nothing unless `--apply` is given: then it removes the
+    /// listed items (or only `--ids`) that are still eligible, each checked again (GitHub read again before each
+    /// write). Running it twice changes nothing; the activity list's Undo brings them back.
+    Cleanup {
+        #[arg(long)]
+        workspace: Option<String>,
+        /// A preview only (the default).
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Remove the listed items.
+        #[arg(long)]
+        apply: bool,
+        /// With --apply: only these item IDs of an earlier preview (a JSON array).
+        #[arg(long, requires = "apply")]
+        ids: Option<String>,
+        /// Print the answers as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum Sessions {
     List {
         #[arg(long)]
@@ -646,6 +674,69 @@ async fn archive_done(paths: &Paths, workspace: Option<String>, bot: Option<Stri
             println!("{what}:");
             for v in &list {
                 println!("  {}: {}", v["title"].as_str().unwrap_or(""), v["reason"].as_str().unwrap_or(""));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `launchpad today cleanup`: the preview, then with `apply` the removal of the previewed items (or of `ids`) that are
+/// still eligible (`today.cleanup`, which checks each one again on Home).
+async fn today_cleanup(paths: &Paths, workspace: Option<String>, apply: bool, ids: Option<String>, json: bool) -> Result<()> {
+    let client = Client::new(paths)?;
+    let pairs: Vec<(&str, &str)> = workspace.as_deref().map(|w| ("workspace", w)).into_iter().collect();
+    let preview = client.json("GET", &query("/api/context/today-cleanup", &pairs), None).await?;
+    let items = preview["items"].as_array().cloned().unwrap_or_default();
+    let line = |v: &serde_json::Value| {
+        let bot = v["bot_name"].as_str().map(|b| format!("{b} · ")).unwrap_or_default();
+        format!("[{}] {bot}{}: {} ({})", v["kind"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["why"].as_str().unwrap_or(""), v["id"].as_str().unwrap_or(""))
+    };
+    let kept_line = |v: &serde_json::Value| format!("[{}] {}: {}", v["kind"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["reason"].as_str().unwrap_or(""));
+    if !apply {
+        if json {
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            return Ok(());
+        }
+        println!("{} item{} would leave Today:", items.len(), if items.len() == 1 { "" } else { "s" });
+        for v in &items {
+            println!("  {}", line(v));
+        }
+        let kept = preview["kept"].as_array().cloned().unwrap_or_default();
+        if !kept.is_empty() {
+            println!("{} stay:", kept.len());
+            for v in &kept {
+                println!("  {}", kept_line(v));
+            }
+        }
+        if !items.is_empty() {
+            println!("Nothing changed. Run again with --apply to remove these {} (or --apply --ids '[…]' for some of them).", items.len());
+        }
+        return Ok(());
+    }
+    let ids: Vec<String> = match ids {
+        Some(text) => serde_json::from_str(&text).context("--ids takes a JSON array of item IDs")?,
+        None => items.iter().filter_map(|v| v["id"].as_str().map(str::to_string)).collect(),
+    };
+    if ids.is_empty() {
+        println!("Nothing to clean up.");
+        return Ok(());
+    }
+    let ws = preview["workspace_id"].as_str().context("the preview names no workspace")?;
+    let out = client.json("POST", &format!("/api/workspaces/{}/today-cleanup", url_segment(ws)), Some(serde_json::json!({"ids": ids}))).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    println!("{}.", out["title"].as_str().unwrap_or("Cleaned up"));
+    for v in out["done"].as_array().into_iter().flatten() {
+        println!("  {}", line(v));
+    }
+    for (what, key) in [("Kept", "kept"), ("Uncertain (check by hand, not retried)", "failed")] {
+        let list = out[key].as_array().cloned().unwrap_or_default();
+        if !list.is_empty() {
+            println!("{what}:");
+            for v in &list {
+                println!("  {}", kept_line(v));
             }
         }
     }
@@ -1764,7 +1855,8 @@ async fn run() -> Result<()> {
             let code = slack::run(&Client::new(&paths)?, profile, args).await?;
             std::process::exit(code)
         }
-        Command::Today { workspace } => list_command(&paths, "/api/today", workspace).await,
+        Command::Today { workspace, command: None } => list_command(&paths, "/api/today", workspace).await,
+        Command::Today { workspace, command: Some(TodayCommand::Cleanup { workspace: w, dry_run: _, apply, ids, json }) } => today_cleanup(&paths, w.or(workspace), apply, ids, json).await,
         Command::Activity { command: ListOnly::List { workspace } } => list_command(&paths, "/api/activity", workspace).await,
         Command::Propose { kind, title, note, replaces, spec_file, session_id } => {
             let text = std::fs::read_to_string(&spec_file).with_context(|| format!("read {}", spec_file.display()))?;
@@ -2008,6 +2100,11 @@ mod proposal_tests {
         assert!(matches!(cli.command, Command::Logs { session: Some(s), home: false, .. } if s == "s1"));
         assert!(Cli::try_parse_from(["launchpad", "logs", "--home", "--runner", "r"]).is_err());
         assert!(matches!(Cli::try_parse_from(["launchpad", "burst", "job", "r1"]).unwrap().command, Command::Burst { command: Burst::Job { .. } }));
+        // `today` alone lists; `today cleanup` previews, `--apply [--ids …]` applies.
+        assert!(matches!(Cli::try_parse_from(["launchpad", "today", "--workspace", "Work"]).unwrap().command, Command::Today { command: None, .. }));
+        assert!(matches!(Cli::try_parse_from(["launchpad", "today", "cleanup", "--workspace", "Work", "--dry-run"]).unwrap().command, Command::Today { command: Some(TodayCommand::Cleanup { apply: false, .. }), .. }));
+        assert!(matches!(Cli::try_parse_from(["launchpad", "today", "cleanup", "--apply", "--ids", "[\"a\"]"]).unwrap().command, Command::Today { command: Some(TodayCommand::Cleanup { apply: true, ids: Some(_), .. }), .. }));
+        assert!(Cli::try_parse_from(["launchpad", "today", "cleanup", "--ids", "[]"]).is_err());
         assert_eq!(utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(utc(1_762_686_245_000), "2025-11-09T11:04:05Z");
         // `bot memory` is a command; other `bot` words stay the short verbs of bot actions.

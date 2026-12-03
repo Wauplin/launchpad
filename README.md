@@ -17,7 +17,7 @@ The script checks your tools and sign-in, creates a private backup bucket and a 
 ## Why Launchpad
 
 - **One place for all your agents.** Start an agent in the right folder with the right context in a few clicks. Follow many runs at once, answer their questions, review their changes and send follow-ups. An agent that must wait (for CI, a deploy, a time) sleeps and Launchpad wakes it later in the same conversation.
-- **One list of decisions.** Today shows what waits for you: questions, finished agents, proposals and GitHub suggestions. Each row has one button, for example Answer, Merge, Review or Start, and the other actions in ⋯.
+- **One list of decisions.** Today shows what waits for you: questions, finished agents, proposals and GitHub suggestions. Each row has one button, for example Answer, Merge, Review or Start, and the other actions in ⋯. **Clean up…** clears cards about closed or merged GitHub items, superseded ones and finished automation threads, after a preview.
 - **Every task in its own worktree.** Each agent works on its own Git branch, so its edits stay separate from your checkout. Merge the branch, review it as a local pull request or discard it.
 - **Your subscription, protected.** Launchpad reads the quota of your Claude and ChatGPT subscriptions, pauses agents before they use paid credits, and continues them when quota is available again. Work that starts without you (routines, hooks, auto-mode cards) waits until a fresh reading confirms quota.
 - **Review from any device.** Review Local PRs and an agent’s suggested review from the laptop or phone, then post it with one click.

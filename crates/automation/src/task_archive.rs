@@ -77,6 +77,21 @@ pub fn local_pr_waits(p: &launchpad_core::predrafts::Predraft, follow: Option<&l
 /// Why the session still waits for the owner or for work in progress, None when nothing does. Any record that cannot
 /// be read is an error: the caller keeps the session.
 pub async fn waits(app: &App, s: &Session) -> Result<Option<String>> {
+    waits_except(app, s, &Except::default()).await
+}
+
+/// What a preview of Today cleanup (`today_cleanup`) would remove before it archives: those cards no longer keep a
+/// session, and the waiting Suggestions are read from `suggestions` instead of `ext::Extensions::waiting_on_owner`.
+#[derive(Clone, Debug, Default)]
+pub struct Except {
+    /// Cards (proposal IDs) the cleanup dismisses.
+    pub proposals: HashSet<String>,
+    /// Session ID → why a Suggestion of it still waits once the cleanup discarded its own. None: ask the extensions.
+    pub suggestions: Option<std::collections::HashMap<String, String>>,
+}
+
+/// `waits`, as if the records of `except` were already gone.
+pub async fn waits_except(app: &App, s: &Session, except: &Except) -> Result<Option<String>> {
     let id = s.id.clone();
     let rows: Vec<String> = app
         .state_db
@@ -94,10 +109,14 @@ pub async fn waits(app: &App, s: &Session) -> Result<Option<String>> {
         return Ok(Some("a follow-up or wake-up is scheduled".into()));
     }
     use crate::proposals::ProposalState as P;
-    if let Some(p) = crate::proposals::list(app).await?.into_iter().find(|p| p.session_id.as_deref() == Some(s.id.as_str()) && matches!(p.state, P::Proposed | P::Starting | P::Failed | P::Uncertain)) {
+    if let Some(p) = crate::proposals::list(app).await?.into_iter().find(|p| p.session_id.as_deref() == Some(s.id.as_str()) && matches!(p.state, P::Proposed | P::Starting | P::Failed | P::Uncertain) && !except.proposals.contains(&p.id)) {
         return Ok(Some(format!("its card “{}” waits", p.title)));
     }
-    if let Some(why) = launchpad_core::ext::extensions().waiting_on_owner(app, &s.id).await? {
+    let suggestion = match &except.suggestions {
+        Some(map) => map.get(&s.id).cloned(),
+        None => launchpad_core::ext::extensions().waiting_on_owner(app, &s.id).await?,
+    };
+    if let Some(why) = suggestion {
         return Ok(Some(why));
     }
     for p in launchpad_core::predrafts::list(app).await?.into_iter().filter(|p| p.session_id.as_deref() == Some(s.id.as_str())) {

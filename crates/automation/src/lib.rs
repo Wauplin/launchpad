@@ -25,6 +25,7 @@ pub mod schedules;
 pub mod task_archive;
 pub mod tasks;
 pub mod today;
+pub mod today_cleanup;
 
 use anyhow::Result;
 use launchpad_core::App;
@@ -77,6 +78,9 @@ pub fn gen_types(cfg: &ts_rs::Config) -> Result<()> {
     activity::Activity::export_all(cfg)?;
     bulk_archive::ArchivePreview::export_all(cfg)?;
     bulk_archive::ArchiveOutcome::export_all(cfg)?;
+    today_cleanup::CleanupPreview::export_all(cfg)?;
+    today_cleanup::CleanupOutcome::export_all(cfg)?;
+    today_cleanup::CleanupUndo::export_all(cfg)?;
     oracles::OracleFile::export_all(cfg)?;
     oracle_eval::Evaluation::export_all(cfg)?;
     oracle_eval::RunResult::export_all(cfg)?;

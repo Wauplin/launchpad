@@ -291,7 +291,7 @@ async fn message(State(s): State<Ctx>, Path(id): Path<String>, headers: axum::ht
         launchpad_channels::queue::queue_for_slot(app, &id, thread.clone(), m.text, m.attachments, m.context).await.map_err(bad)?;
         return Ok(Json(json!({"queued": true, "thread": thread, "status": launchpad_channels::queue::QUEUED_SLOT})));
     }
-    let msg = bots::Message { text: m.text, attachments: m.attachments, context: m.context, automatic: true, key, to };
+    let msg = bots::Message { text: m.text, attachments: m.attachments, context: m.context, automatic: true, key, to, run_as: None };
     let session = bots::message_with(app, &id, msg).await.map_err(bad)?;
     Ok(Json(serde_json::to_value(session).map_err(|e| bad(e.into()))?))
 }

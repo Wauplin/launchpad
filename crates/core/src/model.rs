@@ -882,6 +882,35 @@ pub struct BotLaunch {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, as = "Option<PermissionMode>")]
     pub permission_mode: Option<PermissionMode>,
+    /// A routine's own profile, model or effort (`RoutineFile.profile`, `model`, `effort`) for its run thread: the
+    /// thread keeps them for its later messages and follow-ups instead of the bot's (`bots::rotation`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<RunAs>")]
+    pub run_as: Option<RunAs>,
+}
+
+/// The profile, model and effort a bot routine's run threads use instead of the bot's defaults (`bots::check_run_as`
+/// validates them; `bots::message_with` applies them). Each field left out keeps the default: the bot's profile;
+/// the model and effort of bot.toml, else of the profile (of the routine's own profile when it names one).
+#[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct RunAs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<String>,
+}
+
+impl RunAs {
+    /// None when it overrides nothing.
+    pub fn some(self) -> Option<RunAs> {
+        (self != RunAs::default()).then_some(self)
+    }
 }
 
 impl BotLaunch {

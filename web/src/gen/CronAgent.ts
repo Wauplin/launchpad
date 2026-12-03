@@ -4,6 +4,7 @@ import type { Gate } from "./Gate";
 import type { GateState } from "./GateState";
 import type { LaunchSpec } from "./LaunchSpec";
 import type { RoutineRun } from "./RoutineRun";
+import type { RunAs } from "./RunAs";
 import type { Trigger } from "./Trigger";
 
 export type CronAgent = { id: string, spec: LaunchSpec, title: string, 
@@ -61,6 +62,10 @@ file_error: string | null,
  * `unfinished_work`); a bot routine archives the run's own thread. Off by default.
  */
 auto_archive: boolean, 
+/**
+ * A bot routine's own profile, model and effort for its run threads (`RoutineFile.profile`, `model`, `effort`).
+ */
+run_as?: RunAs, 
 /**
  * Only when an oracle says so (`gates`): schedule triggers only.
  */

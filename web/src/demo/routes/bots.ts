@@ -267,3 +267,21 @@ route("POST", "/api/workspaces/:workspace/archive-done", ({ params, body }) => {
   }
   return { title: `Archived ${archived.length} automation thread${archived.length === 1 ? "" : "s"}`, archived, kept: [], failed: [] };
 });
+
+// Today cleanup: in the demo, only its finished automation threads (no GitHub reads; the demo's cards stay).
+const cleanupItem = (i: ReturnType<typeof archivable>[number]) => ({ id: i.session_id, kind: "thread", title: i.title, why: `${i.origin} thread, Done with nothing waiting`, session_id: i.session_id, bot_name: i.bot_name });
+route("GET", "/api/context/today-cleanup", ({ query }) => {
+  const items = archivable(query.get("workspace"), null).map(cleanupItem);
+  return { workspace_id: query.get("workspace") ?? "", count: items.length, items, kept: [] };
+});
+route("POST", "/api/workspaces/:workspace/today-cleanup", ({ params, body }) => {
+  const ids = new Set((body as { ids?: string[] })?.ids ?? []);
+  const done = archivable(params.workspace, null).filter((i) => ids.has(i.session_id));
+  for (const i of done) {
+    setStatus(i.session_id, "closed");
+    const t = threadsOf(i.bot_id).find((x) => x.id === i.thread_id);
+    if (t) t.archived_at = clock.now();
+    threadsChanged(i.bot_id);
+  }
+  return { id: null, title: `Cleaned up ${done.length} Today item${done.length === 1 ? "" : "s"}`, done: done.map(cleanupItem), kept: [], failed: [] };
+});

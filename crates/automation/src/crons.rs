@@ -179,6 +179,10 @@ pub struct CronAgent {
     /// `unfinished_work`); a bot routine archives the run's own thread. Off by default.
     #[serde(default)]
     pub auto_archive: bool,
+    /// A bot routine's own profile, model and effort for its run threads (`RoutineFile.profile`, `model`, `effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_as: Option<launchpad_core::model::RunAs>,
     /// Only when an oracle says so (`gates`): schedule triggers only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -221,6 +225,13 @@ pub struct CronPatch {
     pub time_zone: Option<String>,
     #[serde(default)]
     pub auto_archive: Option<bool>,
+    /// A bot routine's own profile, model and effort; an empty value (or null) goes back to the default.
+    #[serde(default, deserialize_with = "some")]
+    pub profile: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some")]
+    pub model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "some")]
+    pub effort: Option<Option<String>>,
     /// A new gate, or null to remove it.
     #[serde(default, deserialize_with = "some")]
     pub gate: Option<Option<crate::gates::Gate>>,
@@ -249,6 +260,13 @@ pub struct BotRoutine {
     pub auto_archive: bool,
     #[serde(default)]
     pub gate: Option<crate::gates::Gate>,
+    /// The profile, model and effort of its run threads instead of the bot's (`RoutineFile`).
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 /// Why the conditions block a run, or None when it may start.
@@ -358,6 +376,7 @@ pub async fn create(app: &App, new: NewCron) -> Result<CronAgent> {
         file: None,
         file_error: None,
         auto_archive,
+        run_as: None,
         gate,
         gate_state: None,
         waiting: None,
@@ -368,14 +387,18 @@ pub async fn create(app: &App, new: NewCron) -> Result<CronAgent> {
     Ok(record)
 }
 
-/// The spec a bot routine stands for: the bot's profile and folder (for quotas and workspace lists).
-async fn bot_spec(app: &App, bot: &launchpad_core::bots::Bot, text: String) -> Result<LaunchSpec> {
+/// The spec a bot routine stands for: the bot's profile (or the routine's own, `run_as`) and folder (for quotas and
+/// workspace lists).
+async fn bot_spec(app: &App, bot: &launchpad_core::bots::Bot, text: String, run_as: Option<&launchpad_core::model::RunAs>) -> Result<LaunchSpec> {
     let config = app.config.get();
-    let profile = launchpad_core::bots::launch_profile(app, &config, &bot.settings).cloned().context("choose a profile for this bot on its page (About → Access)")?;
+    let profile = launchpad_core::bots::launch_profile_as(app, &config, &bot.settings, run_as)?.clone();
+    let (model, effort) = launchpad_core::bots::model_effort(&bot.settings, &profile, run_as);
     Ok(LaunchSpec {
         text,
         harness: Some(profile.harness),
         profile: Some(profile.id.clone()),
+        model,
+        effort,
         target: launchpad_core::bots::effective_folder(app, &bot.settings).await.ok().flatten().map_or(Target::Temp, |p| Target::Project { project_id: p.id }),
         workspace_id: Some(bot.workspace_id.clone()),
         ..Default::default()
@@ -385,7 +408,7 @@ async fn bot_spec(app: &App, bot: &launchpad_core::bots::Bot, text: String) -> R
 /// The spec a run uses now: a bot's current profile, else the routine's own spec.
 async fn effective_spec(app: &App, r: &CronAgent) -> Result<LaunchSpec> {
     match &r.bot_id {
-        Some(b) => bot_spec(app, &launchpad_core::bots::get(app, b).await?, r.spec.text.clone()).await,
+        Some(b) => bot_spec(app, &launchpad_core::bots::get(app, b).await?, r.spec.text.clone(), r.run_as.as_ref()).await,
         None => Ok(r.spec.clone()),
     }
 }
@@ -407,6 +430,9 @@ pub async fn create_for_bot(app: &App, bot_id: &str, r: BotRoutine) -> Result<Cr
         paused: false,
         schedule: normalize(&r.schedule),
         time_zone: zone_for(app, r.time_zone)?,
+        profile: r.profile.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()),
+        model: r.model.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()),
+        effort: r.effort.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()),
         instructions: r.instructions.trim().to_string(),
         trigger: r.trigger,
         conditions: r.conditions,
@@ -539,6 +565,16 @@ async fn update_file(app: &App, current: &CronAgent, bot_id: &str, path: &str, p
     }
     if let Some(g) = patch.gate {
         f.gate = g;
+    }
+    let value = |v: Option<String>| v.map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+    if let Some(p) = patch.profile {
+        f.profile = value(p);
+    }
+    if let Some(m) = patch.model {
+        f.model = value(m);
+    }
+    if let Some(e) = patch.effort {
+        f.effort = value(e);
     }
     let bot = launchpad_core::bots::get(app, bot_id).await?;
     crate::channel_trigger::resolve_trigger(app, &bot, &mut f.trigger).await?;
@@ -737,7 +773,7 @@ async fn start(app: &App, id: &str, cause: String, context: String, automatic: b
             let context = launchpad_core::model::MessageContext { from: Some(routine_sender(&record, hops)), ..Default::default() };
             let file = record.file.clone().unwrap_or_else(|| record.id.clone());
             let to = launchpad_core::bot_threads::route(launchpad_core::bot_threads::Source::Routine { file: &file, title: &record.title });
-            launchpad_core::bots::message_with(app, bot, launchpad_core::bots::Message { text: bot_message(&record, &launch), attachments: vec![], context, automatic, key: None, to }).await
+            launchpad_core::bots::message_with(app, bot, launchpad_core::bots::Message { text: bot_message(&record, &launch), attachments: vec![], context, automatic, key: None, to, run_as: record.run_as.clone() }).await
         }
         None => {
             let spec = LaunchSpec { routine: Some(launch), from: Some(routine_sender(&record, hops)), ..record.spec.clone() };
@@ -883,7 +919,7 @@ pub(crate) async fn on_event_with(app: &App, r: &CronAgent, cause: String, conte
 /// (`bots::quota_hold`), else of the session it would start. Every trigger checks it before it starts a run.
 pub(crate) async fn quota_hold(app: &App, r: &CronAgent) -> Result<Option<String>> {
     if let Some(b) = &r.bot_id {
-        return Ok(launchpad_core::bots::quota_hold(app, &launchpad_core::bots::get(app, b).await?, None));
+        return Ok(launchpad_core::bots::quota_hold_as(app, &launchpad_core::bots::get(app, b).await?, None, r.run_as.as_ref()));
     }
     let spec = effective_spec(app, r).await?;
     Ok(spec.harness.and_then(|h| launchpad_core::quota::hold_reason(app, h, &spec)))
@@ -1419,6 +1455,9 @@ mod tests {
             paused: false,
             schedule: "30 8 * * 1-5".into(),
             time_zone: Some("Europe/Paris".into()),
+            profile: Some("codex".into()),
+            model: Some("gpt-6.2-astra".into()),
+            effort: Some("high".into()),
             instructions: "Look at what changed.\nReport in a few lines.".into(),
             trigger: Trigger::Schedule,
             conditions: vec![CronCondition::QuotaLeft { window: QuotaKind::FiveHour, min_left_percent: 20 }],
@@ -1427,6 +1466,10 @@ mod tests {
         };
         let text = render_file(&f).unwrap();
         assert_eq!(parse_file(&text).unwrap(), f);
+        assert!(text.contains("profile = \"codex\"\nmodel = \"gpt-6.2-astra\"\neffort = \"high\""), "{text}");
+        assert_eq!(f.run_as().unwrap().model.as_deref(), Some("gpt-6.2-astra"));
+        // Empty values are left out: the bot's defaults.
+        assert_eq!(parse_file("title = \"x\"\ninstructions = \"y\"\nschedule = \"0 9 * * *\"\nmodel = \" \"\n").unwrap().run_as(), None);
         let g = RoutineFile { trigger: Trigger::Failure { events: vec![crate::failures::FailureKind::Any] }, schedule: String::new(), conditions: vec![], paused: true, ..f.clone() };
         assert_eq!(parse_file(&render_file(&g).unwrap()).unwrap(), g);
         // The removed GitHub trigger is an error of the file.
@@ -1472,7 +1515,7 @@ mod tests {
     fn session_done_triggers_leave_bots_out_unless_asked() {
         let hand = "title = \"x\"\ninstructions = \"y\"\ntrigger = { kind = \"session_done\", folder = \"f1\" }\n";
         assert_eq!(parse_file(hand).unwrap().trigger, Trigger::SessionDone { folder: Some("f1".into()), include_bots: false });
-        let with_bots = RoutineFile { title: "x".into(), paused: false, schedule: String::new(), time_zone: None, instructions: "y".into(), trigger: Trigger::SessionDone { folder: None, include_bots: true }, conditions: vec![], auto_archive: false, gate: None };
+        let with_bots = RoutineFile { title: "x".into(), instructions: "y".into(), trigger: Trigger::SessionDone { folder: None, include_bots: true }, ..Default::default() };
         let text = render_file(&with_bots).unwrap();
         assert!(text.contains("include_bots = true"), "{text}");
         assert_eq!(parse_file(&text).unwrap(), with_bots);

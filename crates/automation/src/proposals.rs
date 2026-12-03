@@ -82,6 +82,17 @@ pub enum ProposalBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         gate: Option<crate::gates::Gate>,
+        /// The profile, model and effort of its run threads instead of the bot's (`profile`, `model`, `effort` of
+        /// the routine file).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        profile: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        effort: Option<String>,
     },
     /// A new BOT.md for a bot of the workspace. A shorthand: Home stores it as a `BotFiles` card (older cards still
     /// start as they are). Accepting fails when BOT.md changed since.
@@ -255,7 +266,7 @@ fn valid_github_ref(r: &str) -> bool {
 }
 
 /// Who a report speaks for: its bot (every session of the thread), else its session.
-fn author_key(app: &App, session_id: Option<&str>) -> Option<String> {
+pub fn author_key(app: &App, session_id: Option<&str>) -> Option<String> {
     let s = app.sessions.get(session_id?)?;
     Some(match &s.launch_spec.bot { Some(b) => format!("bot:{}", b.id), None => format!("session:{}", s.id) })
 }
@@ -370,7 +381,7 @@ pub async fn create(app: &App, c: Create) -> Result<Proposal> {
     let mut result_id = None;
     // The shorthands become one bot-files card, so every change to a bot's files reads as a diff.
     match &body {
-        ProposalBody::Routine { bot_id, title, instructions, trigger, schedule, conditions, auto_archive, gate } => {
+        ProposalBody::Routine { bot_id, title, instructions, trigger, schedule, conditions, auto_archive, gate, profile, model, effort } => {
             ensure!(!title.trim().is_empty(), "give the routine a name");
             // A channel trigger may name the channel (`#name`, `@bot` for a DM): the file keeps its ID.
             let mut trigger = trigger.clone();
@@ -379,7 +390,8 @@ pub async fn create(app: &App, c: Create) -> Result<Proposal> {
             {
                 crate::channel_trigger::resolve_trigger(app, &bot, &mut trigger).await?;
             }
-            let f = crate::crons::RoutineFile { title: title.trim().into(), paused: false, schedule: schedule.clone(), time_zone: None, instructions: instructions.clone(), trigger, conditions: conditions.clone(), auto_archive: *auto_archive, gate: gate.clone() };
+            let value = |v: &Option<String>| v.as_ref().map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+            let f = crate::crons::RoutineFile { title: title.trim().into(), schedule: schedule.clone(), profile: value(profile), model: value(model), effort: value(effort), instructions: instructions.clone(), trigger, conditions: conditions.clone(), auto_archive: *auto_archive, gate: gate.clone(), ..Default::default() };
             let taken: Vec<String> = launchpad_core::bots::routine_files(app, bot_id).await.with_context(|| format!("no bot {bot_id} (see `bots list`)"))?.into_iter().map(|(p, _)| p).collect();
             let path = crate::crons::file_path_for(&f.title, &taken);
             body = ProposalBody::BotFiles { bot_id: bot_id.clone(), files: [(path, Some(crate::crons::render_file(&f)?))].into(), before: Default::default(), patches: Default::default() };
@@ -783,7 +795,7 @@ async fn accept_inner(app: &App, id: &str, manual: bool, time_zone: Option<Strin
                 let created_by = launch_sender(app, &p, manual, agent.as_deref()).await?;
                 Ok(crate::crons::create(app, crate::crons::NewCron { spec, schedule, conditions, trigger: Default::default(), title: None, time_zone, auto_archive, gate: None, created_by }).await?.id)
             }
-            ProposalBody::Routine { bot_id, title, instructions, trigger, schedule, conditions, auto_archive, gate } => Ok(crate::crons::create_for_bot(app, &bot_id, crate::crons::BotRoutine { title, instructions, trigger, schedule, conditions, time_zone, auto_archive, gate }).await?.id),
+            ProposalBody::Routine { bot_id, title, instructions, trigger, schedule, conditions, auto_archive, gate, profile, model, effort } => Ok(crate::crons::create_for_bot(app, &bot_id, crate::crons::BotRoutine { title, instructions, trigger, schedule, conditions, time_zone, auto_archive, gate, profile, model, effort }).await?.id),
             ProposalBody::BotInstructions { bot_id, instructions, before, .. } => {
                 let bot = launchpad_core::bots::get(app, &bot_id).await?;
                 ensure!(bot.instructions == before, "BOT.md changed since this proposal: ask {} again", bot.settings.name);
@@ -955,6 +967,33 @@ pub async fn dismiss(app: &App, id: &str) -> Result<Proposal> {
     Ok(p)
 }
 
+/// Today cleanup: dismisses a waiting report that asks nothing (`Proposed`, outcome other than needs_you), under the
+/// claim lock. False when it is no longer one (read, answered, replaced, a question): nothing changed.
+pub async fn dismiss_report(app: &App, id: &str) -> Result<bool> {
+    let _lock = ACCEPT.lock().await;
+    let mut p = get(app, id).await?;
+    if p.state != ProposalState::Proposed || !matches!(p.body, ProposalBody::Report { outcome, .. } if outcome != ReportOutcome::NeedsYou) {
+        return Ok(false);
+    }
+    p.state = ProposalState::Dismissed;
+    p.updated_at = now_ms();
+    save(app, &p).await?;
+    Ok(true)
+}
+
+/// Today cleanup's Undo: a report it dismissed waits again, unless something else changed it since. False: left as it is.
+pub async fn restore_report(app: &App, id: &str) -> Result<bool> {
+    let _lock = ACCEPT.lock().await;
+    let mut p = get(app, id).await?;
+    if p.state != ProposalState::Dismissed || !matches!(p.body, ProposalBody::Report { .. }) {
+        return Ok(false);
+    }
+    p.state = ProposalState::Proposed;
+    p.updated_at = now_ms();
+    save(app, &p).await?;
+    Ok(true)
+}
+
 /// A new card's ID: a UUID, which `dispatch_key` reuses as a canonical operation key.
 fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -1105,7 +1144,7 @@ mod tests {
 
     #[test]
     fn accepted_schedules_take_the_browser_zone_once() {
-        let text = crate::crons::render_file(&crate::crons::RoutineFile { title: "Daily".into(), paused: false, schedule: "0 9 * * *".into(), time_zone: None, instructions: "Check".into(), trigger: Default::default(), conditions: vec![], auto_archive: false, gate: None }).unwrap();
+        let text = crate::crons::render_file(&crate::crons::RoutineFile { title: "Daily".into(), paused: false, schedule: "0 9 * * *".into(), time_zone: None, instructions: "Check".into(), trigger: Default::default(), conditions: vec![], auto_archive: false, gate: None, ..Default::default() }).unwrap();
         let f = crate::crons::parse_file(&text).unwrap();
         let zoned = with_zone(text.clone(), &f, Some("Europe/Paris"));
         assert_eq!(crate::crons::parse_file(&zoned).unwrap().time_zone.as_deref(), Some("Europe/Paris"));

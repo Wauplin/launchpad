@@ -34,7 +34,12 @@ auto_archive?: boolean,
 /**
  * Only when an oracle says so (`[gate]` of the routine file).
  */
-gate?: Gate, } | { "kind": "bot_instructions", bot_id: string, instructions: string, 
+gate?: Gate, 
+/**
+ * The profile, model and effort of its run threads instead of the bot's (`profile`, `model`, `effort` of
+ * the routine file).
+ */
+profile?: string, model?: string, effort?: string, } | { "kind": "bot_instructions", bot_id: string, instructions: string, 
 /**
  * BOT.md when the proposal was made (filled by Home).
  */

@@ -3,7 +3,7 @@ use super::*;
 use super::calendar::parse_zone;
 
 /// `routines/<name>.toml` in a bot's store: the definition of one of its routines.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RoutineFile {
     pub title: String,
@@ -16,6 +16,15 @@ pub struct RoutineFile {
     /// IANA time zone of the schedule. None: `[home] time_zone`, else the host's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
+    /// The profile of this routine's run threads instead of the bot's: one of bot.toml's `profile` or `profiles`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// The model of its run threads: one of the profile's models. None: the profile's default (with `profile`), else the bot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort of its run threads: one the model offers. None: the profile's default (with `profile` or `model`), else the bot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// What the bot does at each run.
     pub instructions: String,
     #[serde(default)]
@@ -32,6 +41,18 @@ pub struct RoutineFile {
 
 const FILE_HEADER: &str = "# A routine of this bot: its runs are messages to the bot's thread. Saved from the bot's page; a hand edit\n# applies at once. trigger.kind: schedule (with schedule, a 5-field cron), session_done, failure or channel.\n";
 
+impl RoutineFile {
+    /// Its own profile, model and effort, None when it names none.
+    pub fn run_as(&self) -> Option<launchpad_core::model::RunAs> {
+        launchpad_core::model::RunAs { profile: self.profile.clone(), model: self.model.clone(), effort: self.effort.clone() }.some()
+    }
+}
+
+/// Trimmed, None when empty.
+fn field(v: Option<String>) -> Option<String> {
+    v.map(|x| x.trim().to_string()).filter(|x| !x.is_empty())
+}
+
 pub fn render_file(f: &RoutineFile) -> Result<String> {
     Ok(format!("{FILE_HEADER}{}", toml::to_string(f)?))
 }
@@ -42,7 +63,10 @@ pub fn parse_file(text: &str) -> Result<RoutineFile> {
     f.title = f.title.trim().to_string();
     f.instructions = f.instructions.trim().to_string();
     f.schedule = normalize(&f.schedule);
-    f.time_zone = f.time_zone.map(|z| z.trim().to_string()).filter(|z| !z.is_empty());
+    f.time_zone = field(f.time_zone);
+    f.profile = field(f.profile);
+    f.model = field(f.model);
+    f.effort = field(f.effort);
     ensure!(!f.title.is_empty(), "give the routine a title");
     ensure!(!f.instructions.is_empty(), "write what the bot does at each run (instructions)");
     if let Some(z) = &f.time_zone {
@@ -56,10 +80,14 @@ pub fn parse_file(text: &str) -> Result<RoutineFile> {
     Ok(f)
 }
 
-/// `parse_file`, plus the checks that need the bot (its harness reads quota for quota conditions).
+/// `parse_file`, plus the checks that need the bot (its harness reads quota for quota conditions; its profiles and
+/// Home's model lists check `profile`, `model` and `effort`, `bots::check_run_as`).
 pub async fn check_file(app: &App, bot: &launchpad_core::bots::Bot, text: &str) -> Result<RoutineFile> {
     let f = parse_file(text)?;
-    if let Ok(spec) = bot_spec(app, bot, String::new()).await
+    if let Some(r) = f.run_as() {
+        launchpad_core::bots::check_run_as(app, bot, &r).await?;
+    }
+    if let Ok(spec) = bot_spec(app, bot, String::new(), f.run_as().as_ref()).await
         && let Some(h) = spec.harness
     {
         validate_harness_conditions(h, &f.conditions)?;
@@ -75,7 +103,8 @@ pub async fn check_file(app: &App, bot: &launchpad_core::bots::Bot, text: &str) 
 
 /// The definition a record holds, as a file.
 pub(super) fn file_of(r: &CronAgent) -> RoutineFile {
-    RoutineFile { title: r.title.clone(), paused: r.paused, schedule: r.schedule.clone(), time_zone: r.time_zone.clone(), instructions: r.spec.text.clone(), trigger: r.trigger.clone(), conditions: r.conditions.clone(), auto_archive: r.auto_archive, gate: r.gate.clone() }
+    let run_as = r.run_as.clone().unwrap_or_default();
+    RoutineFile { title: r.title.clone(), paused: r.paused, schedule: r.schedule.clone(), time_zone: r.time_zone.clone(), profile: run_as.profile, model: run_as.model, effort: run_as.effort, instructions: r.spec.text.clone(), trigger: r.trigger.clone(), conditions: r.conditions.clone(), auto_archive: r.auto_archive, gate: r.gate.clone() }
 }
 
 /// `routines/<slug of the title>.toml`, not one of `taken`.
@@ -118,6 +147,7 @@ pub async fn sync_bot_files(app: &App, bot_id: &str) -> Result<()> {
                     continue;
                 }
                 modify(app, &r.id, move |r| {
+                    r.run_as = f.run_as();
                     let timing = r.schedule != f.schedule || r.time_zone != f.time_zone || r.trigger != f.trigger || r.paused != f.paused || undue(r);
                     if r.trigger != f.trigger {
                         r.failure_seen = Some(now);
@@ -156,9 +186,10 @@ pub async fn sync_bot_files(app: &App, bot_id: &str) -> Result<()> {
                 let (f, error) = match parsed {
                     Ok(f) => (f, None),
                     // Nothing good to run yet: a paused record that shows the error until the file is fixed.
-                    Err(e) => (RoutineFile { title: path.trim_start_matches(launchpad_core::bots::ROUTINES).to_string(), paused: true, schedule: String::new(), time_zone: None, instructions: String::new(), trigger: Trigger::Schedule, conditions: vec![], auto_archive: false, gate: None }, Some(e)),
+                    Err(e) => (RoutineFile { title: path.trim_start_matches(launchpad_core::bots::ROUTINES).to_string(), paused: true, ..Default::default() }, Some(e)),
                 };
-                let spec = match bot_spec(app, &bot, f.instructions.clone()).await {
+                let run_as = f.run_as();
+                let spec = match bot_spec(app, &bot, f.instructions.clone(), run_as.as_ref()).await {
                     Ok(s) => s,
                     Err(_) => LaunchSpec { text: f.instructions.clone(), target: Target::Temp, workspace_id: Some(bot.workspace_id.clone()), ..Default::default() },
                 };
@@ -184,6 +215,7 @@ pub async fn sync_bot_files(app: &App, bot_id: &str) -> Result<()> {
                     file: Some(path.clone()),
                     file_error: error,
                     auto_archive: f.auto_archive,
+                    run_as,
                     gate: f.gate,
                     gate_state: None,
                     waiting: None,

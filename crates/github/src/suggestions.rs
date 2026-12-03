@@ -719,6 +719,33 @@ pub async fn discard(app: &App, id: &str) -> Result<()> {
         .publish("suggestions", "discarded", json!({"id":s.id}));
     Ok(())
 }
+/// Today cleanup: discards a Suggestion only while it still waits to be posted (`draft`), under its lock. Returns it as
+/// it was (for Undo), None when it is gone or no longer a draft (posting, inserted, posted, uncertain): nothing changed.
+pub async fn discard_draft(app: &App, id: &str) -> Result<Option<Suggestion>> {
+    let lock = app.suggestion_locks.get(id);
+    let _guard = lock.lock().await;
+    let Some(s) = list(app).await?.into_iter().find(|s| s.id == id) else { return Ok(None) };
+    if s.status != "draft" {
+        return Ok(None);
+    }
+    crate::ledger::discarded(app, &s).await;
+    let key = id.to_string();
+    let gone = app.state_db.call(move |c| Ok(c.execute("DELETE FROM draft_comment WHERE id=?1", [key])?)).await?;
+    app.bus.publish("suggestions", "discarded", json!({"id": id}));
+    Ok((gone == 1).then_some(s))
+}
+
+/// Today cleanup's Undo: puts back a Suggestion it discarded, unless one with its ID exists again. False: left as it is.
+pub async fn restore(app: &App, s: Suggestion) -> Result<bool> {
+    let lock = app.suggestion_locks.get(&s.id);
+    let _guard = lock.lock().await;
+    if list(app).await?.iter().any(|x| x.id == s.id) {
+        return Ok(false);
+    }
+    save(app, &s).await?;
+    Ok(true)
+}
+
 /// The owner's Post: the comment or review, then its follow-ups once: a review's merge or workflow approval, then the
 /// actions (`actions`: the owner's list, unticked ones left out; absent, the suggestion's own; `close` adds or
 /// removes the close, Comment and close). An action-only suggestion runs its actions alone.

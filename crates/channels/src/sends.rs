@@ -367,7 +367,7 @@ async fn dispatch(app: &App, bot: &str, thread: &str) -> Result<()> {
         let sent = match app.sessions.get(&s.id) {
             Some(found) => Ok(found),
             None => {
-                let m = launchpad_core::bots::Message { text: s.text.clone(), attachments: s.attachments.clone(), context, automatic: false, key: Some(s.id.clone()), to: To::Thread(thread.to_string()) };
+                let m = launchpad_core::bots::Message { text: s.text.clone(), attachments: s.attachments.clone(), context, automatic: false, key: Some(s.id.clone()), to: To::Thread(thread.to_string()), run_as: None };
                 launchpad_core::bots::message_with(app, bot, m).await
             }
         };

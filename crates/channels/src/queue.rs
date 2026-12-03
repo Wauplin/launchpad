@@ -127,7 +127,7 @@ async fn send(app: &App, q: &Queued) -> Result<Session> {
         Target::Bot { id } => {
             let context = MessageContext { from: q.from.clone(), ..q.context.clone().unwrap_or_default() };
             let to = To::Thread(thread_of(q).to_string());
-            launchpad_core::bots::message_with(app, id, launchpad_core::bots::Message { text: q.text.clone(), attachments: q.attachments.clone(), context, automatic: q.automatic, key: None, to }).await
+            launchpad_core::bots::message_with(app, id, launchpad_core::bots::Message { text: q.text.clone(), attachments: q.attachments.clone(), context, automatic: q.automatic, key: None, to, run_as: None }).await
         }
     }
 }

@@ -28,6 +28,7 @@ mod slack;
 mod suggestions;
 mod tasks;
 mod today;
+mod today_cleanup;
 mod topics;
 mod vault;
 
@@ -55,6 +56,7 @@ pub fn router() -> Router<Ctx> {
         .merge(vault::router())
         .merge(kb_http::router())
         .merge(today::router())
+        .merge(today_cleanup::router())
         .merge(topics::router())
         .merge(activity::router())
         .merge(diagnostics::router())

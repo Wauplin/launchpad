@@ -28,6 +28,16 @@ A link to one row is `/?card=<id>`: it highlights the row and opens its card. Li
 
 **Done** lists what you handled in the last 30 days and what happened (for example "Posted on GitHub"), with a link to the agent.
 
+## Clean up
+
+**Clean up…** in the page header (laptop) clears what no longer needs you in the window's workspace. It first lists, without changing anything, what would go and why, and what stays with why:
+
+- Suggestions not yet posted and reports that ask nothing about a GitHub issue or pull request that is now closed or merged. Launchpad reads each item on GitHub when it builds the list, and again just before each change; when GitHub cannot be read, the item stays.
+- Suggestions and reports superseded by a newer one of the same bot (or agent, when no bot wrote it) about the same item: the older ones go, the newest stays. A Suggestion is superseded only by one of the same kind that answers the same comment.
+- Finished automation threads with nothing waiting, by the rules of **Archive automation threads** ([Agents](agents.md)). A thread that only waited for one of the Suggestions or reports above goes with them.
+
+Questions (reports that need you), uncertain or failed Suggestions and replies, items still open, threads you started or wrote in, and anything that asks, works, sleeps or failed stay. **Clean up N** then discards those Suggestions, marks those reports read and archives those threads, only the listed ones that are still eligible: running it twice changes nothing. Agents with admin access run it with `launchpad today cleanup [--workspace <id>]` (a preview; `--apply` removes the listed items, `--apply --ids '[…]'` only some of them); each run lands in the activity list, whose **Undo** brings back its Suggestions, reports and threads unless they changed since.
+
 ## Counts
 
 Every attention count comes from this list: the **Today** count in the sidebar and on the phone tab, the workspaces of the sidebar's workspace menu, the phone's workspace sheet, the window title and the app badge. Counts that need you show as amber pills, the others as plain grey numbers. **Agents** shows only how many agents run (grey) or wait for quota (amber).

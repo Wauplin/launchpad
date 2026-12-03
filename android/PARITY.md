@@ -35,6 +35,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | `/?card=<id>` opens and scrolls to a card (notifications, links) | `Navigator.openCard`, `TodayScreen` | Native |
 | Done: what was handled in the last 30 days, with where it went | `DoneRow` | Native |
 | Pull to refresh | `PullToRefreshBox` | Native |
+| Clean up… (laptop header): Today cleanup preview, then `today.cleanup` | — | ↗ Browser |
 | Question: options to answer in place, Reply | `ItemActions` (`session.answer`) | Native |
 | Finished: Open, Seen (with Undo), Archive; Merge / Fix merge / Changes | Open, Seen, Archive native; its Local PR opens the native Local PR page + `BranchActions`: the branch line, Merge (when safe from a card, `worktree.merge` at the head shown, the action's confirmation), Fix (`worktree.fix-merge`) when a merge stopped | Partial: Changes ↗ Browser |
 | Failed: Resume (`session.resume` continue_turn), Open, Seen, Archive | `ItemActions` | Native |

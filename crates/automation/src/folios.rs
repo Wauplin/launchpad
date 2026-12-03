@@ -1419,7 +1419,7 @@ async fn deliver(app: &App, ws: &str, f: &Folio, to: &SendTo, text: String, mut 
             if new && let Some(t) = &f.topic_id && let Ok(topic) = launchpad_core::topics::get(app, t).await {
                 context.topics.push(launchpad_core::topics::TopicContext { id: topic.id, name: topic.name, snapshot: None, notes: vec![] });
             }
-            let s = launchpad_core::bots::message_with(app, &bot, launchpad_core::bots::Message { text, attachments: vec![], context, automatic: false, key: None, to: dest }).await?;
+            let s = launchpad_core::bots::message_with(app, &bot, launchpad_core::bots::Message { text, attachments: vec![], context, automatic: false, key: None, to: dest, run_as: None }).await?;
             // The thread that got it is the folio's thread from now on (a new one, or one that continued).
             if let Some(b) = &s.launch_spec.bot {
                 let (fid, bot, th) = (f.id.clone(), b.id.clone(), b.thread_id().to_string());

@@ -202,6 +202,7 @@ data class BotLaunch(
     val reason: String? = null,
     val note: String? = null,
     val permission_mode: PermissionMode? = null,
+    val run_as: RunAs? = null,
 )
 
 @Serializable
@@ -436,6 +437,50 @@ data class Checklist(
 )
 
 @Serializable
+data class CleanupItem(
+    val id: String = "",
+    val kind: String = "",
+    val title: String = "",
+    val github: String? = null,
+    val why: String = "",
+    val session_id: String? = null,
+    val bot_name: String? = null,
+)
+
+@Serializable
+data class CleanupKept(
+    val id: String = "",
+    val kind: String = "",
+    val title: String = "",
+    val github: String? = null,
+    val reason: String = "",
+)
+
+@Serializable
+data class CleanupOutcome(
+    val id: String? = null,
+    val title: String = "",
+    val done: List<CleanupItem> = emptyList(),
+    val kept: List<CleanupKept> = emptyList(),
+    val failed: List<CleanupKept> = emptyList(),
+)
+
+@Serializable
+data class CleanupPreview(
+    val workspace_id: String = "",
+    val count: Double = 0.0,
+    val items: List<CleanupItem> = emptyList(),
+    val kept: List<CleanupKept> = emptyList(),
+)
+
+@Serializable
+data class CleanupUndo(
+    val title: String = "",
+    val restored: List<String> = emptyList(),
+    val kept: List<String> = emptyList(),
+)
+
+@Serializable
 data class CliJob(
     val harness: String = "",
     val version: String = "",
@@ -594,6 +639,7 @@ data class CronAgent(
     val file: String? = null,
     val file_error: String? = null,
     val auto_archive: Boolean = false,
+    val run_as: RunAs? = null,
     val gate: Gate? = null,
     val gate_state: GateState? = null,
     val waiting: String? = null,
@@ -2598,6 +2644,13 @@ data class RoutineRun(
     val detail: String? = null,
     val archived: Boolean? = null,
     val check: GateCheck? = null,
+)
+
+@Serializable
+data class RunAs(
+    val profile: String? = null,
+    val model: String? = null,
+    val effort: String? = null,
 )
 
 typealias RunOutcome = String
