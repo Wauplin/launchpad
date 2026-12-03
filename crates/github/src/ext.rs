@@ -947,7 +947,9 @@ fn pick_lines(patch: &str, left: bool, start: u64, end: u64) -> Vec<String> {
 /// author lets maintainers edit (or the fork is the owner's), only as a fast-forward of its head, never forced
 /// (`home_git::push_to_pull_request`). Home then follows the branch (`git_follow`), so the agent's next commits go
 /// there too, like a session launched with Push to PR.
-pub async fn push_to_pr(app: &App, repo: &str, number: u64, branch: &str, head: &str) -> Result<serde_json::Value> {
+/// `agent`: the session of an agent's `launchpad pr push-to` (the owner asked it; gated by `launchpad_api`), None for
+/// the owner's click.
+pub async fn push_to_pr(app: &App, repo: &str, number: u64, branch: &str, head: &str, agent: Option<&str>) -> Result<serde_json::Value> {
     use anyhow::{Context, ensure};
     crate::items::validate(repo)?;
     ensure!(branch.starts_with("lp/") && branch.len() <= 255 && !branch.contains(".."), "only Launchpad branches (lp/…) go to a pull request");
@@ -995,7 +997,8 @@ pub async fn push_to_pr(app: &App, repo: &str, number: u64, branch: &str, head: 
     launchpad_core::home_git::set_follow(app, &p.id, branch, &follow).await?;
     app.bus.publish("home_git", "followed", serde_json::json!({"project_id": p.id, "branch": branch, "url": url}));
     if let Some(sid) = &session {
-        let text = format!("The owner pushed {branch} ({}) to {url} ({target}). Home now pushes your next commits on this branch there too; it never force-pushes.", &head[..12]);
+        let who = if agent == Some(sid.as_str()) { "You" } else if agent.is_some() { "Another agent" } else { "The owner" };
+        let text = format!("{who} pushed {branch} ({}) to {url} ({target}). Home now pushes your next commits on this branch there too; it never force-pushes.", &head[..12]);
         launchpad_core::sessions::notice_anywhere(app, sid, &text).await;
     }
     Ok(serde_json::json!({"ok": true, "url": url, "branch": target, "head": head}))

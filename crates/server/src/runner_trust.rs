@@ -194,6 +194,7 @@ mod tests {
             ("POST", "/api/suggestions"),
             ("POST", "/api/suggestions/s/post"),
             ("POST", "/api/ci/approve"),
+            ("POST", "/api/pr/push-to"),
             ("POST", "/api/predrafts/p1/publish"),
             ("POST", "/api/predrafts/p1/merge-local"),
             ("POST", "/api/home/update"),

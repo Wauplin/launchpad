@@ -181,7 +181,8 @@ enum Command {
         #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
         session_id: String,
     },
-    /// Save a suggestion locally and link its session to the GitHub item and topic; never posts.
+    /// Save a suggestion locally and link its session to the GitHub item and topic; posts only with `--post` (the
+    /// owner explicitly asked).
     Suggest {
         #[command(subcommand)]
         command: Suggest,
@@ -766,6 +767,11 @@ struct SuggestActionArgs {
     number: u64,
     #[command(flatten)]
     actions: ActionFlags,
+    /// Post it on GitHub now instead of saving a suggestion for the owner's click: only when the owner explicitly asked
+    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge, --close,
+    /// --duplicate-of or --run-ci, which stay the owner's click). Signed `posted automatically`.
+    #[arg(long)]
+    post: bool,
     #[arg(long)]
     session_id: Option<String>,
 }
@@ -807,6 +813,11 @@ struct SuggestArgs {
     /// What the owner's Post also does on the GitHub item (not on Local PRs): `--close` makes it Comment and close.
     #[command(flatten)]
     actions: ActionFlags,
+    /// Post it on GitHub now instead of saving a suggestion for the owner's click: only when the owner explicitly asked
+    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge, --close,
+    /// --duplicate-of or --run-ci, which stay the owner's click). Signed `posted automatically`.
+    #[arg(long, conflicts_with = "predraft")]
+    post: bool,
     #[arg(long)]
     session_id: Option<String>,
 }
@@ -818,7 +829,7 @@ async fn suggest_command(paths: &Paths, command: Suggest) -> Result<()> {
             let actions = q.actions.to_json();
             anyhow::ensure!(!actions.is_empty(), "name at least one action: --close [completed|not-planned], --duplicate-of <n>, --reopen, --request-reviewers <logins>, --ready-for-review, --convert-to-draft or --update-branch");
             let target = serde_json::json!({"kind":"git_hub","repo":q.repo,"number":q.number});
-            let body = Client::new(paths)?.json("POST", "/api/suggestions", Some(serde_json::json!({"target":target,"kind":"action","body":"","actions":actions,"session_id":q.session_id}))).await?;
+            let body = Client::new(paths)?.json("POST", "/api/suggestions", Some(serde_json::json!({"target":target,"kind":"action","body":"","actions":actions,"session_id":q.session_id,"post":q.post}))).await?;
             println!("{}", serde_json::to_string_pretty(&body)?);
             return Ok(());
         }
@@ -838,7 +849,7 @@ async fn suggest_command(paths: &Paths, command: Suggest) -> Result<()> {
         None => serde_json::json!({"kind":"git_hub","repo":q.repo,"number":q.number}),
     };
     let body = Client::new(paths)?
-        .json("POST", "/api/suggestions", Some(serde_json::json!({"target":target,"kind":kind,"body":std::fs::read_to_string(q.body_file)?,"comments":comments,"event":q.event.replace('-', "_").to_uppercase(),"head":q.head,"merge":q.merge,"run_ci":q.run_ci,"reply_to":q.reply_to,"actions":actions,"session_id":q.session_id})))
+        .json("POST", "/api/suggestions", Some(serde_json::json!({"target":target,"kind":kind,"body":std::fs::read_to_string(q.body_file)?,"comments":comments,"event":q.event.replace('-', "_").to_uppercase(),"head":q.head,"merge":q.merge,"run_ci":q.run_ci,"reply_to":q.reply_to,"actions":actions,"session_id":q.session_id,"post":q.post})))
         .await?;
     println!("{}", serde_json::to_string_pretty(&body)?);
     Ok(())
@@ -1244,6 +1255,15 @@ enum BotCommand {
     /// (JSON): those your bot scheduled (any of its threads), else those of your session. Cancel one with
     /// `bot cancel-queued <bot_id> <n>`.
     Scheduled,
+    /// Replace your bot's BOT.md with the whole new file, from stdin (or --file): every bot edits its own
+    /// instructions directly, at any Launchpad CLI access (recorded in the activity list, with Undo; Restore in its
+    /// history). bot.toml and routines change through `propose bot-files`.
+    Instructions {
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
+        session_id: String,
+    },
     #[command(external_subcommand)]
     Verb(Vec<String>),
 }
@@ -1467,9 +1487,10 @@ enum Pr {
     },
     /// List local PRs, including published and archived records.
     List,
-    /// Publish a Local PR of this bot as a draft pull request on GitHub, at the commit you checked. Only a bot's own
-    /// Local PRs. Once published, Home pushes the branch's new commits to the pull request on its own (see `pr show`);
-    /// publishing again changes nothing, and `pr update --github` changes its title and description.
+    /// Publish your own Local PR as a pull request on GitHub, at the commit you checked: a bot's when its instructions
+    /// say so (a draft), any agent's when the owner asked it in this session. Once published, Home pushes the branch's
+    /// new commits to the pull request on its own (see `pr show`); publishing again changes nothing, and
+    /// `pr update --github` changes its title and description.
     Publish {
         /// The Local PR (default: the one of the current worktree).
         #[arg(long)]
@@ -1480,7 +1501,33 @@ enum Pr {
         /// The branch name on GitHub (default: the Local PR's default remote branch).
         #[arg(long)]
         remote_branch: Option<String>,
+        /// Ready for review instead of a draft: only when the owner asked for it in this session.
+        #[arg(long)]
+        ready: bool,
     },
+    /// Push your branch (`lp/…`, default: the current worktree's) at the commit you checked to an existing pull
+    /// request's branch on GitHub, when the owner asked you in this session: its repository, or a fork whose author lets
+    /// maintainers edit; a fast-forward only, never forced. Home then pushes the branch's next commits there too.
+    PushTo {
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        number: u64,
+        /// The branch's commit you checked (40 characters).
+        #[arg(long)]
+        head: String,
+        /// Your Launchpad branch (default: the current worktree's branch).
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
+        session_id: String,
+    },
+}
+/// Runs git in the current folder, its trimmed output.
+fn git_here(args: &[&str]) -> Result<String> {
+    let out = std::process::Command::new("git").args(args).output().context("run git")?;
+    anyhow::ensure!(out.status.success(), "git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 async fn pr_command(paths: &Paths, command: Pr) -> Result<()> {
     let client = Client::new(paths)?;
@@ -1509,7 +1556,7 @@ async fn pr_command(paths: &Paths, command: Pr) -> Result<()> {
                 client.json("PATCH", &format!("/api/predrafts/{pr}"), Some(body)).await?
             }
         }
-        Pr::Publish { id: pr, head, remote_branch } => {
+        Pr::Publish { id: pr, head, remote_branch, ready } => {
             let pr = match pr {
                 Some(pr) => pr,
                 None => id(&resolve().await?)?,
@@ -1518,7 +1565,16 @@ async fn pr_command(paths: &Paths, command: Pr) -> Result<()> {
                 Some(b) => b,
                 None => client.json("GET", &format!("/api/predrafts/{pr}"), None).await?["default_remote_branch"].as_str().context("default remote branch")?.to_string(),
             };
-            client.json("POST", &format!("/api/predrafts/{pr}/publish"), Some(serde_json::json!({"remote_branch": remote_branch, "draft": true, "head": head}))).await?
+            client.json("POST", &format!("/api/predrafts/{pr}/publish"), Some(serde_json::json!({"remote_branch": remote_branch, "draft": !ready, "head": head}))).await?
+        }
+        Pr::PushTo { repo, number, head, branch, session_id } => {
+            let branch = match branch {
+                Some(b) => b,
+                None => git_here(&["rev-parse", "--abbrev-ref", "HEAD"])?,
+            };
+            // Home pushes from Home Git: the branch goes there first (as at the end of every turn).
+            git_here(&["push", "--quiet", "origin", &format!("{branch}:refs/heads/{branch}")])?;
+            client.json("POST", "/api/pr/push-to", Some(serde_json::json!({"repo": repo, "number": number, "branch": branch, "head": head, "session_id": session_id}))).await?
         }
     };
     println!("{}", serde_json::to_string_pretty(&body)?);
@@ -1611,6 +1667,12 @@ async fn run() -> Result<()> {
         Command::Assets { command } => assets_command(&paths, command).await,
         Command::Kb { command } => kb_command(&paths, command).await,
         Command::Bot { command: BotCommand::Memory { command } } => bot_memory_command(&paths, command).await,
+        Command::Bot { command: BotCommand::Instructions { file, session_id } } => {
+            let text = String::from_utf8(read_input(file.as_deref())?).context("BOT.md is not UTF-8")?;
+            let v = Client::new(&paths)?.json("POST", "/api/bot-instructions", Some(serde_json::json!({"session_id": session_id, "instructions": text}))).await?;
+            println!("Saved BOT.md of {} (version {}).", v["name"].as_str().unwrap_or("your bot"), v["instructions_version"].as_str().unwrap_or("?"));
+            Ok(())
+        }
         Command::Bot { command: BotCommand::Scheduled } => context_command(&paths, "scheduled-messages", None).await,
         Command::Bot { command: BotCommand::Verb(words) } => {
             let [verb, args @ ..] = words.as_slice() else { anyhow::bail!("name a bot action: see `launchpad --help`") };

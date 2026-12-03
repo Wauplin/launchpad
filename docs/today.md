@@ -1,6 +1,6 @@
 # Today
 
-**Today** is the first page (`/`) on the laptop and the first tab on the phone. It lists every decision that waits for you in the window's workspace, one compact row per decision, so a long list fits on a few screens. Each row has its buttons, so you decide without leaving the page. Nothing reaches GitHub or other people without your click and its confirmation.
+**Today** is the first page (`/`) on the laptop and the first tab on the phone. It lists every decision that waits for you in the window's workspace, one compact row per decision, so a long list fits on a few screens. Each row has its buttons, so you decide without leaving the page. What waits here reaches GitHub or other people only with your click and its confirmation (agents act directly only on what you explicitly asked them, see [GitHub](github.md#direct-writes-on-your-request)).
 
 ## Rows
 

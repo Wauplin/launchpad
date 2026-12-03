@@ -56,6 +56,16 @@ A suggested review can carry a follow-up: an approval with `--merge squash|merge
 
 Agents can also prepare **Approve and run workflows** for a pull request whose workflow runs wait for a maintainer, as a ready card (`github.run-ci`, see [Bots](bots.md#proposals)). It runs the pull request's code in the repository's CI, so it stays your click, like GitHub's own button.
 
+### Direct writes on your request
+
+When you explicitly ask an agent or bot to comment, reply, review or approve, push its commits to a pull request or publish its pull request, it does it itself, with no card to click:
+
+- `launchpad suggest comment|review|action … --post` saves the suggestion and posts it at once, signed `posted automatically`, with the same ledger, topic links and actions as your Post click.
+- `launchpad pr push-to --repo owner/repo --number 123 --head <commit>` pushes the agent's own `lp/` branch to the pull request's branch, like your **Push to this PR**: a fast-forward only, never forced, to the repository or a fork whose author lets maintainers edit. Home then pushes the branch's next commits there too.
+- `launchpad pr publish --head <commit> [--ready]` publishes the agent's own Local PR, ready for review with `--ready`.
+
+Home allows these only in a session where you wrote (your launch or one of your messages), with propose or admin access for `--post`, about a repository of the session's workspace; a session that only routines, other bots, channels or cards spoke to is refused and prepares the work for your click instead. Merging (`--merge`), closing (`--close`, `--duplicate-of`) and CI runs through a review (`--run-ci`) stay your click even then; force pushes, pushes to a default branch and deletions have no agent command at all. Each direct post and push is a line in the activity list (`launchpad activity list`). An agent with the GitHub CLI tool can also call `gh` and `git push` itself (the proxy signs and logs those writes); its instructions point it at the checked commands above.
+
 ### CI approval by agents
 
 An agent with propose or admin Launchpad CLI access (the default for agents and bots; read-only sessions cannot) may approve those waiting runs itself, without your click: `launchpad ci approve --repo owner/repo --number 123 --head <commit>`. Its instructions say to do it only after reading the whole diff, never for a pull request that changes CI configuration or looks like spam or malicious. Home enforces the critical part itself, with your GitHub login, and refuses:

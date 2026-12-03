@@ -150,8 +150,8 @@ function why(prev: ChatSession | undefined, s: ChatSession): string | null {
   return null;
 }
 
-/** How Home's block with a changed BOT.md starts (`bots::changed_block`), and how it ends. */
-const CHANGED = "Your instructions changed. The owner edited BOT.md";
+/** How Home's block with a changed BOT.md starts (`bots::changed_block`, older ones too), and how it ends. */
+const CHANGED = "Your instructions changed. ";
 const CHANGED_END = "</bot-instructions>";
 
 /** A message without the changed-BOT.md block Home added after its typed text, and whether it had one. */

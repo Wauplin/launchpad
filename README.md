@@ -21,7 +21,8 @@ The script checks your tools and sign-in, creates a private backup bucket and a 
 - **Every task in its own worktree.** Each agent works on its own Git branch, so its edits stay separate from your checkout. Merge the branch, review it as a local pull request or discard it.
 - **Your subscription, protected.** Launchpad reads the quota of your Claude and ChatGPT subscriptions, pauses agents before they use paid credits, and continues them when quota is available again. Work that starts without you (routines, hooks, auto-mode cards) waits until a fresh reading confirms quota.
 - **Review from any device.** Review Local PRs and an agent’s suggested review from the laptop or phone, then post it with one click.
-- **Nothing reaches GitHub without your click.** Comments and reviews written by agents, and pull requests prepared locally, stay on Home until you publish them.
+- **GitHub on your terms.** Comments, reviews and pull requests that agents prepare on their own stay on Home until you post or publish them with a click. When you explicitly ask an agent or bot to comment, review, push or publish, it does it directly; merging, closing and other risky steps stay your click.
+- **Bots keep their own instructions.** A bot edits its own `BOT.md` when you ask or when it learns how you like the work done; each change is recorded and can be undone.
 - **One workspace at a time.** Group folders into workspaces such as "Work" and "Personal". A window shows one workspace; the others show only how many items wait in them.
 - **Use it from anywhere.** Home keeps everything, so your laptop can sleep: Home moves a session to another runner, or to Burst, when you send it a message. Your browsers and phone are clients of Home.
 

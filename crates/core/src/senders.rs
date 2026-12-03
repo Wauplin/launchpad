@@ -106,6 +106,21 @@ pub async fn last_from(app: &App, session_id: &str) -> Option<MessageFrom> {
     }
 }
 
+/// Home: the owner wrote in the session (one of its messages has no sender: the launch text of the owner's own launch,
+/// or a message of theirs), from its stored events. The gate of an agent's direct GitHub writes on the owner's explicit
+/// request (`suggest --post`, `pr publish --ready`, `pr push-to`): sessions that only routines, other bots, channels,
+/// cards or wake-ups spoke to prepare work for the owner's click instead.
+pub async fn owner_wrote(app: &App, session_id: &str) -> bool {
+    let id = session_id.to_string();
+    app.state_db
+        .call(move |c| Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM session_event WHERE session_id = ?1 AND kind = 'user_message' AND json_extract(json, '$.from') IS NULL)", [id], |r| r.get::<_, bool>(0))?))
+        .await
+        .unwrap_or(false)
+}
+
+/// Why Home refuses an agent's direct GitHub write when the owner did not write in its session.
+pub const NOT_ASKED: &str = "the owner wrote nothing in this session (a routine run, another bot's or a channel's request): Home acts directly on GitHub only when the owner asked in the session; prepare it for the owner's click instead (a suggestion without --post, a Local PR, a ready card)";
+
 /// Home: the hop count of the message that started the session's last turn (0 for the owner's), from its stored
 /// events.
 pub async fn hops_of(app: &App, session_id: &str) -> u32 {

@@ -7,7 +7,7 @@ import { meta } from "./meta";
 
 export const github: Chapter = {
   ...meta("github"),
-  learned: ["Notifications, issues and pull requests open on github.com", "A folder page lists its Local PRs and links to its pull requests and issues on GitHub", "Agent-written comments and reviews wait in Today under GitHub", "Nothing reaches GitHub without your click"],
+  learned: ["Notifications, issues and pull requests open on github.com", "A folder page lists its Local PRs and links to its pull requests and issues on GitHub", "Agent-written comments and reviews wait in Today under GitHub", "Agent work reaches GitHub with your click, or directly when you ask the agent to post or push"],
   setup: () => useWorkspace.getState().switchTo(WS.acme),
   steps: [
     {

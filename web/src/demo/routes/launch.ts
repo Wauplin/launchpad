@@ -125,7 +125,7 @@ export function startPreview(spec: LaunchSpec): StartPreview {
   // What a launch adds once the session has its id and folder (`Sessions::launch`), shortened for the demo.
   const prompt = promptParts(s, "");
   if (s.target.kind === "temp" && ws) prompt.push({ key: "temp", label: "Temporary folder", text: "Launchpad temporary folder: your working directory `<its temporary folder>` is temporary. Launchpad saves its files on Home at the end of every turn, so they follow this session to another machine." });
-  prompt.push({ key: "publish", label: "GitHub suggestions and notes", text: "Agent-written GitHub comments and reviews must stay local. Use the launchpad skill and `launchpad suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id $LAUNCHPAD_SESSION_ID`. Never publish suggestions yourself; the owner edits and posts with a click." });
+  prompt.push({ key: "publish", label: "GitHub suggestions and notes", text: "GitHub writes: when the owner explicitly asks you in this session to comment, review, push or publish on GitHub, do it yourself right away (`launchpad suggest … --post`, `launchpad pr push-to`, `launchpad pr publish`). Otherwise use the launchpad skill and `launchpad suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id $LAUNCHPAD_SESSION_ID`: without the owner's explicit request, never publish suggestions yourself; the owner edits and posts with a click." });
   return { instructions, prompt };
 }
 

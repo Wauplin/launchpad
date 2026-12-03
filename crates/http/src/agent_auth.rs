@@ -26,7 +26,7 @@ fn tool_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
         Some(LaunchpadAccess::Admin)
     } else if method == Method::GET && (path == "/api/status" || path.starts_with("/api/context/") || path == "/api/proposals" || path == "/api/today" || path == "/api/activity" || channel_read(path)) {
         Some(LaunchpadAccess::Read)
-    } else if method == Method::POST && (path == "/api/proposals" || path == CHANNEL_POST || path == CHANNEL_CANCEL || path == CHANNEL_UPLOAD || path == CI_APPROVE) {
+    } else if method == Method::POST && (path == "/api/proposals" || path == CHANNEL_POST || path == CHANNEL_CANCEL || path == CHANNEL_UPLOAD || path == CI_APPROVE || path == PR_PUSH) {
         Some(LaunchpadAccess::Propose)
     } else if oracle_read(method, path) || recall_read(method, path) {
         Some(LaunchpadAccess::Read)
@@ -316,8 +316,17 @@ pub const KB_BODY_MAX: usize = 128 << 20;
 /// Home checks the repository's workspace, the head and the files itself (`launchpad_api` items).
 pub const CI_APPROVE: &str = "/api/ci/approve";
 
+/// `launchpad bot instructions`: a bot replaces its own BOT.md, at every access level (Home takes the bot from the
+/// session's record, `launchpad_api` bots).
+pub const BOT_INSTRUCTIONS: &str = "/api/bot-instructions";
+
+/// `launchpad pr push-to`: an agent pushes its own branch to an existing pull request when the owner asked it in the
+/// session. Propose access at least, the session's own write; Home checks the request, the branch and the repository
+/// itself (`launchpad_api` items).
+pub const PR_PUSH: &str = "/api/pr/push-to";
+
 fn own_write(path: &str) -> bool {
-    matches!(path, CI_APPROVE | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
+    matches!(path, CI_APPROVE | PR_PUSH | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | BOT_INSTRUCTIONS | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
 }
 
 async fn owns_cwd(app: &App, id: &str, cwd: &str) -> bool {
@@ -424,6 +433,7 @@ async fn check_access(app: &App, id: &str, req: Request) -> Result<Request, ApiE
     let (parts, body) = req.into_parts();
     let limit = match path.as_str() {
         "/api/kb" | "/api/bot-memory" => KB_BODY_MAX,
+        BOT_INSTRUCTIONS => 4 << 20,
         CHANNEL_UPLOAD => CHANNEL_UPLOAD_MAX,
         SLACK_RUN => SLACK_RUN_MAX,
         _ => 1 << 20,
@@ -481,7 +491,7 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
         (_, ["mcp", ..] | ["settings", "shared"] | ["home", "update"] | ["home", "update", "check"] | ["cli-updates", ..]) => Shared,
         // Runner updates are Launchpad-wide, like Home's (only `runner.update` and its cancel are admin actions).
         (false, ["runners", _, "update"]) => Shared,
-        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["assets"] | ["suggestions"] | ["notes"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
+        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["pr", "push-to"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["bot-instructions"] | ["assets"] | ["suggestions"] | ["notes"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
         (true, ["predrafts", "resolve"]) => Shared,
         (true, ["context", "folders" | "bots" | "sessions" | "schedules" | "topics" | "notes" | "ref" | "archive-done"] | ["proposals"] | ["today"] | ["activity"] | ["predrafts"] | ["channels"]) => Listed,
         (false, ["channels"] | ["channels", "dm"]) => Body,
@@ -811,6 +821,8 @@ mod tests {
         assert!(own_write(CI_APPROVE) && !own_write("/api/ci/approve/x"));
         assert_eq!(tool_need(&Method::POST, CI_APPROVE), Some(LaunchpadAccess::Propose));
         assert_eq!(names(&Method::POST, CI_APPROVE), Shared);
+        assert!(own_write(BOT_INSTRUCTIONS) && tool_need(&Method::POST, BOT_INSTRUCTIONS).is_none() && names(&Method::POST, BOT_INSTRUCTIONS) == Shared);
+        assert!(own_write(PR_PUSH) && tool_need(&Method::POST, PR_PUSH) == Some(LaunchpadAccess::Propose) && names(&Method::POST, PR_PUSH) == Shared);
         // Scheduled bot messages: `bot.message` with in or at (admin, like the message), listed by the session's own read.
         assert_eq!(names(&Method::GET, "/api/context/scheduled-messages"), Shared);
         assert!(read_allowed("/api/context/scheduled-messages") && !oracle_may_read(&Method::GET, "/api/context/scheduled-messages"));

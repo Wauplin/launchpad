@@ -1128,9 +1128,10 @@ pub async fn publish(app: &App, id: &str, q: Publish, posted: crate::attribution
     Ok(p)
 }
 /// Home: why an agent may not publish Local PR `id` with this `launchpad pr publish` request (`POST
-/// /api/predrafts/{id}/publish`, checked by `agent_auth` before `publish`). Every bot publishes, only a Local PR of
-/// one of its own sessions and only as a draft from the folder's own remote. When to publish is the bot's call, from its instructions (whoever asked it).
-/// `publish` then checks the reviewed head like the owner's Publish.
+/// /api/predrafts/{id}/publish`, checked by `agent_auth` before `publish`). A bot publishes a Local PR of one of its own
+/// sessions as a draft from the folder's own remote when its instructions say so (whoever asked it). When the owner
+/// wrote in the calling session (`senders::owner_wrote`: they asked it), any agent publishes its own Local PRs, ready
+/// for review too (`pr publish --ready`). `publish` then checks the reviewed head like the owner's Publish.
 /// `action` `update-published` (`pr update --github`) is checked the same way, without the draft rule.
 pub async fn agent_publish_refusal(app: &App, session_id: &str, id: &str, action: &str, body: &Value) -> Result<()> {
     let s = app.sessions.get(session_id).context("Home has no record of this session")?;
@@ -1138,26 +1139,35 @@ pub async fn agent_publish_refusal(app: &App, session_id: &str, id: &str, action
         Some(b) => crate::bots::get(app, &b.id).await.ok(),
         None => None,
     };
-    let allowed = bot.is_some();
+    let asked = crate::senders::owner_wrote(app, session_id).await;
     let p = get(app, id).await?;
     let author_bot = p.session_id.as_deref().and_then(|a| app.sessions.get(a)).and_then(|a| a.launch_spec.bot).map(|b| b.id);
-    let own = bot.as_ref().is_some_and(|b| author_bot.as_deref() == Some(b.id.as_str()));
-    if let Some(why) = publish_refusal(allowed, own, (action == "publish").then_some(body)) {
+    let own = match &bot {
+        Some(b) => author_bot.as_deref() == Some(b.id.as_str()),
+        None => p.session_id.as_deref() == Some(session_id),
+    };
+    if let Some(why) = publish_refusal(bot.is_some(), asked, own, (action == "publish").then_some(body)) {
         anyhow::bail!("{why}");
     }
     Ok(())
 }
 
-/// Pure: `agent_publish_refusal`'s decision. `publish`: the publication's body (None: a text update).
-fn publish_refusal(allowed: bool, own: bool, publish: Option<&Value>) -> Option<&'static str> {
-    if !allowed {
-        Some("only bots publish Local PRs or change their pull requests; ask the owner (actions local-pr.publish and local-pr.update-published)")
+/// Pure: `agent_publish_refusal`'s decision. `bot`: a bot's session; `asked`: the owner wrote in it; `own`: the Local
+/// PR is the bot's (else the session's) own; `publish`: the publication's body (None: a text update).
+fn publish_refusal(bot: bool, asked: bool, own: bool, publish: Option<&Value>) -> Option<&'static str> {
+    if !bot && !asked {
+        Some("an agent publishes its Local PRs or changes their pull requests only when the owner asked it in this session (bots: when their instructions say so); else prepare a ready card (actions local-pr.publish and local-pr.update-published)")
     } else if !own {
-        Some("a bot publishes and changes only the Local PRs of its own sessions")
+        Some("an agent publishes and changes only its own Local PRs (a bot: those of its own sessions)")
     } else if let Some(body) = publish
-        && (body["draft"] != Value::Bool(true) || body["fork"] == Value::Bool(true))
+        && body["fork"] == Value::Bool(true)
     {
-        Some("a bot publishes only draft pull requests from the folder's own remote (draft: true, no fork); the owner marks it ready for review")
+        Some("an agent publishes only from the folder's own remote (no fork); the owner publishes from a fork")
+    } else if let Some(body) = publish
+        && body["draft"] != Value::Bool(true)
+        && !asked
+    {
+        Some("without the owner's request in this session, a bot publishes only draft pull requests (draft: true); the owner marks it ready for review, or asks you to publish it ready (`pr publish --ready`)")
     } else {
         None
     }

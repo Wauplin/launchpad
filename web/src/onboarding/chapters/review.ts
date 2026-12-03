@@ -50,7 +50,7 @@ export const review: Chapter = {
     {
       id: "review.suggestion", route: "/?card=suggestion:demo-sg-118", anchor: "suggestion.card",
       title: "Suggestions",
-      body: "Agents can write a comment or a review on a GitHub PR. It waits in Today as a suggestion: edit it, then post it with a click, or discard it. Nothing reaches GitHub on its own.",
+      body: "Agents can write a comment or a review on a GitHub PR. It waits in Today as a suggestion: edit it, then post it with a click, or discard it. It reaches GitHub only with your click, unless you asked the agent to post it.",
     },
     {
       id: "review.github", route: "/?filter=github", anchor: "today.filters",

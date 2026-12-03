@@ -138,8 +138,50 @@ async fn dismiss_comment(State(s): State<Ctx>, Path(id): Path<String>, Json(q): 
 async fn list(State(s): State<Ctx>) -> ApiResult<Value> {
     Ok(Json(json!(suggestions::list(&s.app).await?)))
 }
-async fn create(State(s): State<Ctx>, Json(q): Json<Create>) -> ApiResult<Value> {
-    Ok(Json(json!(suggestions::create(&s.app, q).await?)))
+async fn create(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>, Json(q): Json<Create>) -> ApiResult<Value> {
+    if !q.post {
+        return Ok(Json(json!(suggestions::create(&s.app, q).await?)));
+    }
+    direct_post(&s.app, agent.map(|a| a.0.0), q).await
+}
+/// `launchpad suggest … --post`: the agent posts at once what the owner explicitly asked of it, signed `posted
+/// automatically`, with the ledger and topic links of any suggestion. Home's gate, from its own records: an agent
+/// session (`agent_auth` checked the body's `session_id`) with propose or admin access, in which the owner wrote
+/// (`senders::owner_wrote`), about a repository of its workspace, and nothing the owner keeps a click for
+/// (`suggestions::direct_refusal`: merge, close, CI). Each post becomes an activity line.
+async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create) -> ApiResult<Value> {
+    use axum::http::StatusCode;
+    let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
+    let Some(sid) = agent.filter(|a| q.session_id.as_deref() == Some(a.as_str())) else {
+        return Err(refuse("--post is an agent's own write (with its --session-id); the owner posts from the suggestion's card".into()));
+    };
+    if let Some(why) = suggestions::direct_refusal(&q) {
+        return Err(refuse(why.into()));
+    }
+    let access = launchpad_core::vault::session_access(app, &sid).await.ok().flatten();
+    if access.is_none_or(|a| a < launchpad_core::vault::LaunchpadAccess::Propose) {
+        return Err(refuse("--post needs propose or admin Launchpad CLI access; leave the suggestion for the owner's click".into()));
+    }
+    if !launchpad_core::senders::owner_wrote(app, &sid).await {
+        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
+    }
+    let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &q.target else { return Err(refuse("--post is for GitHub items".into())) };
+    let (repo, number) = (repo.clone(), *number);
+    launchpad_github::items::validate(&repo)?;
+    let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else {
+        return Err(refuse("this session has no workspace: leave the suggestion for the owner's click".into()));
+    };
+    if launchpad_core::scope::repo_outside(app, &ws, &repo).await {
+        return Err(refuse(format!("{repo} belongs to another workspace's folders")));
+    }
+    let created = suggestions::create(app, q).await?;
+    let posted = suggestions::post(app, &created.id, None, None, launchpad_core::attribution::Origin::Automatic).await;
+    let body = json!({"suggestion": created.id, "kind": created.kind, "url": posted.as_ref().ok().and_then(|p| p.url.clone()), "error": posted.as_ref().err().map(|e| format!("{e:#}"))});
+    if let Err(e) = launchpad_automation::activity::record_github(app, &sid, "github.post", format!("{repo}#{number}"), body).await {
+        tracing::warn!("Direct post on {repo}#{number}: activity: {e:#}");
+    }
+    let posted = posted.map_err(|e| crate::ApiError::new(StatusCode::CONFLICT, format!("{e:#} (suggestion {})", created.id)))?;
+    Ok(Json(json!(posted)))
 }
 async fn edit(
     State(s): State<Ctx>,
@@ -164,5 +206,5 @@ struct Publish {
 }
 async fn publish(State(s): State<Ctx>, Path(id): Path<String>, body: Option<Json<Publish>>) -> ApiResult<Value> {
     let b = body.map(|Json(b)| b).unwrap_or_default();
-    Ok(Json(json!(suggestions::post(&s.app, &id, b.close, b.actions).await?)))
+    Ok(Json(json!(suggestions::post(&s.app, &id, b.close, b.actions, launchpad_core::attribution::Origin::Manual).await?)))
 }

@@ -37,7 +37,7 @@ Run only what your change can break; CI runs everything.
 ## Safety rules
 
 - **Never stop or restart the production Home (port 7317) or runner (port 7320)** unless the owner asks: the runner runs the agents, maybe including you.
-- **Nothing reaches GitHub without an owner click.** Exceptions: the pull request of the owner's own launch with When done = Draft PR or Open PR, a bot's draft publication of its own Local PR, and an agent's own CI approval (`launchpad ci approve`, checked on Home). Automated checks never post, review, label, merge, publish or change GitHub items. Agents write comments and reviews only through `launchpad suggest comment|review|action`; the CLI never publishes. Use throwaway local bare remotes for publication checks.
+- **Unsolicited work reaches GitHub only with an owner click.** Exceptions: what the owner explicitly asked an agent for in its session (`launchpad suggest --post`, `pr push-to`, `pr publish`, gated on Home by `senders::owner_wrote`; merge, close and CI runs stay clicks), the pull request of the owner's own launch with When done = Draft PR or Open PR, a bot's draft publication of its own Local PR, and an agent's own CI approval (`launchpad ci approve`, checked on Home). Automated checks never post, review, label, merge, publish or change GitHub items. Agents write comments and reviews only through `launchpad suggest comment|review|action`; the CLI never publishes. Use throwaway local bare remotes for publication checks.
 - Automated checks clean up: close terminals, pause or delete test routines, cancel test schedules, follow-ups and HF jobs, discard test worktrees, close browsers and servers. Never type into harness TUIs.
 - Never send a real phone wake-up (FCM), post to a real Slack, or create, update or delete a real Space or bucket in checks. Use a scratch Home, a throwaway `--space`, local folder destinations and local fakes.
 - Never change the real machine's configuration, refresh the Claude OAuth token, log in or copy credentials on the owner's behalf, or run a real agent CLI, runner or Home update in checks.
@@ -56,6 +56,7 @@ Each line is a rule every change must keep. The detail of each area is in its pa
 - Workspaces are a boundary for agents: an agent reads and changes only its own workspace's records, checked on Home.
 - Home stamps every sender, author and access level from its own records, never from a request body or a runner.
 - Proposals and ready cards are inert until the owner clicks; only the owner grants permissions, and an agent only makes modes stricter.
+- Agents act directly on GitHub only on the owner's explicit request in their session; unsolicited work waits for a click, and risky steps (merge, close, force push, delete) always do.
 - Automatic work needs fresh confirmed quota; paid usage is off by default and never remembered.
 - Secrets live only in Home's vault and the runner proxy's memory; agents run contained and never see a real token.
 - GitHub is read live and never cached; Launchpad has no GitHub item pages, Inbox or poller.

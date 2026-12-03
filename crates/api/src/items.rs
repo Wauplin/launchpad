@@ -1,6 +1,7 @@
 //! The owner's ready actions about a pull request on GitHub: `github.run-ci` and `branch.push-to-pr`. Both read the
 //! pull request on GitHub at the click. Also an agent's own CI approval (`launchpad ci approve`, `POST
-//! /api/ci/approve`), checked by Home itself.
+//! /api/ci/approve`) and its push to a pull request on the owner's request (`launchpad pr push-to`, `POST
+//! /api/pr/push-to`), checked by Home itself.
 use crate::{Ctx, error::ApiResult};
 use axum::{
     Json, Router,
@@ -14,6 +15,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/items/{owner}/{repo}/{number}/run-ci", post(run_ci))
         .route("/api/items/{owner}/{repo}/{number}/push-branch", post(push_branch))
         .route("/api/ci/approve", post(agent_ci))
+        .route("/api/pr/push-to", post(agent_push))
 }
 type ItemPath = (String, String, u64);
 /// `owner/name` from a route's parts, refused unless both are names GitHub allows.
@@ -34,7 +36,7 @@ struct PushBranch {
     head: String,
 }
 async fn push_branch(State(s): State<Ctx>, Path((o, r, n)): Path<ItemPath>, Json(b): Json<PushBranch>) -> ApiResult<Value> {
-    Ok(Json(launchpad_github::ext::push_to_pr(&s.app, &repo(&o, &r)?, n, &b.branch, &b.head).await?))
+    Ok(Json(launchpad_github::ext::push_to_pr(&s.app, &repo(&o, &r)?, n, &b.branch, &b.head, None).await?))
 }
 #[derive(Deserialize)]
 struct AgentCi {
@@ -70,4 +72,58 @@ async fn agent_ci(State(s): State<Ctx>, Json(b): Json<AgentCi>) -> ApiResult<Val
         tracing::warn!("CI approval of {}#{}: activity: {e:#}", b.repo, b.number);
     }
     Ok(Json(result))
+}
+#[derive(Deserialize)]
+struct AgentPush {
+    repo: String,
+    number: u64,
+    branch: String,
+    head: String,
+    /// The calling session (`agent_auth` checks it is the CLI token's own).
+    session_id: String,
+}
+/// `launchpad pr push-to`: an agent pushes its own Launchpad branch to an existing pull request on the owner's request,
+/// like the owner's Push to this PR (`ext::push_to_pr`: fast-forward only, never forced). Home refuses a session the
+/// owner wrote nothing in (`senders::owner_wrote`), a branch of another session (`lp/<slug>-<session8>`) and a
+/// repository of another workspace's folders; each push becomes an activity line.
+async fn agent_push(State(s): State<Ctx>, Json(b): Json<AgentPush>) -> ApiResult<Value> {
+    use axum::http::StatusCode;
+    let app = &s.app;
+    let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
+    launchpad_github::items::validate(&b.repo)?;
+    if !own_branch(&b.branch, &b.session_id) {
+        return Err(refuse(format!("{} is not a branch of this session (lp/…-{})", b.branch, b.session_id.get(..8).unwrap_or_default())));
+    }
+    if !launchpad_core::senders::owner_wrote(app, &b.session_id).await {
+        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
+    }
+    let Some(ws) = launchpad_core::kb::workspace_of_session(app, &b.session_id).await else {
+        return Err(refuse("this session has no workspace: only the owner pushes here".into()));
+    };
+    if launchpad_core::scope::repo_outside(app, &ws, &b.repo).await {
+        return Err(refuse(format!("{} belongs to another workspace's folders", b.repo)));
+    }
+    let head = b.head.to_ascii_lowercase();
+    let result = launchpad_github::ext::push_to_pr(app, &b.repo, b.number, &b.branch, &head, Some(&b.session_id)).await.map_err(|e| crate::ApiError::new(StatusCode::CONFLICT, format!("{e:#}")))?;
+    let target = format!("{}#{}", b.repo, b.number);
+    if let Err(e) = launchpad_automation::activity::record_github(app, &b.session_id, "github.push-to-pr", target.clone(), json!({"branch": b.branch, "head": head})).await {
+        tracing::warn!("Push of {} to {target}: activity: {e:#}", b.branch);
+    }
+    Ok(Json(result))
+}
+/// Pure: `branch` is a Launchpad branch of session `session` (`lp/<slug>-<first 8 characters of its ID>`).
+fn own_branch(branch: &str, session: &str) -> bool {
+    let short = session.get(..8).unwrap_or_default();
+    short.len() == 8 && branch.starts_with("lp/") && branch.rsplit('-').next() == Some(short)
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn agents_push_only_their_own_branches() {
+        let s = "4e5e6884-6695-4707-a5df-710361c54059";
+        assert!(super::own_branch("lp/fix-typo-4e5e6884", s));
+        assert!(!super::own_branch("lp/fix-typo-1234abcd", s));
+        assert!(!super::own_branch("main-4e5e6884", s));
+        assert!(!super::own_branch("lp/fix", "short"));
+    }
 }

@@ -178,7 +178,7 @@ What an agent publishes through Launchpad ends with one line in italics, so read
 On GitHub the line also says who triggered the publication, inside the italics: `_Written by HFJS Bot via [Launchpad](https://github.com/Wauplin/launchpad), posted automatically_` or `…, posted manually_`. Home decides it from where the write comes from, never from the text:
 
 - **posted manually**: you clicked a publication button or card in Launchpad or the Chrome extension: Post of a Suggestion, Publish or Publish all of a Local PR (also from a ready card), and the extension's Insert or prefill that you submit with GitHub's own button.
-- **posted automatically**: an agent or bot published on its own: its `gh` and GitHub API calls, a bot's `launchpad pr publish`, and a launch's When done = Draft PR or Open PR. Asking an agent to post for you still counts as automatic.
+- **posted automatically**: an agent or bot published on its own: its `gh` and GitHub API calls, `launchpad suggest … --post`, `pr push-to` and `pr publish`, and a launch's When done = Draft PR or Open PR. Asking an agent to post for you still counts as automatic.
 
 Launchpad adds it itself, so no bot or prompt has to:
 

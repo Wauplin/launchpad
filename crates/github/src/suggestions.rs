@@ -413,6 +413,25 @@ pub struct Create {
     /// The actions Post also runs (`--close`, `--reopen`, `--request-reviewers`…).
     #[serde(default)]
     pub actions: Vec<ItemAction>,
+    /// `--post`: the agent posts it at once, on the owner's explicit request (`launchpad_api` checks the gate and calls
+    /// `post` with `Origin::Automatic`); `create` itself never posts.
+    #[serde(default)]
+    pub post: bool,
+}
+/// Pure: why Home refuses a suggestion's `--post` (None: it may post at once). Only GitHub items; merging, closing and
+/// running CI stay the owner's click (`launchpad ci approve` approves CI with its own checks).
+pub fn direct_refusal(q: &Create) -> Option<&'static str> {
+    if !matches!(q.target, SuggestionTarget::GitHub { .. }) {
+        Some("--post is for GitHub issues and pull requests; a Local PR's suggestion goes to its review notes with the owner's click")
+    } else if q.merge.is_some() {
+        Some("merging stays the owner's click: post the approval with --post and leave --merge to a suggestion without --post")
+    } else if q.run_ci {
+        Some("--run-ci stays the owner's click: approve CI with `launchpad ci approve` (Home checks the diff), or leave the suggestion without --post")
+    } else if q.close || q.actions.iter().any(ItemAction::is_close) {
+        Some("closing stays the owner's click: post the comment with --post, then file the close as a suggestion without --post (`suggest action --close`)")
+    } else {
+        None
+    }
 }
 fn comment_event() -> String {
     "COMMENT".into()
@@ -703,7 +722,9 @@ pub async fn discard(app: &App, id: &str) -> Result<()> {
 /// The owner's Post: the comment or review, then its follow-ups once: a review's merge or workflow approval, then the
 /// actions (`actions`: the owner's list, unticked ones left out; absent, the suggestion's own; `close` adds or
 /// removes the close, Comment and close). An action-only suggestion runs its actions alone.
-pub async fn post(app: &App, id: &str, close: Option<bool>, actions: Option<Vec<ItemAction>>) -> Result<Suggestion> {
+/// Posts suggestion `id`: the owner's Post click (`Origin::Manual`), or an agent's `--post` on the owner's request
+/// (`Origin::Automatic`, gated by `launchpad_api`).
+pub async fn post(app: &App, id: &str, close: Option<bool>, actions: Option<Vec<ItemAction>>, origin: launchpad_core::attribution::Origin) -> Result<Suggestion> {
     let lock = app.suggestion_locks.get(id);
     let _guard = lock.lock().await;
     let mut s = get(app, id).await?;
@@ -797,10 +818,10 @@ pub async fn post(app: &App, id: &str, close: Option<bool>, actions: Option<Vec<
                 let (repo, number) = (repo.clone(), *number);
                 return run_actions_only(app, s, repo, number).await;
             }
-            // The agent's attribution line ends what reaches GitHub; the draft keeps the text as written. Post is
-            // only ever the owner's click (never an agent's or admin action), so it is a manual publication.
+            // The agent's attribution line ends what reaches GitHub; the draft keeps the text as written. The owner's
+            // Post click is a manual publication, an agent's `--post` an automatic one.
             let text = format!("{}{}", reply_to.as_ref().map(ReplyTo::prefix).unwrap_or_default(), s.body);
-            let body = match launchpad_core::attribution::github_line(app, s.session_id.as_deref(), launchpad_core::attribution::Origin::Manual) {
+            let body = match launchpad_core::attribution::github_line(app, s.session_id.as_deref(), origin) {
                 Some(line) => launchpad_core::attribution::sign(&text, &line, launchpad_core::attribution::Separator::Rule),
                 None => text,
             };
@@ -895,7 +916,7 @@ async fn run_actions_only(app: &App, mut s: Suggestion, repo: String, number: u6
 /// instruction, when the owner has some).
 pub fn instruction(app: &App, session: &str) -> String {
     format!(
-        "Agent-written GitHub comments and reviews must stay local. Use the launchpad skill and `{0} suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id {session}`. Reviews also require --head <inspected-40-character-commit> and optionally --event approve|request-changes, and may add --comments-file <file.json> with inline line comments posted in the same review (a JSON array of {{path, line, side: RIGHT or LEFT for a removed line, start_line (optional, for a range), body}}; a body may hold a ```suggestion block); put each finding about specific lines in a line comment and keep the --body-file for the overall summary; an approving review may add --merge squash|merge|rebase (the owner's Post click then merges at that head), and a review may add --run-ci (Post also approves the head's GitHub Actions runs that wait for a maintainer). A comment that answers one comment adds --reply-to <issuecomment-<id>, discussion_r<id> or the comment's URL> (a review thread's comment gets its reply in that thread). Comments and reviews of a GitHub item take action flags that the owner's same Post click applies after the text (each one can be unticked before Post): --close (a pull request closes without merging; an issue may add a reason, --close completed or --close not-planned), --duplicate-of <n> (closes an issue as a duplicate; the comment starts with `Duplicate of #n`), --reopen, and for pull requests --request-reviewers <login,org/team>, --ready-for-review, --convert-to-draft and --update-branch (a review never closes). An action without any text is `{0} suggest action --repo <owner/repo> --number <n> <flags> --session-id {session}` (a close without a comment, a review request). File every action you recommend (close, reopen, reviewers, draft state, branch update, merge, CI run, request changes, reply) as a suggestion with the matching flag, never only as prose or a quoted draft in a message or note: the owner acts on it with one click. With propose or admin Launchpad CLI access you may approve a pull request's waiting GitHub Actions runs yourself, without the owner's click, with `{0} ci approve --repo <owner/repo> --number <n> --head <inspected-40-character-commit> --session-id {session}`, only after reading the whole diff at that head, and never when it adds or changes workflows, actions or other CI configuration (Home refuses those too) or looks like spam or malicious (for example a pull request that adds a workflow and changes SECURITY.md's security contact): then suggest a comment and leave CI to the owner. Home records each approval as a private note on the item. Saving a suggestion links this session to the item and its repository#number workspace topic. Use `launchpad link --repo <owner/repo> --number <n> --session-id <id>` to link without a suggestion (optional --comment-url). Local PR bodies with Fixes #N or Closes #N link their session and show the Local PR on the issue in the extension. For local PRs use --predraft <id> instead of --repo/--number. Never publish suggestions yourself; the owner edits and posts with a click.",
+        "GitHub writes: when the owner explicitly asks you in this session to comment, reply, review, approve, push or publish on GitHub, do it yourself right away, without a suggestion, card or proposal to click: add --post to the `{0} suggest` commands below (Home posts it at once, signed as posted automatically), push your branch to an existing pull request with `{0} pr push-to --repo <owner/repo> --number <n> --head <checked-40-character-commit> --session-id {session}` (a fast-forward of its branch; Home then pushes your next commits there too), and publish your Local PR with `{0} pr publish --head <checked commit> [--ready]`. Home refuses these in sessions the owner wrote nothing in (routine runs, other bots' or channels' requests): such unsolicited work, and everything the owner did not explicitly ask for, stays local for the owner's click. Merging, closing, force pushes, deleting and CI runs of changed workflows always stay the owner's click (a suggestion without --post). Otherwise use the launchpad skill and `{0} suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id {session}`. Reviews also require --head <inspected-40-character-commit> and optionally --event approve|request-changes, and may add --comments-file <file.json> with inline line comments posted in the same review (a JSON array of {{path, line, side: RIGHT or LEFT for a removed line, start_line (optional, for a range), body}}; a body may hold a ```suggestion block); put each finding about specific lines in a line comment and keep the --body-file for the overall summary; an approving review may add --merge squash|merge|rebase (the owner's Post click then merges at that head), and a review may add --run-ci (Post also approves the head's GitHub Actions runs that wait for a maintainer). A comment that answers one comment adds --reply-to <issuecomment-<id>, discussion_r<id> or the comment's URL> (a review thread's comment gets its reply in that thread). Comments and reviews of a GitHub item take action flags that the owner's same Post click applies after the text (each one can be unticked before Post): --close (a pull request closes without merging; an issue may add a reason, --close completed or --close not-planned), --duplicate-of <n> (closes an issue as a duplicate; the comment starts with `Duplicate of #n`), --reopen, and for pull requests --request-reviewers <login,org/team>, --ready-for-review, --convert-to-draft and --update-branch (a review never closes). An action without any text is `{0} suggest action --repo <owner/repo> --number <n> <flags> --session-id {session}` (a close without a comment, a review request). File every action you recommend (close, reopen, reviewers, draft state, branch update, merge, CI run, request changes, reply) as a suggestion with the matching flag, never only as prose or a quoted draft in a message or note: the owner acts on it with one click. With propose or admin Launchpad CLI access you may approve a pull request's waiting GitHub Actions runs yourself, without the owner's click, with `{0} ci approve --repo <owner/repo> --number <n> --head <inspected-40-character-commit> --session-id {session}`, only after reading the whole diff at that head, and never when it adds or changes workflows, actions or other CI configuration (Home refuses those too) or looks like spam or malicious (for example a pull request that adds a workflow and changes SECURITY.md's security contact): then suggest a comment and leave CI to the owner. Home records each approval as a private note on the item. Saving a suggestion links this session to the item and its repository#number workspace topic. Use `launchpad link --repo <owner/repo> --number <n> --session-id <id>` to link without a suggestion (optional --comment-url). Local PR bodies with Fixes #N or Closes #N link their session and show the Local PR on the issue in the extension. For local PRs use --predraft <id> instead of --repo/--number. Without the owner's explicit request, never publish suggestions yourself; the owner edits and posts with a click.",
         app.paths.cli_command()
     )
 }
@@ -1002,6 +1023,19 @@ mod tests {
         assert_eq!(chosen(&s, Some(vec![]), Some(true)), vec![close(None, None)]);
         // The owner's list replaces the agent's (unticked ones left out).
         assert_eq!(chosen(&s, Some(vec![ItemAction::Reopen]), None), vec![ItemAction::Reopen]);
+    }
+
+    #[test]
+    fn agents_post_directly_except_merges_closes_and_ci() {
+        let q = |v: serde_json::Value| -> Create { serde_json::from_value(v).unwrap() };
+        let gh = json!({"kind": "git_hub", "repo": "o/r", "number": 1});
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "comment", "body": "x"}))).is_none());
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "review", "body": "x", "event": "APPROVE", "actions": [{"kind": "request_reviewers", "reviewers": ["ana"], "team_reviewers": []}]}))).is_none());
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "review", "body": "x", "event": "APPROVE", "merge": "squash"}))).is_some());
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "review", "body": "x", "run_ci": true}))).is_some());
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "comment", "body": "x", "close": true}))).is_some());
+        assert!(direct_refusal(&q(json!({"target": gh, "kind": "action", "body": "", "actions": [{"kind": "close", "reason": "not_planned"}]}))).is_some());
+        assert!(direct_refusal(&q(json!({"target": {"kind": "predraft", "id": "p"}, "kind": "comment", "body": "x"}))).is_some());
     }
 
     #[test]

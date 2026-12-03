@@ -142,7 +142,7 @@ export function TodayView() {
       {phone
         // Phone: one first row, the chips (All carries the count) and Start all; its confirmation wraps below.
         ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line-2 px-3 py-1"><div className="min-w-[40%] flex-1 basis-0">{chips}</div>{groupActions}</div>
-        : <PageHeader title="Today" meta={<span>{meta}</span>} intro="Everything that waits for your decision, one row each, grouped by what to do. Hover an icon to see what it is; click a title to read more. Nothing reaches GitHub or other people without your click." actions={groupActions || undefined} tabs={<div className="pb-3">{chips}</div>} />}
+        : <PageHeader title="Today" meta={<span>{meta}</span>} intro="Everything that waits for your decision, one row each, grouped by what to do. Hover an icon to see what it is; click a title to read more. What waits here reaches GitHub or other people only with your click." actions={groupActions || undefined} tabs={<div className="pb-3">{chips}</div>} />}
       <div ref={ref} className="min-h-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]" onScroll={() => useKept.setState({ scroll: ref.current?.scrollTop ?? 0 })}>
         {phone && <PullToRefresh target={ref} onRefresh={refresh} />}
         {error ? <ErrorState className="m-4" error={error} /> : loading ? <Loading what="Today" /> : shown.length === 0 && <Empty fill={phone} icon="check" className={phone ? "" : "max-w-text px-5 pt-6"}>{EMPTY[view]}</Empty>}

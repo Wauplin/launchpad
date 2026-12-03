@@ -220,7 +220,7 @@ function sendBotMessage({ params, body }: { params: Record<string, string>; body
     // BOT.md changed since the session read it: the new one goes after the typed text (`bots::with_new_instructions`).
     const v = botVersion(b.instructions);
     const bot = current.launch_spec.bot;
-    const changedText = bot?.version && bot.version !== v ? `${text}\n\nYour instructions changed. The owner edited BOT.md since this session started or last heard of it. From now on, follow this version instead of the earlier one:\n\n<bot-instructions>\n${b.instructions.trim()}\n</bot-instructions>` : text;
+    const changedText = bot?.version && bot.version !== v ? `${text}\n\nYour instructions changed. BOT.md changed since this session started or last heard of it (the owner, or another of your threads, edited it). From now on, follow this version instead of the earlier one:\n\n<bot-instructions>\n${b.instructions.trim()}\n</bot-instructions>` : text;
     if (bot && bot.version !== v) { bot.version = v; publishSession(current); }
     // A message instead of an answer (Cancel on “Answering: …”): the bot reads it and drops its question.
     if (current.open_question) { current.open_question = false; publishSession(current); }

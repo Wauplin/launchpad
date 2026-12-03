@@ -19,6 +19,7 @@ pub fn router() -> Router<Ctx> {
     Router::new()
         .route("/api/bots", get(list).post(create))
         .route("/api/bots/{id}", get(one).patch(update).delete(remove))
+        .route("/api/bot-instructions", post(own_instructions))
         .route("/api/bots/{id}/message", post(message))
         .route("/api/bots/{id}/sends", get(sends))
         .route("/api/bots/{id}/sends/{send}", axum::routing::delete(remove_send))
@@ -153,6 +154,29 @@ async fn update(State(s): State<Ctx>, Path(id): Path<String>, agent: Option<axum
         }
     }
     Ok(Json(bots::update(&s.app, &id, p).await.map_err(bad)?))
+}
+#[derive(Deserialize)]
+struct OwnInstructions {
+    /// The calling session (`agent_auth` checks it is the CLI token's own).
+    session_id: String,
+    instructions: String,
+}
+/// `launchpad bot instructions`: a bot replaces its own BOT.md, at every Launchpad CLI access. Home takes the bot from
+/// its own record of the calling session (`LaunchSpec.bot`), never from the body; the change is recorded in the
+/// activity list like an admin `bot.update` (with Undo) and in the bot's history (Restore).
+async fn own_instructions(State(s): State<Ctx>, Json(b): Json<OwnInstructions>) -> ApiResult<Bot> {
+    let app = &s.app;
+    let Some(bot_id) = app.sessions.get(&b.session_id).and_then(|x| x.launch_spec.bot).map(|x| x.id) else {
+        return Err(ApiError::new(axum::http::StatusCode::FORBIDDEN, "only a bot's session edits its own BOT.md"));
+    };
+    let before = bots::get(app, &bot_id).await.map_err(bad)?;
+    let body = json!({"instructions": b.instructions});
+    let bot = bots::update(app, &bot_id, bots::Patch { instructions: Some(b.instructions), by_agent: true, ..Default::default() }).await.map_err(bad)?;
+    let record = launchpad_automation::activity::Record { session_id: b.session_id.clone(), action: "bot.update".into(), args: vec![bot_id.clone()], body: Some(body), before: Some(json!(before)), result: Some(json!(bot)) };
+    if let Err(e) = launchpad_automation::activity::record(app, record).await {
+        tracing::warn!("BOT.md of bot {bot_id}: activity: {e:#}");
+    }
+    Ok(Json(bot))
 }
 async fn remove(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<Value> {
     bots::delete(&s.app, &id).await.map_err(bad)?;

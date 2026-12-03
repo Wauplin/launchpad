@@ -170,6 +170,7 @@ pub async fn write(app: &App, q: Write) -> Result<ItemNote> {
             run_ci: false,
             close: q.suggest_close,
             actions: q.suggest_actions,
+            post: false,
         };
         Some(crate::suggestions::create(app, create).await?.id)
     } else {
