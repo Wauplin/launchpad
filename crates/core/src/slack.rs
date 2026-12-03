@@ -292,7 +292,7 @@ pub fn instructions(cli: &str, profiles: &[Profile]) -> Option<String> {
         return None;
     }
     let mut s = format!(
-        "# Slack\n\nYou use Slack with `{cli} slack --profile <handle> <command>`: the same commands and options as slackline (`{cli} slack --profile <handle> --help`, then `--help` of each command), for example `search messages \"from:@alice deploy\"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `users search <name>`, `messages send <channel id> \"text\" [--thread-ts <ts>] [--no-unfurl]` (`--no-unfurl` turns off link and media previews while links stay clickable; also `--no-unfurl-links`, `--no-unfurl-media`, and on `dms send`). Home runs it with the profile's token: you never see a token. Each profile can do only what its description says (its token's scopes, and in whose name it acts); pick the one that fits, and prefer reading with one profile and writing with another when the descriptions say so. Your profiles:\n"
+        "# Slack\n\nYou use Slack with `{cli} slack --profile <handle> <command>`: the same commands and options as slackline (`{cli} slack --profile <handle> --help`, then `--help` of each command), for example `search messages \"from:@alice deploy\"`, `channels history <channel id> --after 2h`, `messages replies <channel id> <ts>`, `users search <name>`, `messages send <channel id> \"text\" [--thread-ts <ts>] [--no-unfurl]` (`--no-unfurl` turns off link and media previews while links stay clickable; also `--no-unfurl-links`, `--no-unfurl-media`, and on `dms send`), `messages update <channel id> <ts> \"new text\"` (edits a message; same unfurl options) and `messages delete <channel id> <ts>`. Home runs it with the profile's token: you never see a token. Each profile can do only what its description says (its token's scopes, and in whose name it acts); pick the one that fits, and prefer reading with one profile and writing with another when the descriptions say so. Your profiles:\n"
     );
     for p in profiles {
         let whose = match p.token_kind {
@@ -302,7 +302,7 @@ pub fn instructions(cli: &str, profiles: &[Profile]) -> Option<String> {
         let desc = if p.description.is_empty() { String::new() } else { format!(": {}", p.description) };
         s.push_str(&format!("- `{}` ({}, {whose}){desc}\n", p.handle, p.name));
     }
-    s.push_str("Messages you send (`messages send`, `dms send`, `files upload --comment`) may get Launchpad's attribution line, as the profile says: never add one yourself. `files upload <path>` sends a file of your folder (at most 8 MB); `files download <id> -o <path>` writes into your folder. `watch` (Socket Mode streaming) is not available.\n");
+    s.push_str("Messages you send or edit (`messages send`, `messages update`, `dms send`, `files upload --comment`) may get Launchpad's attribution line, as the profile says: never add one yourself. `files upload <path>` sends a file of your folder (at most 8 MB); `files download <id> -o <path>` writes into your folder. `watch` (Socket Mode streaming) is not available.\n");
     Some(s)
 }
 
@@ -328,12 +328,26 @@ pub struct Plan {
     /// The message text that gets the attribution line: `messages send`'s and `dms send`'s TEXT, `files upload`'s
     /// `--comment` value.
     pub text: Option<usize>,
-    /// `messages send`'s CHANNEL, `dms send`'s USER.
+    /// `messages send`'s, `messages update`'s and `messages delete`'s CHANNEL, `dms send`'s USER.
     pub target: Option<usize>,
-    /// `messages send` and `dms send` only: Launchpad's own flags, kept in `args` for Home, which takes them out
+    /// `messages update` and `messages delete` (slackline has neither): Launchpad's own commands, which Home runs
+    /// itself with chat.update and chat.delete.
+    pub edit: Option<Edit>,
+    /// `messages update`'s and `messages delete`'s TS.
+    pub ts: Option<usize>,
+    /// `messages send`, `dms send` and `messages update` only: Launchpad's own flags, kept in `args` for Home, which takes them out
     /// before it runs slackline (`without_unfurl_flags`; slackline has no such options): `--no-unfurl-links` (or `--no-unfurl`) sends `unfurl_links=false`, `--no-unfurl-media` (or
     /// `--no-unfurl`) sends `unfurl_media=false`, and Home then posts the message itself (`post_message`).
     pub no_unfurl: Unfurl,
+}
+
+/// Launchpad's own commands of the `messages` group, run by Home with Slack's Web API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    /// `messages update <CHANNEL> <TS> <TEXT>`: chat.update.
+    Update,
+    /// `messages delete <CHANNEL> <TS>`: chat.delete.
+    Delete,
 }
 
 /// Which link previews a message turns off (both false: none, and Slack's defaults apply).
@@ -353,12 +367,14 @@ impl Unfurl {
 const VALUE_OPTS: &[(&str, &str, &[&str])] = &[
     ("messages", "send", &["--thread-ts"]),
     ("dms", "send", &[]),
+    ("messages", "update", &[]),
+    ("messages", "delete", &[]),
     ("files", "upload", &["-c", "--channel", "--thread-ts", "--comment"]),
     ("files", "download", &["-o", "--output"]),
 ];
 /// Flags every command takes.
 const FLAGS: &[&str] = &["--json", "--pretty", "-q", "--quiet", "-h", "--help", "-V", "--version"];
-/// Launchpad's own flags of `messages send` and `dms send` (see `Plan::no_unfurl`).
+/// Launchpad's own flags of `messages send`, `dms send` and `messages update` (see `Plan::no_unfurl`).
 pub const UNFURL_FLAGS: &[&str] = &["--no-unfurl", "--no-unfurl-links", "--no-unfurl-media"];
 /// What `--help` of `messages send` and `dms send` adds to slackline's help.
 pub const UNFURL_HELP: &str = "\nLaunchpad options (Home posts the message itself when one is given):\n      --no-unfurl          No link or media previews (unfurl_links=false and unfurl_media=false)\n      --no-unfurl-links    No previews of text links (unfurl_links=false)\n      --no-unfurl-media    No previews of images and videos (unfurl_media=false)\n";
@@ -444,11 +460,13 @@ pub fn plan(args: &[String]) -> std::result::Result<Plan, String> {
     let positional = |n: usize| words.get(2 + n).map(|w| w.0);
     match (group, command) {
         (Some("messages"), Some("send")) | (Some("dms"), Some("send")) => (out.target, out.text) = (positional(0), positional(1)),
+        (Some("messages"), Some("update")) => (out.edit, out.target, out.ts, out.text) = (Some(Edit::Update), positional(0), positional(1), positional(2)),
+        (Some("messages"), Some("delete")) => (out.edit, out.target, out.ts) = (Some(Edit::Delete), positional(0), positional(1)),
         (Some("files"), Some("upload")) => out.upload = positional(0),
         _ => {}
     }
-    if out.no_unfurl.any() && !is_send(group, command) {
-        return Err("--no-unfurl, --no-unfurl-links and --no-unfurl-media are options of messages send and dms send only".into());
+    if out.no_unfurl.any() && !is_send(group, command) && out.edit != Some(Edit::Update) {
+        return Err("--no-unfurl, --no-unfurl-links and --no-unfurl-media are options of messages send, messages update and dms send only".into());
     }
     Ok(out)
 }
@@ -484,6 +502,27 @@ pub fn post_message_body(channel: &str, text: &str, thread_ts: Option<&str>, no_
         b["unfurl_media"] = false.into();
     }
     b
+}
+
+/// Pure: the JSON body of the chat.update call of `messages update`, with the same unfurl fields as a send.
+pub fn update_message_body(channel: &str, ts: &str, text: &str, no_unfurl: Unfurl) -> serde_json::Value {
+    let mut b = post_message_body(channel, text, None, no_unfurl);
+    b["ts"] = ts.into();
+    b
+}
+
+/// What `--help` of `messages` adds to slackline's help.
+pub const MESSAGES_HELP: &str = "\nLaunchpad commands (Home calls Slack itself):\n  update  Edit a message: messages update <CHANNEL> <TS> <TEXT> [--no-unfurl]\n  delete  Delete a message: messages delete <CHANNEL> <TS>\n";
+
+/// The help of Launchpad's own `messages update` and `messages delete` (slackline has neither).
+pub fn edit_help(edit: Edit) -> String {
+    let common = "      --json               Output as JSON\n      --pretty             Pretty-print JSON output\n  -q, --quiet          Print nothing on success\n  -h, --help           Print help\n";
+    match edit {
+        Edit::Update => format!(
+            "Edit a message (Launchpad: Home calls chat.update with the profile's token; the attribution line is added like on messages send)\n\nUsage: messages update [OPTIONS] <CHANNEL> <TS> <TEXT>\n\nArguments:\n  <CHANNEL>  Channel ID\n  <TS>       Timestamp of the message\n  <TEXT>     New message text\n\nOptions:\n{common}{UNFURL_HELP}"
+        ),
+        Edit::Delete => format!("Delete a message (Launchpad: Home calls chat.delete with the profile's token)\n\nUsage: messages delete [OPTIONS] <CHANNEL> <TS>\n\nArguments:\n  <CHANNEL>  Channel ID\n  <TS>       Timestamp of the message\n\nOptions:\n{common}"),
+    }
 }
 
 /// Pure: whether the arguments only ask for help or the version (no token needed).
@@ -693,6 +732,18 @@ mod tests {
         assert!(!plan(&v(&["messages", "send", "C1", "hi"])).unwrap().no_unfurl.any());
         assert!(plan(&v(&["search", "messages", "--no-unfurl", "x"])).is_err());
         assert!(plan(&v(&["files", "upload", "a.png", "--no-unfurl-links"])).is_err());
+    }
+
+    #[test]
+    fn plan_reads_update_and_delete() {
+        let p = plan(&v(&["--json", "messages", "update", "--no-unfurl-links", "C1", "1.2", "new"])).unwrap();
+        assert_eq!((p.edit, p.target, p.ts, p.text), (Some(Edit::Update), Some(4), Some(5), Some(6)));
+        assert_eq!(p.no_unfurl, Unfurl { links: true, media: false });
+        let p = plan(&v(&["messages", "delete", "C1", "1.2"])).unwrap();
+        assert_eq!((p.edit, p.target, p.ts, p.text), (Some(Edit::Delete), Some(2), Some(3), None));
+        assert!(plan(&v(&["messages", "update", "--blocks", "x", "C1", "1.2", "t"])).is_err());
+        assert!(plan(&v(&["messages", "delete", "--no-unfurl", "C1", "1.2"])).is_err());
+        assert_eq!(update_message_body("C1", "1.2", "t", Unfurl::default()), serde_json::json!({"channel": "C1", "ts": "1.2", "text": "t"}));
     }
 
     #[test]

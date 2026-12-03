@@ -121,6 +121,12 @@ async fn run(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http:
     }
     let profiles = slack::of_session(app, &session_id).await.map_err(bad)?;
     let mut args = plan.args.clone();
+    // Launchpad's own `messages update` and `messages delete`: slackline has no help for them.
+    if let Some(edit) = plan.edit
+        && slack::help_only(&args)
+    {
+        return Ok(Json(Output { code: 0, stdout: base64::engine::general_purpose::STANDARD.encode(slack::edit_help(edit)), stderr: String::new() }));
+    }
     let profile = match r.profile.as_deref() {
         Some(h) => Some(profiles.iter().find(|p| p.handle == h).ok_or_else(|| refused(format!("no Slack profile {h:?} for this session: {}", held(&profiles))))?),
         None if slack::help_only(&args) => None,
@@ -156,8 +162,8 @@ async fn run(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http:
                 None => {}
             }
         }
-        if let (Some(token), true) = (token.as_deref(), plan.no_unfurl.any() && !slack::help_only(&args)) {
-            return Ok(post_without_unfurl(token, &args, &plan).await);
+        if let (Some(token), true) = (token.as_deref(), (plan.edit.is_some() || plan.no_unfurl.any()) && !slack::help_only(&args)) {
+            return Ok(call_itself(token, &args, &plan).await);
         }
         // Launchpad's flags are not slackline's (here only in a call for help: the others were posted above).
         let args = slack::without_unfurl_flags(&args);
@@ -167,13 +173,20 @@ async fn run(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http:
     .await;
     let _ = std::fs::remove_dir_all(&dir);
     let mut result = result?;
-    // slackline's help of `messages send` and `dms send` does not know Launchpad's own options.
+    // slackline's help of `messages`, `messages send` and `dms send` does not know Launchpad's own commands and options.
     let opts = || args.iter().take_while(|a| *a != "--");
     if result.code == 0 && opts().any(|a| a == "-h" || a == "--help") {
         let words: Vec<&str> = opts().filter(|a| !a.starts_with('-')).map(String::as_str).collect();
-        if slack::is_send(words.first().copied(), words.get(1).copied()) {
+        let extra = if slack::is_send(words.first().copied(), words.get(1).copied()) {
+            Some(slack::UNFURL_HELP)
+        } else if words == ["messages"] {
+            Some(slack::MESSAGES_HELP)
+        } else {
+            None
+        };
+        if let Some(extra) = extra {
             let mut out = base64::engine::general_purpose::STANDARD.decode(result.stdout.as_bytes()).unwrap_or_default();
-            out.extend_from_slice(slack::UNFURL_HELP.as_bytes());
+            out.extend_from_slice(extra.as_bytes());
             result.stdout = base64::engine::general_purpose::STANDARD.encode(out);
         }
     }
@@ -195,13 +208,59 @@ async fn call(token: &str, method: &str, body: &serde_json::Value) -> Result<ser
     Ok(v)
 }
 
-/// `messages send` and `dms send` with `--no-unfurl*`: slackline has no unfurl options, so Home posts the message
-/// itself with chat.postMessage (after conversations.open for a DM, like slackline) and answers like slackline
-/// (`--json`, `--pretty`, `-q`). Sent once: a failure is never retried.
-async fn post_without_unfurl(token: &str, args: &[String], plan: &slack::Plan) -> Output {
+/// Pure: what a command Home ran itself prints, like slackline (`--json`, `--pretty`, `-q`, else `human`).
+fn answer(args: &[String], v: serde_json::Value, human: String) -> Output {
     use base64::Engine;
     let has = |f: &str| args.iter().take_while(|a| *a != "--").any(|a| a == f);
-    let (json, pretty, quiet) = (has("--json"), has("--pretty"), has("-q") || has("--quiet"));
+    let stdout = if has("--json") {
+        format!("{}\n", if has("--pretty") { serde_json::to_string_pretty(&v) } else { serde_json::to_string(&v) }.unwrap_or_default())
+    } else if has("-q") || has("--quiet") {
+        String::new()
+    } else {
+        human
+    };
+    Output { code: 0, stdout: base64::engine::general_purpose::STANDARD.encode(stdout), stderr: String::new() }
+}
+
+/// Commands slackline cannot run as asked, which Home runs itself with Slack's Web API and answers like slackline:
+/// `messages update` (chat.update), `messages delete` (chat.delete), and `messages send` and `dms send` with
+/// `--no-unfurl*` (chat.postMessage, after conversations.open for a DM, like slackline). Sent once: a failure is
+/// never retried.
+async fn call_itself(token: &str, args: &[String], plan: &slack::Plan) -> Output {
+    let failed = |e: String| Output { code: 1, stdout: String::new(), stderr: format!("✗ {}\n", slack::redact(&e, &[token])) };
+    let at = |i: Option<usize>| i.map(|i| args[i].as_str());
+    match plan.edit {
+        Some(slack::Edit::Update) => {
+            let (Some(channel), Some(ts), Some(text)) = (at(plan.target), at(plan.ts), at(plan.text)) else {
+                return Output { code: 2, stdout: String::new(), stderr: "✗ the channel, the message's ts and the new text are required\n".into() };
+            };
+            match call(token, "chat.update", &slack::update_message_body(channel, ts, text, plan.no_unfurl)).await {
+                Ok(v) => {
+                    let (channel, ts) = (v["channel"].as_str().unwrap_or(channel), v["ts"].as_str().unwrap_or(ts));
+                    answer(args, serde_json::json!({ "channel": channel, "ts": ts, "text": text }), format!("Message updated in {channel}\n  ts: {ts}\n✓ Message updated\n"))
+                }
+                Err(e) => failed(e),
+            }
+        }
+        Some(slack::Edit::Delete) => {
+            let (Some(channel), Some(ts)) = (at(plan.target), at(plan.ts)) else {
+                return Output { code: 2, stdout: String::new(), stderr: "✗ the channel and the message's ts are required\n".into() };
+            };
+            match call(token, "chat.delete", &serde_json::json!({ "channel": channel, "ts": ts })).await {
+                Ok(v) => {
+                    let (channel, ts) = (v["channel"].as_str().unwrap_or(channel), v["ts"].as_str().unwrap_or(ts));
+                    answer(args, serde_json::json!({ "channel": channel, "ts": ts }), format!("Message deleted in {channel}\n  ts: {ts}\n✓ Message deleted\n"))
+                }
+                Err(e) => failed(e),
+            }
+        }
+        None => post_without_unfurl(token, args, plan).await,
+    }
+}
+
+/// `messages send` and `dms send` with `--no-unfurl*`: slackline has no unfurl options, so Home posts the message
+/// itself with chat.postMessage.
+async fn post_without_unfurl(token: &str, args: &[String], plan: &slack::Plan) -> Output {
     let (Some(target), Some(text)) = (plan.target.map(|i| args[i].as_str()), plan.text.map(|i| args[i].as_str())) else {
         return Output { code: 2, stdout: String::new(), stderr: "✗ the channel (or user) and the text are required\n".into() };
     };
@@ -222,17 +281,11 @@ async fn post_without_unfurl(token: &str, args: &[String], plan: &slack::Plan) -
         Ok(x) => x,
         Err(e) => return Output { code: 1, stdout: String::new(), stderr: format!("✗ {}\n", slack::redact(&e, &[token])) },
     };
-    let stdout = if json {
-        let v = if dm { serde_json::json!({ "channel": channel, "ts": ts, "user": target, "text": text }) } else { serde_json::json!({ "channel": channel, "ts": ts, "text": text }) };
-        format!("{}\n", if pretty { serde_json::to_string_pretty(&v) } else { serde_json::to_string(&v) }.unwrap_or_default())
-    } else if quiet {
-        String::new()
-    } else if dm {
-        format!("DM sent to {target}\n  channel: {channel}\n  ts: {ts}\n✓ DM sent\n")
+    if dm {
+        answer(args, serde_json::json!({ "channel": channel, "ts": ts, "user": target, "text": text }), format!("DM sent to {target}\n  channel: {channel}\n  ts: {ts}\n✓ DM sent\n"))
     } else {
-        format!("Message sent in {channel}\n  ts: {ts}\n✓ Message sent\n")
-    };
-    Output { code: 0, stdout: base64::engine::general_purpose::STANDARD.encode(stdout), stderr: String::new() }
+        answer(args, serde_json::json!({ "channel": channel, "ts": ts, "text": text }), format!("Message sent in {channel}\n  ts: {ts}\n✓ Message sent\n"))
+    }
 }
 
 #[cfg(test)]
