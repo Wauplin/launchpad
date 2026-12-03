@@ -139,6 +139,9 @@ async fn forward(s: &Server, rest: &str, method: &Method, query: Option<&str>, h
     Ok(out.body(Body::from_stream(res.bytes_stream()))?)
 }
 
+/// How long a response waits for its client to take more of the body before the request ends.
+const STALLED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Runs `git http-backend` for one request on a mirror of this daemon.
 #[allow(clippy::too_many_arguments)]
 async fn serve(s: &Server, rest: &str, method: &Method, query: &str, headers: &HeaderMap, body: Body, import: bool, session: Option<String>) -> Response {
@@ -162,7 +165,8 @@ async fn serve_inner(s: &Server, rest: &str, method: &Method, query: &str, heade
     };
     let env = home_git::backend_env(&app, &path_info, method.as_str(), query, header_str(headers, "content-type"), header_str(headers, "content-encoding"), header_str(headers, "git-protocol"), import, session_refs.as_deref());
     let mut cmd = launchpad_core::procs::command(&app.env, "git", None);
-    cmd.arg("http-backend").envs(env).stdin(launchpad_core::exec::Io::Piped).stdout(launchpad_core::exec::Io::Piped).stderr(launchpad_core::exec::Io::Piped);
+    // Its own process group: a request that ends early kills `upload-pack` and `pack-objects` with it.
+    cmd.process_tree().arg("http-backend").envs(env).stdin(launchpad_core::exec::Io::Piped).stdout(launchpad_core::exec::Io::Piped).stderr(launchpad_core::exec::Io::Piped);
     let mut child = cmd.spawn().await?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
@@ -200,22 +204,32 @@ async fn serve_inner(s: &Server, rest: &str, method: &Method, query: &str, heade
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(8);
     tokio::spawn(async move {
         let mut buf = vec![0u8; 64 * 1024];
+        let mut complete = false;
         loop {
             match reader.read(&mut buf).await {
-                Ok(0) => break,
-                Ok(n) => {
-                    if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
-                        break;
-                    }
+                Ok(0) => {
+                    complete = true;
+                    break;
                 }
+                // A client that went away, or stopped reading for a long time, reads nothing more.
+                Ok(n) => match tokio::time::timeout(STALLED, tx.send(Ok(buf[..n].to_vec()))).await {
+                    Ok(Ok(())) => {}
+                    _ => break,
+                },
                 Err(e) => {
-                    let _ = tx.send(Err(e)).await;
+                    let _ = tokio::time::timeout(STALLED, tx.send(Err(e))).await;
                     break;
                 }
             }
         }
+        // Nobody reads the rest: the backend would wait forever on a full pipe, keeping its process and pipes.
+        drop(reader);
+        if !complete {
+            let _ = child.start_kill();
+        }
         let mut err = String::new();
-        let _ = stderr.read_to_string(&mut err).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), stderr.read_to_string(&mut err)).await;
+        drop(stderr);
         let _ = child.wait().await;
         if !err.trim().is_empty() {
             tracing::debug!("git http-backend: {}", err.trim());

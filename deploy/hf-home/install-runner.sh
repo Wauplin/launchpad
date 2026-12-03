@@ -130,6 +130,7 @@ EnvironmentFile=-$CONFIG/env
 Restart=on-failure
 RestartSec=2
 KillMode=control-group
+LimitNOFILE=65536
 Environment=RUST_LOG=info
 
 [Install]

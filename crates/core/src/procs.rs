@@ -19,13 +19,17 @@ pub fn child_command(env: &UserEnv, program: &str, cwd: Option<&Path>) -> Cmd {
     Cmd::new(env, program, cwd).child()
 }
 
-/// Runs a short command and returns its trimmed stdout.
+/// How long [`output`] lets a short command run before it kills it: a command that hangs (a lock, a prompt, a
+/// stalled network) would otherwise keep its process handle and pipes in the daemon for good.
+const SHORT_COMMAND: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Runs a short command and returns its trimmed stdout; kills it after ten minutes.
 pub async fn output(env: &UserEnv, program: &str, args: &[&str], cwd: Option<&Path>) -> Result<String> {
-    let out = command(env, program, cwd)
-        .args(args)
-        .stdin(Io::Null)
-        .output()
+    let mut cmd = command(env, program, cwd);
+    cmd.args(args).stdin(Io::Null);
+    let out = tokio::time::timeout(SHORT_COMMAND, cmd.output())
         .await
+        .map_err(|_| anyhow::anyhow!("{program} {} did not finish within {} minutes", args.first().copied().unwrap_or_default(), SHORT_COMMAND.as_secs() / 60))?
         .with_context(|| format!("run {program}"))?;
     if !out.status.success() {
         anyhow::bail!(

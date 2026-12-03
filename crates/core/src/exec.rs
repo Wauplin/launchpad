@@ -260,41 +260,22 @@ impl Cmd {
         cmd
     }
 
+    /// Runs the command to its end with stdout and stderr captured (stdin empty unless set). Returns once the
+    /// process exits even when a detached descendant keeps its pipes open (`Proc::wait_with_output`): waiting for
+    /// their end would keep the process handle and both pipes in this daemon for as long as that descendant lives.
     pub async fn output(&mut self) -> std::io::Result<Output> {
-        if self.process_tree {
-            if self.io[1].is_none() { self.stdout(Io::Piped); }
-            if self.io[2].is_none() { self.stderr(Io::Piped); }
-            if self.stdin_data.is_some() { self.stdin(Io::Piped); }
-            let mut child = self.spawn().await?;
-            if let (Some(data), Some(mut w)) = (self.stdin_data.clone(), child.stdin.take()) {
-                tokio::spawn(async move {
-                    use tokio::io::AsyncWriteExt;
-                    let _ = w.write_all(&data).await;
-                });
-            }
-            return child.wait_with_output().await;
-        }
-        let mut cmd = self.local();
-        if self.io[1].is_none() {
-            cmd.stdout(std::process::Stdio::piped());
-        }
-        if self.io[2].is_none() {
-            cmd.stderr(std::process::Stdio::piped());
-        }
-        let Some(data) = self.stdin_data.clone() else {
-            let out = cmd.output().await.map_err(|e| self.spawn_error(e))?;
-            return Ok(Output { status: out.status.into(), stdout: out.stdout, stderr: out.stderr });
-        };
-        cmd.stdin(std::process::Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| self.spawn_error(e))?;
-        if let Some(mut w) = child.stdin.take() {
+        if self.io[0].is_none() { self.stdin(Io::Null); }
+        if self.io[1].is_none() { self.stdout(Io::Piped); }
+        if self.io[2].is_none() { self.stderr(Io::Piped); }
+        if self.stdin_data.is_some() { self.stdin(Io::Piped); }
+        let mut child = self.spawn().await?;
+        if let (Some(data), Some(mut w)) = (self.stdin_data.clone(), child.stdin.take()) {
             tokio::spawn(async move {
                 use tokio::io::AsyncWriteExt;
                 let _ = w.write_all(&data).await;
             });
         }
-        let out = child.wait_with_output().await?;
-        Ok(Output { status: out.status.into(), stdout: out.stdout, stderr: out.stderr })
+        child.wait_with_output().await
     }
 
     pub async fn status(&mut self) -> std::io::Result<ExitStatus> {

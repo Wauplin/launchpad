@@ -3,6 +3,7 @@
 //! The environment comes from `LAUNCHPAD_ENV` (`prod` by default, `dev` for development).
 
 mod extensions;
+mod fds;
 mod kotlin_types;
 #[cfg(target_os = "linux")]
 mod netcap;
@@ -1779,7 +1780,9 @@ async fn run() -> Result<()> {
                 tracing::warn!("recent log: {e}");
             }
             tracing::info!("env {}, role {}, data in {}", paths.app_env.name(), role.name(), paths.data_dir.display());
+            fds::raise_limit();
             let app = launchpad_core::App::start(paths).await?;
+            fds::spawn_monitor();
             extensions::start(&app).await?;
             launchpad_server::serve(app.clone(), launchpad_api::router()).await?;
             if let Err(e) = launchpad_automation::failures::record_stop(&app).await {
