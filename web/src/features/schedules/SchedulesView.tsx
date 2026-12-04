@@ -53,7 +53,7 @@ export function SchedulesView() {
   const schedules = useSchedules();
   const sessions = useSessions().data ?? [];
   const bots = useBots().data ?? [];
-  const routines = (crons.data ?? []).filter((c) => scope.hasSpec(c.spec));
+  const routines = (crons.data ?? []).filter((c) => scope.hasSpec(c.spec)).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }) || a.id.localeCompare(b.id));
   const launches = (schedules.data ?? []).filter((l) => scope.hasSpec(l.spec));
   const tab: Tab = search.tab ?? (search.launch ? "launches" : search.oracle ? "oracles" : "routines");
   const go = (s: { tab?: Tab; routine?: string; launch?: string; oracle?: string; view?: string }, replace = false) => void navigate({ to: "/schedules", search: s as never, replace });

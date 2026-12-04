@@ -237,7 +237,7 @@ fun SchedulesScreen() {
         when (tab) {
             "routines" -> {
                 item { ReadState(crons, "routines") }
-                val list = crons.value.orEmpty().filter { it.spec.workspace_id == workspace || (it.bot_id != null && it.bot_id in mineBots) }
+                val list = crons.value.orEmpty().filter { it.spec.workspace_id == workspace || (it.bot_id != null && it.bot_id in mineBots) }.sortedWith(compareBy<CronAgent>({ it.title.lowercase() }, { it.id }))
                 if (crons.value != null && list.isEmpty()) item { EmptyState("clock", "No routine in this workspace.") }
                 items(list, key = { it.id }) { r ->
                     // A failed last run is a Today item of kind routine on Home's side (its record is the routine).
