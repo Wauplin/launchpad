@@ -113,14 +113,18 @@ enum Command {
     },
     /// Add a private note to a GitHub issue's or pull request's timeline (Markdown, never posted): each run appends a
     /// note, shown in GitHub's timeline by the Chrome extension. `--suggest-file` attaches a suggested comment (posted
-    /// only by the owner's click); `--reply-to-note` answers another note (the owner's).
+    /// only by the owner's click); `--reply-to-note` answers another note (the owner's). `note delete <id>…` deletes
+    /// your own notes when the owner asked.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Note {
-        #[arg(long)]
-        repo: String,
-        #[arg(long)]
-        number: u64,
-        #[arg(long)]
-        body_file: std::path::PathBuf,
+        #[command(subcommand)]
+        command: Option<NoteCmd>,
+        #[arg(long, required = true)]
+        repo: Option<String>,
+        #[arg(long, required = true)]
+        number: Option<u64>,
+        #[arg(long, required = true)]
+        body_file: Option<std::path::PathBuf>,
         /// A comment the owner could post on GitHub (saved like `suggest comment`, shown under the note with Post); never
         /// put such a draft in the note body.
         #[arg(long)]
@@ -136,8 +140,8 @@ enum Command {
         /// The note this one answers (its ID).
         #[arg(long)]
         reply_to_note: Option<String>,
-        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
-        session_id: String,
+        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true, required = true)]
+        session_id: Option<String>,
     },
     /// List the private notes of a GitHub issue or pull request in this session's workspace, oldest first, each with
     /// its `url`: put that link in a note's Markdown to point at the note.
@@ -766,6 +770,52 @@ enum Suggest {
     Review(SuggestArgs),
     /// Only actions, no text (a close without a comment, `--request-reviewers`…): the owner's Post runs them.
     Action(SuggestActionArgs),
+    /// List the Suggestions of a GitHub issue or pull request in this session's workspace, oldest first: ID, kind,
+    /// status, author, `mine` (yours: your bot's, else this session's) and `superseded_by` (a newer Suggestion of the
+    /// item hides it in the extension).
+    List {
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        number: u64,
+    },
+    /// Remove your own Suggestions from Launchpad (whole IDs or their first 8 characters), only when the owner asked
+    /// in this session (Home refuses it otherwise, and for another bot's, agent's or the owner's). A posted one stays on
+    /// GitHub (only Launchpad's record goes); one being posted, uncertain or inserted into GitHub's box stays.
+    Discard {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
+        session_id: String,
+    },
+}
+#[derive(Subcommand)]
+enum NoteCmd {
+    /// Delete your own private notes (whole IDs or their first 8 characters, from `launchpad notes`), only when the
+    /// owner asked in this session (Home refuses it otherwise, and for the owner's or another bot's or agent's notes).
+    /// A suggested comment the note carries stays: remove it with `suggest discard`.
+    Delete {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
+        session_id: String,
+    },
+}
+/// Sends one own removal per ID (`suggest discard`, `note delete`), prints each answer, fails when one was refused.
+async fn remove_own(paths: &Paths, path: &str, ids: &[String], session_id: &str) -> Result<()> {
+    let client = Client::new(paths)?;
+    let mut failed = 0;
+    for id in ids {
+        match client.json("POST", path, Some(serde_json::json!({"id": id, "session_id": session_id}))).await {
+            Ok(v) => println!("{v}"),
+            Err(e) => {
+                failed += 1;
+                println!("{}", serde_json::json!({"id": id, "error": format!("{e:#}")}));
+            }
+        }
+    }
+    anyhow::ensure!(failed == 0, "{failed} of {} refused", ids.len());
+    Ok(())
 }
 #[derive(Subcommand)]
 enum Ci {
@@ -914,6 +964,12 @@ struct SuggestArgs {
 }
 async fn suggest_command(paths: &Paths, command: Suggest) -> Result<()> {
     let (kind, q) = match command {
+        Suggest::List { repo, number } => {
+            let value = Client::new(paths)?.json("GET", &query("/api/context/suggestions", &[("repo", &repo), ("number", &number.to_string())]), None).await?;
+            println!("{}", serde_json::to_string_pretty(&value)?);
+            return Ok(());
+        }
+        Suggest::Discard { ids, session_id } => return remove_own(paths, "/api/suggestions/discard", &ids, &session_id).await,
         Suggest::Comment(q) => ("comment", q),
         Suggest::Review(q) => ("review", q),
         Suggest::Action(q) => {
@@ -1709,7 +1765,11 @@ async fn run() -> Result<()> {
             println!("{value}");
             Ok(())
         }
-        Command::Note { repo, number, body_file, suggest_file, reply_to, actions, reply_to_note, session_id } => {
+        Command::Note { command: Some(NoteCmd::Delete { ids, session_id }), .. } => remove_own(&paths, "/api/notes/delete", &ids, &session_id).await,
+        Command::Note { command: None, repo, number, body_file, suggest_file, reply_to, actions, reply_to_note, session_id } => {
+            let (Some(repo), Some(number), Some(body_file), Some(session_id)) = (repo, number, body_file, session_id) else {
+                anyhow::bail!("note needs --repo, --number, --body-file and --session-id (or `note delete <id>…`)");
+            };
             let body = std::fs::read_to_string(&body_file).with_context(|| format!("reading {}", body_file.display()))?;
             let suggest = match &suggest_file {
                 Some(f) => Some(std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?),
@@ -2202,6 +2262,11 @@ mod close_cli_tests {
         // A close without a comment: an action-only suggestion under the note.
         let cli = Cli::try_parse_from(["launchpad", "note", "--repo", "o/r", "--number", "3", "--body-file", "n.md", "--close", "not-planned", "--session-id", "s"]).unwrap();
         assert!(matches!(&cli.command, Command::Note { suggest_file: None, actions, .. } if actions.to_json() == vec![json!({"kind": "close", "reason": "not_planned"})]));
+        // `note delete` needs none of the note's options; a note still needs them all.
+        let cli = Cli::try_parse_from(["launchpad", "note", "delete", "a1b2c3d4", "e5f6a7b8", "--session-id", "s"]).unwrap();
+        assert!(matches!(&cli.command, Command::Note { command: Some(NoteCmd::Delete { ids, .. }), .. } if ids.len() == 2));
+        assert!(Cli::try_parse_from(["launchpad", "note", "--repo", "o/r", "--number", "3", "--session-id", "s"]).is_err());
+        assert!(Cli::try_parse_from(["launchpad", "suggest", "discard", "a1b2c3d4", "--session-id", "s"]).is_ok());
     }
     #[test]
     fn action_flags_become_actions() {

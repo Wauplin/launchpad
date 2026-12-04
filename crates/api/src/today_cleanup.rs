@@ -3,7 +3,8 @@
 //!   request that is now closed or merged, read live from GitHub at the preview and again just before each write;
 //!   a read that fails keeps the item.
 //! - The same, superseded by a newer one of the same author (bot, else session) about the same item
-//!   (`today_cleanup::superseded`).
+//!   (`today_cleanup::superseded`), and Suggestions a newer Suggestion of their item marked superseded when it was
+//!   saved (`suggestions::supersede_older`, any author).
 //! - Finished automation threads with nothing waiting, by the rules of Archive automation threads (`bulk_archive`),
 //!   counting the cards and Suggestions this cleanup removes as gone.
 //!
@@ -80,6 +81,8 @@ struct Card {
     author: String,
     variant: String,
     created_at: i64,
+    /// A Suggestion's newer Suggestion of the same item (`Suggestion::superseded_by`).
+    superseded_by: Option<String>,
 }
 
 impl Card {
@@ -126,6 +129,7 @@ async fn cards(app: &App, ws: &str) -> Result<Vec<Card>> {
             author: proposals::author_key(app, s.session_id.as_deref()).unwrap_or_default(),
             variant: format!("suggestion:{}:{}", serde_json::to_string(&s.kind)?, serde_json::to_string(reply_to)?),
             created_at: s.created_at,
+            superseded_by: s.superseded_by.clone(),
             id: s.id,
             github,
         });
@@ -156,15 +160,23 @@ async fn cards(app: &App, ws: &str) -> Result<Vec<Card>> {
             author: proposals::author_key(app, p.session_id.as_deref()).unwrap_or_default(),
             variant: "report".into(),
             created_at: p.created_at,
+            superseded_by: None,
         });
     }
     Ok(out)
 }
 
-/// The waiting cards a newer one of the same author, item and variant supersedes: ID → the newer one's.
+/// The waiting cards a newer one of the same author, item and variant supersedes, and the waiting Suggestions marked
+/// superseded by a newer one of their item: ID → the newer one's.
 fn superseded(cards: &[Card]) -> HashMap<String, String> {
     let list: Vec<tc::Candidate> = cards.iter().filter(|c| c.waiting).map(|c| tc::Candidate { id: c.id.clone(), author: c.author.clone(), github: c.github.clone(), variant: c.variant.clone(), created_at: c.created_at }).collect();
-    tc::superseded(&list)
+    let mut out = tc::superseded(&list);
+    for c in cards.iter().filter(|c| c.waiting) {
+        if let Some(n) = &c.superseded_by {
+            out.entry(c.id.clone()).or_insert_with(|| n.clone());
+        }
+    }
+    out
 }
 
 /// The issue or pull request, read from GitHub now (never cached).

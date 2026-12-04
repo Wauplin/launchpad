@@ -35,4 +35,10 @@ actions: Array<ItemAction>,
 /**
  * What failed after the review was posted (the merge, the workflow approval or an action). Never retried.
  */
-followup_error: string | null, };
+followup_error: string | null, 
+/**
+ * The newer Suggestion of the same GitHub item (same workspace, any author) saved after this one while it still
+ * waited (`supersede_older`): the extension hides it; it stays in Launchpad (Today, Today cleanup) until posted
+ * or discarded.
+ */
+superseded_by?: string, };

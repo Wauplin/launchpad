@@ -15,6 +15,8 @@ pub fn router() -> Router<Ctx> {
             axum::routing::patch(edit).delete(discard),
         )
         .route("/api/suggestions/{id}/post", post(publish))
+        .route(launchpad_http::agent_auth::SUGGESTION_DISCARD, post(agent_discard))
+        .route("/api/context/suggestions", get(context_suggestions))
         .route("/api/suggestions/ledger", get(ledger))
         .route("/api/suggestions/{id}/shown", post(shown))
         .route("/api/suggestions/{id}/inserted", post(inserted))
@@ -25,6 +27,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/notes/owner", post(write_owner_note))
         .route("/api/notes/read", post(read_notes))
         .route("/api/notes/{id}", axum::routing::delete(delete_note))
+        .route(launchpad_http::agent_auth::NOTE_DELETE, post(agent_delete_note))
 }
 #[derive(serde::Deserialize)]
 struct NotesQuery {
@@ -207,4 +210,139 @@ struct Publish {
 async fn publish(State(s): State<Ctx>, Path(id): Path<String>, body: Option<Json<Publish>>) -> ApiResult<Value> {
     let b = body.map(|Json(b)| b).unwrap_or_default();
     Ok(Json(json!(suggestions::post(&s.app, &id, b.close, b.actions, launchpad_core::attribution::Origin::Manual).await?)))
+}
+
+/// `launchpad suggest list`: the Suggestions of one GitHub item in a workspace (forced to the agent's own by
+/// `agent_auth`), oldest first: ID, kind, status, author, whether the caller wrote it (`mine`: its bot, else its
+/// session) and the newer one that superseded it. Bodies are left out.
+async fn context_suggestions(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>, axum::extract::Query(q): axum::extract::Query<ContextNotesQuery>) -> ApiResult<Value> {
+    launchpad_github::items::validate(&q.repo)?;
+    let me = agent.and_then(|a| launchpad_automation::proposals::author_key(&s.app, Some(&a.0.0)));
+    let mut out = vec![];
+    for x in suggestions::list(&s.app).await? {
+        let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &x.target else { continue };
+        if !repo.eq_ignore_ascii_case(&q.repo) || *number != q.number {
+            continue;
+        }
+        let Some(sid) = x.session_id.as_deref() else { continue };
+        if launchpad_core::kb::workspace_of_session(&s.app, sid).await.as_deref() != Some(q.workspace.as_str()) {
+            continue;
+        }
+        let author = launchpad_automation::proposals::author_key(&s.app, Some(sid));
+        let bot = s.app.sessions.get(sid).and_then(|x| x.launch_spec.bot.map(|b| b.name));
+        out.push(json!({"id": x.id, "kind": x.kind, "headline": suggestions::headline(&x), "status": x.status, "url": x.url, "created_at": x.created_at, "session_id": x.session_id, "bot": bot, "mine": me.is_some() && author == me, "superseded_by": x.superseded_by}));
+    }
+    Ok(Json(Value::Array(out)))
+}
+
+#[derive(serde::Deserialize)]
+struct Own {
+    /// The record's ID, or a unique prefix of at least 8 characters.
+    id: String,
+    session_id: String,
+}
+
+/// The gate of an agent's removal of its own Suggestion or note (`suggest discard`, `note delete`): the calling agent
+/// session (`agent_auth` checked the body's `session_id`), in which the owner wrote (`senders::owner_wrote`: the owner
+/// asked), with a workspace. Returns its workspace and author key (its bot, else the session).
+async fn own_gate(app: &launchpad_core::App, agent: Option<axum::Extension<launchpad_http::AgentSession>>, q: &Own, what: &str) -> Result<(String, String), crate::ApiError> {
+    use axum::http::StatusCode;
+    let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
+    let Some(sid) = agent.map(|a| a.0.0).filter(|a| *a == q.session_id) else {
+        return Err(refuse(format!("{what} is an agent's own removal (with its --session-id); the owner removes it in the extension or Today")));
+    };
+    if !launchpad_core::senders::owner_wrote(app, &sid).await {
+        return Err(refuse(format!("the owner wrote nothing in this session (a routine run, another bot's or a channel's request): an agent removes its own {what} only when the owner asked in the session; leave it for the owner")));
+    }
+    let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else { return Err(refuse("this session has no workspace".into())) };
+    let Some(me) = launchpad_automation::proposals::author_key(app, Some(&sid)) else { return Err(refuse("session not found".into())) };
+    Ok((ws, me))
+}
+
+/// Pure: the one ID that is `id` or starts with it (a prefix of at least 8 characters).
+fn resolve_id<'a>(id: &str, ids: impl Iterator<Item = &'a str>) -> Result<String, String> {
+    let id = id.trim();
+    let all: Vec<&str> = ids.collect();
+    if let Some(x) = all.iter().find(|x| **x == id) {
+        return Ok(x.to_string());
+    }
+    if id.len() < 8 {
+        return Err(format!("no {id}: give the whole ID or at least its first 8 characters"));
+    }
+    let found: Vec<&&str> = all.iter().filter(|x| x.starts_with(id)).collect();
+    match found.as_slice() {
+        [one] => Ok(one.to_string()),
+        [] => Err(format!("no {id}")),
+        _ => Err(format!("{id} names several records: give more of the ID")),
+    }
+}
+
+/// `launchpad suggest discard`: an agent removes its own Suggestion from Launchpad when the owner asked (`own_gate`).
+/// Only one its bot (else its session) wrote, in its workspace; a draft goes, a posted one leaves only Launchpad (the
+/// GitHub comment stays); a claimed, uncertain or inserted one stays for the owner. Each removal is an activity line
+/// with the Suggestion as it was.
+async fn agent_discard(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>, Json(q): Json<Own>) -> ApiResult<Value> {
+    use axum::http::StatusCode;
+    let (ws, me) = own_gate(&s.app, agent, &q, "suggestion").await?;
+    let all = suggestions::list(&s.app).await?;
+    let id = resolve_id(&q.id, all.iter().map(|x| x.id.as_str())).map_err(|e| crate::ApiError::new(StatusCode::NOT_FOUND, format!("suggestion {e}")))?;
+    let x = all.iter().find(|x| x.id == id).expect("resolved");
+    let author = launchpad_automation::proposals::author_key(&s.app, x.session_id.as_deref());
+    let inside = match x.session_id.as_deref() {
+        Some(sid) => launchpad_core::kb::workspace_of_session(&s.app, sid).await.as_deref() == Some(ws.as_str()),
+        None => false,
+    };
+    if author.as_deref() != Some(me.as_str()) || !inside {
+        return Err(crate::ApiError::new(StatusCode::FORBIDDEN, format!("suggestion {id} is not yours (another bot's, agent's or the owner's): only the owner discards it, in the extension or Today")));
+    }
+    let gone = suggestions::withdraw(&s.app, &id).await.map_err(|e| crate::ApiError::new(StatusCode::CONFLICT, format!("{e:#}")))?;
+    let target = match &gone.target {
+        suggestions::SuggestionTarget::GitHub { repo, number, .. } => format!("{repo}#{number}"),
+        suggestions::SuggestionTarget::Predraft { id } => format!("Local PR {id}"),
+    };
+    let posted = suggestions::is_posted(&gone.status);
+    if let Err(e) = launchpad_automation::activity::record_github(&s.app, &q.session_id, "suggestion.discard", target, json!({"suggestion": gone})).await {
+        tracing::warn!("Agent discard of suggestion {id}: activity: {e:#}");
+    }
+    Ok(Json(json!({"discarded": id, "was": gone.status, "note": if posted { "removed from Launchpad only: the comment stays on GitHub" } else { "removed from Launchpad: nothing was posted" }})))
+}
+
+/// `launchpad note delete`: an agent deletes its own private note when the owner asked (`own_gate`). Only a note its
+/// bot (else its session) wrote in its workspace, never the owner's; the suggestion the note carries stays (`suggest
+/// discard` removes it). Each deletion is an activity line with the note as it was.
+async fn agent_delete_note(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_http::AgentSession>>, Json(q): Json<Own>) -> ApiResult<Value> {
+    use axum::http::StatusCode;
+    use launchpad_github::notes;
+    let (ws, me) = own_gate(&s.app, agent, &q, "note").await?;
+    let all = notes::all(&s.app).await?;
+    let id = resolve_id(&q.id, all.iter().map(|n| n.id.as_str())).map_err(|e| crate::ApiError::new(StatusCode::NOT_FOUND, format!("note {e}")))?;
+    let n = all.iter().find(|n| n.id == id).expect("resolved");
+    let author = match (&n.bot_id, &n.session_id) {
+        (Some(b), _) => Some(format!("bot:{b}")),
+        (None, Some(sid)) => Some(format!("session:{sid}")),
+        (None, None) => None,
+    };
+    if n.by_owner || author.as_deref() != Some(me.as_str()) || n.workspace_id.as_deref() != Some(ws.as_str()) {
+        return Err(crate::ApiError::new(StatusCode::FORBIDDEN, format!("note {id} is not yours (the owner's, another bot's or agent's): only the owner deletes it, in the extension")));
+    }
+    notes::delete(&s.app, &id).await?;
+    if let Err(e) = launchpad_automation::activity::record_github(&s.app, &q.session_id, "note.delete", format!("{}#{}", n.repo, n.number), json!({"note": n})).await {
+        tracing::warn!("Agent deletion of note {id}: activity: {e:#}");
+    }
+    Ok(Json(json!({"deleted": id, "suggestion": n.suggestion_id})))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ids_resolve_whole_or_by_a_unique_prefix_of_eight() {
+        let ids = ["f7fc4660-aaaa", "f7fc4660-bbbb", "01953a7c-cccc", "short"];
+        let r = |id: &str| super::resolve_id(id, ids.iter().copied());
+        assert_eq!(r("01953a7c"), Ok("01953a7c-cccc".into()));
+        assert_eq!(r("short"), Ok("short".into()));
+        assert!(r("f7fc4660").is_err());
+        assert_eq!(r("f7fc4660-b"), Ok("f7fc4660-bbbb".into()));
+        assert!(r("0195").is_err());
+        assert!(r("deadbeef").is_err());
+    }
 }

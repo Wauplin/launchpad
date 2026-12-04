@@ -6,7 +6,8 @@
 // (Launchpad's `suggestion.post`, in one trusted click, with the agent's actions ticked under it: close, reopen,
 // request reviewers, ready for review, draft, update branch; the owner unticks some, and the button names what the
 // click does: Comment and close, Approve and merge…; an action-only suggestion has no text), Edit (`suggestion.edit`: a comment's text, a review's summary and each line comment, raw Markdown), Insert into comment box (insert.ts)
-// and Discard. Above GitHub's comment form, the owner's box adds a private note and tells the agents about it.
+// and Discard. Home sends only the newest waiting suggestion of the item: a newer one supersedes the older ones (a note
+// whose suggestion was superseded says so). Above GitHub's comment form, the owner's box adds a private note and tells the agents about it.
 // Without timeline items, the entries go above the comment form, else under the description: nothing is lost.
 // Notes link to other notes with their link (`#lp-note-<id>`, refs.ts): a link to a note of this item scrolls to it and
 // marks it (also when the page opens with that fragment), a link to another item's note opens that page; each note
@@ -335,7 +336,7 @@ function suggestionBlock(root: ShadowRoot, page: ItemPage, e: Entry, refresh: ()
     if (state.status === "posted" || state.status === "posted_by_hand") {
       line.append(h("span", { class: "lp-grow", text: state.status === "posted" ? "Suggested comment posted" : "Suggested comment posted by you on GitHub" }));
       if (state.url?.startsWith("https://github.com/")) line.append(h("a", { class: "lp-plain", text: "View", attrs: { href: state.url } }));
-    } else line.append(h("span", { class: "lp-grow lp-muted", text: state.status === "discarded" ? "Suggested comment discarded" : `Suggested comment: ${state.status.replace(/_/g, " ")}` }));
+    } else line.append(h("span", { class: "lp-grow lp-muted", text: state.status === "discarded" ? "Suggested comment discarded" : state.status === "superseded" ? "Suggested comment replaced by a newer suggestion" : `Suggested comment: ${state.status.replace(/_/g, " ")}` }));
     return line;
   }
   const wrap = h("div", { class: "lp-sugg" });

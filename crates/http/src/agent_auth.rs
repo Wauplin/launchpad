@@ -325,8 +325,17 @@ pub const BOT_INSTRUCTIONS: &str = "/api/bot-instructions";
 /// itself (`launchpad_api` items).
 pub const PR_PUSH: &str = "/api/pr/push-to";
 
+/// `launchpad suggest discard`: an agent removes its own Suggestion from Launchpad when the owner asked in the
+/// session, at every access level (the session's own write); Home checks the owner's request and the author itself
+/// (`launchpad_api` suggestions).
+pub const SUGGESTION_DISCARD: &str = "/api/suggestions/discard";
+
+/// `launchpad note delete`: an agent deletes its own private note of a GitHub item when the owner asked in the
+/// session, like `SUGGESTION_DISCARD`.
+pub const NOTE_DELETE: &str = "/api/notes/delete";
+
 fn own_write(path: &str) -> bool {
-    matches!(path, CI_APPROVE | PR_PUSH | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | BOT_INSTRUCTIONS | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
+    matches!(path, CI_APPROVE | PR_PUSH | SUGGESTION_DISCARD | NOTE_DELETE | "/api/link" | "/api/worktrees/finish" | "/api/worktrees/add-project" | "/api/assets" | "/api/suggestions" | "/api/notes" | "/api/proposals" | "/api/kb" | "/api/bot-memory" | BOT_INSTRUCTIONS | "/api/sleep" | CHANNEL_POST | CHANNEL_CANCEL | CHANNEL_UPLOAD | SLACK_RUN)
 }
 
 async fn owns_cwd(app: &App, id: &str, cwd: &str) -> bool {
@@ -493,9 +502,9 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
         (_, ["mcp", ..] | ["settings", "shared"] | ["home", "update"] | ["home", "update", "check"] | ["cli-updates", ..]) => Shared,
         // Runner updates are Launchpad-wide, like Home's (only `runner.update` and its cancel are admin actions).
         (false, ["runners", _, "update"]) => Shared,
-        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["pr", "push-to"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["bot-instructions"] | ["assets"] | ["suggestions"] | ["notes"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
+        (false, ["link"] | ["sleep"] | ["ci", "approve"] | ["pr", "push-to"] | ["proposals"] | ["kb"] | ["bot-memory"] | ["bot-instructions"] | ["assets"] | ["suggestions"] | ["suggestions", "discard"] | ["notes"] | ["notes", "delete"] | ["slack", "run"] | ["worktrees", "finish" | "add-project"] | ["predrafts"] | ["workspaces"]) => Shared,
         (true, ["predrafts", "resolve"]) => Shared,
-        (true, ["context", "folders" | "bots" | "sessions" | "schedules" | "topics" | "notes" | "ref" | "archive-done" | "today-cleanup"] | ["proposals"] | ["today"] | ["activity"] | ["predrafts"] | ["channels"]) => Listed,
+        (true, ["context", "folders" | "bots" | "sessions" | "schedules" | "topics" | "notes" | "suggestions" | "ref" | "archive-done" | "today-cleanup"] | ["proposals"] | ["today"] | ["activity"] | ["predrafts"] | ["channels"]) => Listed,
         (false, ["channels"] | ["channels", "dm"]) => Body,
         // The agent's own channels: Home resolves them in the session's workspace (`launchpad_channels::agent`).
         (true, ["channels", "agent"] | ["channels", "agent", "read" | "file" | "scheduled"]) | (false, ["channels", "agent", "post" | "upload" | "cancel"]) => Shared,
@@ -825,6 +834,10 @@ mod tests {
         assert_eq!(names(&Method::POST, "/api/link"), Shared);
         assert!(own_write("/api/link"));
         assert!(own_write("/api/notes"));
+        assert!(own_write(SUGGESTION_DISCARD) && own_write(NOTE_DELETE));
+        assert_eq!(names(&Method::POST, SUGGESTION_DISCARD), Shared);
+        assert_eq!(names(&Method::POST, NOTE_DELETE), Shared);
+        assert_eq!(names(&Method::GET, "/api/context/suggestions"), Listed);
         // An agent's CI approval: its own write at propose access, checked by its handler on Home.
         assert!(own_write(CI_APPROVE) && !own_write("/api/ci/approve/x"));
         assert_eq!(tool_need(&Method::POST, CI_APPROVE), Some(LaunchpadAccess::Propose));

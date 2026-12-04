@@ -5,7 +5,8 @@
  */
 export type ExtNoteSuggestion = { id: string, 
 /**
- * `draft`, `inserted`, `posting`, `uncertain`, `posted`, `posted_by_hand`, or `discarded` (gone).
+ * `draft`, `inserted`, `posting`, `uncertain`, `posted`, `posted_by_hand`, `superseded` (a newer Suggestion of
+ * the item replaced it; hidden), or `discarded` (gone).
  */
 status: string, 
 /**

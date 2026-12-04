@@ -371,7 +371,8 @@ pub struct ExtNote {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ExtNoteSuggestion {
     pub id: String,
-    /// `draft`, `inserted`, `posting`, `uncertain`, `posted`, `posted_by_hand`, or `discarded` (gone).
+    /// `draft`, `inserted`, `posting`, `uncertain`, `posted`, `posted_by_hand`, `superseded` (a newer Suggestion of
+    /// the item replaced it; hidden), or `discarded` (gone).
     pub status: String,
     /// The posted comment.
     pub url: Option<String>,
@@ -547,7 +548,8 @@ impl Data {
             workspaces,
             session_ids: all_sessions.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect(),
             all_sessions,
-            suggestions: crate::suggestions::list(app).await?.into_iter().filter(|s| s.status != "posted" && s.status != "posted_by_hand").collect(),
+            // A newer Suggestion of the same item supersedes the older waiting ones: the extension shows only the newest.
+            suggestions: crate::suggestions::list(app).await?.into_iter().filter(|s| !crate::suggestions::is_posted(&s.status) && s.superseded_by.is_none()).collect(),
             predrafts: launchpad_core::predrafts::list(app).await?,
             today: launchpad_core::today::latest(app).await?,
             login,
@@ -1065,6 +1067,7 @@ pub async fn context(app: &App, url: &str, workspace: Option<&str>) -> Result<Ex
             .map(|x| {
                 let unread = x.unread();
                 let suggestion = x.suggestion_id.map(|id| match all.iter().find(|s| s.id == id) {
+                    Some(s) if s.superseded_by.is_some() && !crate::suggestions::is_posted(&s.status) => ExtNoteSuggestion { id, status: "superseded".into(), url: None },
                     Some(s) => ExtNoteSuggestion { id, status: s.status.clone(), url: s.url.clone() },
                     None => ExtNoteSuggestion { id, status: "discarded".into(), url: None },
                 });

@@ -388,6 +388,12 @@ pub struct Suggestion {
     /// What failed after the review was posted (the merge, the workflow approval or an action). Never retried.
     #[serde(default)]
     pub followup_error: Option<String>,
+    /// The newer Suggestion of the same GitHub item (same workspace, any author) saved after this one while it still
+    /// waited (`supersede_older`): the extension hides it; it stays in Launchpad (Today, Today cleanup) until posted
+    /// or discarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub superseded_by: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Create {
@@ -668,8 +674,12 @@ pub async fn create(app: &App, mut q: Create) -> Result<Suggestion> {
         close: q.close,
         actions: q.actions,
         followup_error: None,
+        superseded_by: None,
     };
     save(app, &s).await?;
+    if let Err(e) = supersede_older(app, &s).await {
+        tracing::warn!("Suggestion {}: marking older ones superseded: {e:#}", s.id);
+    }
     if let (Some(session), SuggestionTarget::GitHub { repo, number, .. }) =
         (s.session_id.as_deref(), &s.target)
         && let Err(e) = launchpad_core::ref_use::link(app, session, repo, *number, None).await
@@ -719,6 +729,62 @@ pub async fn discard(app: &App, id: &str) -> Result<()> {
         .publish("suggestions", "discarded", json!({"id":s.id}));
     Ok(())
 }
+/// Pure: `new` supersedes `old`: another Suggestion of the same GitHub issue or pull request (any author, any kind),
+/// not newer, that still waits in Launchpad (a draft, or inserted into GitHub's box) and is not superseded yet. A
+/// claimed or uncertain post stays visible (the owner checks it); posted ones are history. The caller also checks
+/// that both belong to the same workspace.
+pub fn supersedes(new: &Suggestion, old: &Suggestion) -> bool {
+    let (SuggestionTarget::GitHub { repo: a, number: x, .. }, SuggestionTarget::GitHub { repo: b, number: y, .. }) = (&new.target, &old.target) else { return false };
+    old.id != new.id && a.eq_ignore_ascii_case(b) && x == y && old.created_at <= new.created_at && matches!(old.status.as_str(), "draft" | "inserted") && old.superseded_by.is_none()
+}
+
+/// Home: marks every older waiting Suggestion of `new`'s GitHub item in the same workspace (by their sessions; two
+/// without a session count as the same) superseded by `new`, so the extension shows only the newest one. Nothing is
+/// deleted: Today and Today cleanup still list them.
+pub async fn supersede_older(app: &App, new: &Suggestion) -> Result<()> {
+    if !matches!(new.target, SuggestionTarget::GitHub { .. }) {
+        return Ok(());
+    }
+    let ws = async |sid: Option<&str>| match sid {
+        Some(id) => launchpad_core::kb::workspace_of_session(app, id).await,
+        None => None,
+    };
+    let here = ws(new.session_id.as_deref()).await;
+    for old in list(app).await?.into_iter().filter(|o| supersedes(new, o)) {
+        if ws(old.session_id.as_deref()).await != here {
+            continue;
+        }
+        let lock = app.suggestion_locks.get(&old.id);
+        let _guard = lock.lock().await;
+        let Ok(mut cur) = get(app, &old.id).await else { continue };
+        if !supersedes(new, &cur) {
+            continue;
+        }
+        cur.superseded_by = Some(new.id.clone());
+        save(app, &cur).await?;
+    }
+    Ok(())
+}
+
+/// An agent's own withdrawal (`launchpad suggest discard`, gated by `launchpad_api`): removes the Suggestion from
+/// Launchpad while it waits as a draft, or once posted (the GitHub comment stays: only Launchpad's record goes). A
+/// claimed, uncertain or inserted one stays for the owner. Returns it as it was. Not the owner's feedback: the
+/// ledger keeps its parts as drafted.
+pub async fn withdraw(app: &App, id: &str) -> Result<Suggestion> {
+    let lock = app.suggestion_locks.get(id);
+    let _guard = lock.lock().await;
+    let s = get(app, id).await?;
+    match s.status.as_str() {
+        "draft" | "posted" | "posted_by_hand" => {}
+        "inserted" => anyhow::bail!("the owner inserted suggestion {id} into GitHub's comment box: it stays for the owner"),
+        other => anyhow::bail!("suggestion {id} is {other}: its publication may be under way, so it stays for the owner to check"),
+    }
+    let key = id.to_string();
+    app.state_db.call(move |c| Ok(c.execute("DELETE FROM draft_comment WHERE id=?1", [key])?)).await?;
+    app.bus.publish("suggestions", "discarded", json!({"id": id}));
+    Ok(s)
+}
+
 /// Today cleanup: discards a Suggestion only while it still waits to be posted (`draft`), under its lock. Returns it as
 /// it was (for Undo), None when it is gone or no longer a draft (posting, inserted, posted, uncertain): nothing changed.
 pub async fn discard_draft(app: &App, id: &str) -> Result<Option<Suggestion>> {
@@ -943,7 +1009,7 @@ async fn run_actions_only(app: &App, mut s: Suggestion, repo: String, number: u6
 /// instruction, when the owner has some).
 pub fn instruction(app: &App, session: &str) -> String {
     format!(
-        "GitHub writes: when the owner explicitly asks you in this session to comment, reply, review, approve, push or publish on GitHub, do it yourself right away, without a suggestion, card or proposal to click: add --post to the `{0} suggest` commands below (Home posts it at once, signed as posted automatically), push your branch to an existing pull request with `{0} pr push-to --repo <owner/repo> --number <n> --head <checked-40-character-commit> --session-id {session}` (a fast-forward of its branch; Home then pushes your next commits there too), and publish your Local PR with `{0} pr publish --head <checked commit> [--ready]`. Home refuses these in sessions the owner wrote nothing in (routine runs, other bots' or channels' requests): such unsolicited work, and everything the owner did not explicitly ask for, stays local for the owner's click. Merging, closing, force pushes, deleting and CI runs of changed workflows always stay the owner's click (a suggestion without --post). Otherwise use the launchpad skill and `{0} suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id {session}`. Reviews also require --head <inspected-40-character-commit> and optionally --event approve|request-changes, and may add --comments-file <file.json> with inline line comments posted in the same review (a JSON array of {{path, line, side: RIGHT or LEFT for a removed line, start_line (optional, for a range), body}}; a body may hold a ```suggestion block); put each finding about specific lines in a line comment and keep the --body-file for the overall summary; an approving review may add --merge squash|merge|rebase (the owner's Post click then merges at that head), and a review may add --run-ci (Post also approves the head's GitHub Actions runs that wait for a maintainer). A comment that answers one comment adds --reply-to <issuecomment-<id>, discussion_r<id> or the comment's URL> (a review thread's comment gets its reply in that thread). Comments and reviews of a GitHub item take action flags that the owner's same Post click applies after the text (each one can be unticked before Post): --close (a pull request closes without merging; an issue may add a reason, --close completed or --close not-planned), --duplicate-of <n> (closes an issue as a duplicate; the comment starts with `Duplicate of #n`), --reopen, and for pull requests --request-reviewers <login,org/team>, --ready-for-review, --convert-to-draft and --update-branch (a review never closes). An action without any text is `{0} suggest action --repo <owner/repo> --number <n> <flags> --session-id {session}` (a close without a comment, a review request). File every action you recommend (close, reopen, reviewers, draft state, branch update, merge, CI run, request changes, reply) as a suggestion with the matching flag, never only as prose or a quoted draft in a message or note: the owner acts on it with one click. With propose or admin Launchpad CLI access you may approve a pull request's waiting GitHub Actions runs yourself, without the owner's click, with `{0} ci approve --repo <owner/repo> --number <n> --head <inspected-40-character-commit> --session-id {session}`, only after reading the whole diff at that head, and never when it adds or changes workflows, actions or other CI configuration (Home refuses those too) or looks like spam or malicious (for example a pull request that adds a workflow and changes SECURITY.md's security contact): then suggest a comment and leave CI to the owner. Home records each approval as a private note on the item. Saving a suggestion links this session to the item and its repository#number workspace topic. Use `launchpad link --repo <owner/repo> --number <n> --session-id <id>` to link without a suggestion (optional --comment-url). Local PR bodies with Fixes #N or Closes #N link their session and show the Local PR on the issue in the extension. For local PRs use --predraft <id> instead of --repo/--number. Without the owner's explicit request, never publish suggestions yourself; the owner edits and posts with a click.",
+        "GitHub writes: when the owner explicitly asks you in this session to comment, reply, review, approve, push or publish on GitHub, do it yourself right away, without a suggestion, card or proposal to click: add --post to the `{0} suggest` commands below (Home posts it at once, signed as posted automatically), push your branch to an existing pull request with `{0} pr push-to --repo <owner/repo> --number <n> --head <checked-40-character-commit> --session-id {session}` (a fast-forward of its branch; Home then pushes your next commits there too), and publish your Local PR with `{0} pr publish --head <checked commit> [--ready]`. Home refuses these in sessions the owner wrote nothing in (routine runs, other bots' or channels' requests): such unsolicited work, and everything the owner did not explicitly ask for, stays local for the owner's click. Merging, closing, force pushes, deleting and CI runs of changed workflows always stay the owner's click (a suggestion without --post). Otherwise use the launchpad skill and `{0} suggest comment|review --repo <owner/repo> --number <n> --body-file <file> --session-id {session}`. Reviews also require --head <inspected-40-character-commit> and optionally --event approve|request-changes, and may add --comments-file <file.json> with inline line comments posted in the same review (a JSON array of {{path, line, side: RIGHT or LEFT for a removed line, start_line (optional, for a range), body}}; a body may hold a ```suggestion block); put each finding about specific lines in a line comment and keep the --body-file for the overall summary; an approving review may add --merge squash|merge|rebase (the owner's Post click then merges at that head), and a review may add --run-ci (Post also approves the head's GitHub Actions runs that wait for a maintainer). A comment that answers one comment adds --reply-to <issuecomment-<id>, discussion_r<id> or the comment's URL> (a review thread's comment gets its reply in that thread). Comments and reviews of a GitHub item take action flags that the owner's same Post click applies after the text (each one can be unticked before Post): --close (a pull request closes without merging; an issue may add a reason, --close completed or --close not-planned), --duplicate-of <n> (closes an issue as a duplicate; the comment starts with `Duplicate of #n`), --reopen, and for pull requests --request-reviewers <login,org/team>, --ready-for-review, --convert-to-draft and --update-branch (a review never closes). An action without any text is `{0} suggest action --repo <owner/repo> --number <n> <flags> --session-id {session}` (a close without a comment, a review request). File every action you recommend (close, reopen, reviewers, draft state, branch update, merge, CI run, request changes, reply) as a suggestion with the matching flag, never only as prose or a quoted draft in a message or note: the owner acts on it with one click. With propose or admin Launchpad CLI access you may approve a pull request's waiting GitHub Actions runs yourself, without the owner's click, with `{0} ci approve --repo <owner/repo> --number <n> --head <inspected-40-character-commit> --session-id {session}`, only after reading the whole diff at that head, and never when it adds or changes workflows, actions or other CI configuration (Home refuses those too) or looks like spam or malicious (for example a pull request that adds a workflow and changes SECURITY.md's security contact): then suggest a comment and leave CI to the owner. Home records each approval as a private note on the item. Saving a suggestion links this session to the item and its repository#number workspace topic. Use `launchpad link --repo <owner/repo> --number <n> --session-id <id>` to link without a suggestion (optional --comment-url). Local PR bodies with Fixes #N or Closes #N link their session and show the Local PR on the issue in the extension. For local PRs use --predraft <id> instead of --repo/--number. Without the owner's explicit request, never publish suggestions yourself; the owner edits and posts with a click. A newer suggestion on an item hides the older waiting ones of that item in the extension (they stay in Today), so never discard them just for that. When the owner asks in this session to remove your earlier suggestions or notes, remove only your own: `{0} suggest list --repo <owner/repo> --number <n>` lists the item's suggestions (`mine`: yours), `{0} suggest discard <id>… --session-id {session}` removes them from Launchpad (a posted one stays on GitHub), and `{0} note delete <id>… --session-id {session}` deletes your notes (IDs from `{0} notes`); Home refuses both when the owner wrote nothing in this session, and for the owner's or other agents' items.",
         app.paths.cli_command()
     )
 }
@@ -1114,13 +1180,33 @@ mod tests {
 
 #[cfg(test)]
 mod waiting_tests {
+    use super::*;
+    use serde_json::json;
+
     #[test]
     fn only_posted_suggestions_are_done() {
         for status in ["posted", "posted_by_hand"] {
-            assert!(super::is_posted(status));
+            assert!(is_posted(status));
         }
         for status in ["draft", "posting", "uncertain", "inserted"] {
-            assert!(!super::is_posted(status));
+            assert!(!is_posted(status));
         }
+    }
+
+    #[test]
+    fn a_newer_suggestion_supersedes_every_older_waiting_one_of_the_item() {
+        let s = |id: &str, repo: &str, n: u64, at: i64, status: &str| -> Suggestion { serde_json::from_value(json!({"id": id, "target": {"kind": "git_hub", "repo": repo, "number": n}, "kind": "comment", "body": "x", "event": "COMMENT", "head": null, "author": "A", "session_id": null, "created_at": at, "status": status, "url": null})).unwrap() };
+        let new = s("new", "o/r", 1, 10, "draft");
+        assert!(supersedes(&new, &s("a", "O/R", 1, 5, "draft")));
+        assert!(supersedes(&new, &s("b", "o/r", 1, 10, "inserted")));
+        assert!(!supersedes(&new, &new));
+        assert!(!supersedes(&new, &s("c", "o/r", 2, 5, "draft")));
+        assert!(!supersedes(&new, &s("d", "o/r", 1, 11, "draft")));
+        for status in ["posting", "uncertain", "posted", "posted_by_hand"] {
+            assert!(!supersedes(&new, &s("e", "o/r", 1, 5, status)));
+        }
+        let mut done = s("f", "o/r", 1, 5, "draft");
+        done.superseded_by = Some("older".into());
+        assert!(!supersedes(&new, &done));
     }
 }

@@ -3023,6 +3023,7 @@ data class Suggestion(
     val close: Boolean = false,
     val actions: List<JsonElement> = emptyList(),
     val followup_error: String? = null,
+    val superseded_by: String? = null,
 )
 
 typealias SuggestionKind = String
