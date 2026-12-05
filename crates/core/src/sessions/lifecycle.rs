@@ -585,14 +585,21 @@ impl Sessions {
     }
 
     /// Starts a process for a session that has none (resume).
-    /// An idle process waiting for model, effort or permission changes is replaced.
+    /// An idle process waiting for model, effort or permission changes is replaced, and so is an idle contained
+    /// process whose lease the runner dropped (Home refused it or was unreachable for an hour): its proxy key is
+    /// dead, so every turn would fail with "unknown or revoked Launchpad lease"; the new process gets a new lease.
     pub(super) async fn reattach(&self, app: &App, id: &str) -> Result<Arc<dyn LiveSession>> {
         self.ensure_local(id)?;
         self.ensure_shutdown_finished(id)?;
         let s = self.get(id).context("no such session")?;
         if let Some(l) = self.live(id) {
-            if !self.inner.process_restarts.lock().unwrap().contains(id) || s.status.is_running() || s.open_question || !l.ready_for_turn() {
+            let lease_lost = crate::contain::contained(app) && app.proxy.for_session(id).is_none();
+            let restart = lease_lost || self.inner.process_restarts.lock().unwrap().contains(id);
+            if !restart || s.status.is_running() || s.open_question || !l.ready_for_turn() {
                 return Ok(l);
+            }
+            if lease_lost {
+                self.sink(app, id).emit(EventBody::Notice { text: "Its credential lease ended while the agent was idle: restarting it with a new lease, in the same conversation.".into() }).await;
             }
             self.detach(app, id).await?;
             // A failed replacement (for example unsupported Auto review) must not leave a
