@@ -9,6 +9,7 @@ mod plain_http;
 mod home_client;
 mod maintenance;
 mod operations;
+mod recovery;
 mod retention;
 mod routes;
 mod runners;
@@ -57,6 +58,8 @@ pub async fn oracle_read(app: &App, ws: &str, path: &str) -> Result<(u16, String
     let bytes = axum::body::to_bytes(res.into_body(), 16 << 20).await.context("the answer is larger than 16 MiB")?;
     Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
 }
+
+pub use recovery::serve_recovery;
 
 /// The daemon's own router, for API requests that arrive through a runner tunnel.
 pub(crate) static ROUTER: std::sync::OnceLock<Router> = std::sync::OnceLock::new();

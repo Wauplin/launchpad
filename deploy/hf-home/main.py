@@ -123,20 +123,30 @@ def configure(backup, config):
     config.parent.mkdir(parents=True, exist_ok=True)
     # Recover settings before adding the fixed front door. The daemon restores state.db itself.
     if not config.exists():
-        root = backup / "home"
-        manifests = sorted((root / "backup").glob("*/manifest.json"), reverse=True)
-        if manifests:
-            manifest = json.loads(manifests[0].read_bytes())
-            obj = next(o for o in manifest["objects"] if o["name"] == "config.toml")
-            data = (root / "blobs/sha256" / obj["sha256"]).read_bytes()
-            if hashlib.sha256(data).hexdigest() != obj["sha256"]:
-                raise RuntimeError("Backup config failed its checksum")
+        data = backup_config(backup / "home")
+        if data is not None:
             config.write_bytes(data)
     document = tomlkit.parse(config.read_text() if config.exists() else "")
     document.setdefault("server", {}).update(bind="127.0.0.1", public_origin="https://" + os.environ["SPACE_HOST"], auto_tailnet=False)
     document.setdefault("home", {})["backup"] = str(backup)
     config.write_text(tomlkit.dumps(document))
     config.chmod(0o600)
+
+
+def backup_config(root):
+    """config.toml of the newest backup that has a readable copy: one missing or damaged object never stops Home."""
+    for path in sorted((root / "backup").glob("*/manifest.json"), reverse=True):
+        try:
+            manifest = json.loads(path.read_bytes())
+            obj = next(o for o in manifest["objects"] if o["name"] == "config.toml")
+            data = (root / "blobs/sha256" / obj["sha256"]).read_bytes()
+        except (OSError, ValueError, KeyError, StopIteration) as e:
+            print(f"Backup {path.parent.name}: no readable config.toml ({e}), trying an older backup", flush=True)
+            continue
+        if hashlib.sha256(data).hexdigest() == obj["sha256"]:
+            return data
+        print(f"Backup {path.parent.name}: config.toml failed its checksum, trying an older backup", flush=True)
+    return None
 
 
 def stop_event():
@@ -155,17 +165,47 @@ MISMATCH_HTML = """<!doctype html><meta charset="utf-8"><title>Launchpad Home: k
 </body>"""
 
 
-async def mismatch_page(stop):
+FAILURE_HTML = """<!doctype html><meta charset="utf-8"><title>Launchpad Home: did not start</title>
+<body style="font: 13px system-ui, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 16px; color: #1f2328">
+<h1 style="font-size: 18px">Home did not start</h1>
+<p>Home stopped before it was ready and is waiting here instead of restarting in a loop. It runs no agents, backups or schedules, and nothing in the bucket was changed after the failure.</p>
+<pre style="white-space: pre-wrap; padding: 12px; border: 1px solid #d0d7de; border-radius: 6px">{reason}</pre>
+<p>The Space logs have the details. Fix the cause, then restart the Space.</p>
+</body>"""
+
+
+async def static_page(stop, html, message):
     app = web.Application()
-    app.router.add_route("*", "/{path:.*}", lambda _: web.Response(text=MISMATCH_HTML, content_type="text/html", status=503, headers={"Cache-Control": "no-store"}))
+    app.router.add_route("*", "/{path:.*}", lambda _: web.Response(text=html, content_type="text/html", status=503, headers={"Cache-Control": "no-store"}))
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", 7860).start()
-    print(f"Home stopped: {KEY_MISMATCH}", flush=True)
+    print(f"Home stopped: {message}", flush=True)
     try:
         await stop.wait()
     finally:
         await runner.cleanup()
+
+
+async def mismatch_page(stop):
+    await static_page(stop, MISMATCH_HTML, KEY_MISMATCH)
+
+
+async def failure_page(reason):
+    """Startup failed: explain why on the Space's port until the Space stops, instead of a restart loop."""
+    await static_page(stop_event(), FAILURE_HTML.format(reason=html_escape(reason)), reason)
+
+
+def html_escape(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class StartupFailed(Exception):
+    """Home could not start: shown on the failure page (`failure_page`)."""
+
+
+class HomeStopped(RuntimeError):
+    """Home stopped after it was ready."""
 
 
 async def main():
@@ -206,16 +246,21 @@ async def main():
         async with aiohttp.ClientSession() as client:
             for _ in range(600):
                 if daemon.returncode is not None:
-                    raise RuntimeError(f"Home exited with {daemon.returncode}")
+                    raise StartupFailed(f"The Home daemon exited with code {daemon.returncode} while starting.")
                 try:
                     async with client.get("http://127.0.0.1:7319/api/health") as res:
                         if res.status == 200 and token_path.exists():
                             break
-                except aiohttp.ClientError:
+                        # The daemon could not start and explains why (its recovery mode).
+                        if res.status == 503:
+                            reason = (await res.json(content_type=None)).get("recovery")
+                            if reason:
+                                raise StartupFailed(reason)
+                except (aiohttp.ClientError, ValueError):
                     pass
                 await asyncio.sleep(1)
             else:
-                raise RuntimeError("Home did not start within ten minutes")
+                raise StartupFailed("Home did not answer within ten minutes of starting.")
         proxy = HomeProxy("https://" + host, token_path.read_text().strip(), setup, port=7319)
         api_client = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60))
         api_headers = {"Host": host, "Origin": "https://" + host, "Authorization": f"Bearer {proxy.token}"}
@@ -249,7 +294,7 @@ async def main():
         stopped.cancel()
         await asyncio.gather(stopped, return_exceptions=True)
         if daemon.returncode is not None and not stop.is_set():
-            raise RuntimeError(f"Home exited with {daemon.returncode}")
+            raise HomeStopped(f"Home exited with {daemon.returncode}")
     finally:
         await setup.close()
         if api_client:
@@ -263,5 +308,20 @@ async def main():
             await daemon.wait()
 
 
+async def run():
+    try:
+        await main()
+    except StartupFailed as e:
+        await failure_page(str(e))
+    except HomeStopped:
+        # Home stopped after it was ready: exit, and the Space restarts it.
+        raise
+    except Exception as e:
+        # Before Home was ready (a missing mount, a bad secret): explain instead of restarting in a loop.
+        import traceback
+        traceback.print_exc()
+        await failure_page(f"{type(e).__name__}: {e}")
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(run())

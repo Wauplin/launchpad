@@ -373,7 +373,9 @@ async fn apply_locked(app: &App, place: &Place<'_>, author: Author, ops: Vec<Op>
         let (path, new, size) = match op {
             Op::Write { path, sha256, size, base } => {
                 plain::check_path(&path)?;
-                ensure!(plain::blob_path(app, &sha256)?.exists(), "the content of {path} was not uploaded");
+                plain::blob_path(app, &sha256)?;
+                // A restored Home fetches content it no longer has from the backup destination.
+                ensure!(plain::have_blob(app, &sha256).await, "the content of {path} was not uploaded");
                 let current = files.get(&path).map(|e| e.sha256.clone());
                 if current.as_deref() == Some(sha256.as_str()) {
                     out.push(format!("{path}: unchanged"));

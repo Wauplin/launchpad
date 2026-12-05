@@ -288,7 +288,9 @@ pub(crate) async fn record(app: &App, id: &str, session: Option<&str>, updates: 
     for (u, _) in &updates {
         check_path(&u.path)?;
         if let Some(sha) = &u.sha256 {
-            ensure!(blob_path(app, sha)?.exists(), "content of {} was not uploaded", u.path);
+            blob_path(app, sha)?;
+            // A restored Home fetches content it no longer has from the backup destination.
+            ensure!(have_blob(app, sha).await, "content of {} was not uploaded", u.path);
         }
     }
     let (id2, session) = (id.to_string(), session.map(str::to_string));

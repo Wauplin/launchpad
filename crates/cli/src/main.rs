@@ -1995,7 +1995,12 @@ async fn run() -> Result<()> {
             }
             tracing::info!("env {}, role {}, data in {}", paths.app_env.name(), role.name(), paths.data_dir.display());
             fds::raise_limit();
-            let app = launchpad_core::App::start(paths).await?;
+            // A daemon that cannot start explains why on its port instead of exiting (`serve_recovery`).
+            let (role_name, port) = (role.name().to_string(), paths.port);
+            let app = match launchpad_core::App::start(paths).await {
+                Ok(app) => app,
+                Err(e) => return launchpad_server::serve_recovery(&role_name, port, &e).await,
+            };
             fds::spawn_monitor();
             extensions::start(&app).await?;
             launchpad_server::serve(app.clone(), launchpad_api::router()).await?;

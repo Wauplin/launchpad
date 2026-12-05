@@ -1,7 +1,8 @@
 //! Home's backups: a consistent copy of `state.db` (and `config.toml`) when something changed, and before a
 //! planned restart. The minute timer copies `state.db` at most every 10 minutes (`DB_EVERY_MS`: each copy is a full
 //! database); new Home Git refs and uploads are backed up every minute, listing the last copy of `state.db` again
-//! with the plain blobs and uploads it needs. An empty data folder restores the newest complete backup on boot.
+//! with the plain blobs and uploads it needs. An empty data folder restores the newest backup on boot: only its copy
+//! of `state.db` must be in the destination; other missing objects are left out and reported (`restore_errors`).
 //!
 //! Layout under the destination (an HF bucket or a local folder):
 //! - `home/blobs/sha256/<hash>`: content-addressed objects, never overwritten.
@@ -306,6 +307,16 @@ pub struct Backups {
     prune_queued: Arc<std::sync::atomic::AtomicBool>,
     /// Manifests read by pruning, by key (they never change).
     manifests: Arc<Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+    /// Objects checked in the bucket behind a mounted folder (`check_remote`).
+    remote: Arc<Mutex<RemoteCheck>>,
+}
+
+/// What `check_remote` knows of the bucket behind a mounted folder: objects it saw there, and since when others
+/// are missing.
+#[derive(Default)]
+struct RemoteCheck {
+    confirmed: std::collections::HashSet<String>,
+    absent_since: std::collections::HashMap<String, i64>,
 }
 
 /// A copy of `state.db` in the destination: when it was taken, and its object with the plain blobs and uploads
@@ -546,6 +557,8 @@ pub async fn run(app: &App, when: When) -> Result<bool> {
     // The newest copy of `state.db`, once the destination itself shows it, makes the runners' records in it
     // durable (`replica::set_durable`): they may drop them. A check that fails waits for the next backup.
     let verified = verify_base(app, &store, &written, &manifest, Verify::Listed, VERIFY_WITHIN).await;
+    // Every object, not only `state.db`: one the mount never uploaded is uploaded again (`check_remote`).
+    let verified = verified.and(check_remote(app, &store, &written, &manifest, REUPLOAD_AFTER_MS).await);
     if let Err(e) = &verified {
         tracing::warn!("home backup: {e:#}");
     }
@@ -655,6 +668,95 @@ async fn verify_base(app: &App, store: &Store, key: &str, manifest: &[u8], depth
     Ok(())
 }
 
+/// How long an object of a backup may be missing from the bucket behind a mounted folder before Home uploads it
+/// there itself. The mount uploads in the background, and sometimes never: a rename it did not carry over (a
+/// `.partial` file left in the bucket), or a restart before its upload. Its own listing still shows the file, so
+/// backups went on listing objects the bucket never had, and the next boot could not restore them.
+const REUPLOAD_AFTER_MS: i64 = 5 * 60 * 1000;
+
+/// A destination that is a mounted bucket (`remote_of`): checks in the bucket itself that every object of the
+/// backup `key` is there, and uploads directly to the bucket, with its hash checked, each one missing for at least
+/// `grace_ms`, read from the mount's copy or Home's own files. Objects seen once are not checked again (pruning
+/// deletes only objects no backup lists). An error names what is still missing; it never fails the backup.
+async fn check_remote(app: &App, store: &Store, key: &str, manifest: &[u8], grace_ms: i64) -> Result<()> {
+    let (Store::Dir(_), Some(remote)) = (store, remote_of(store)) else { return Ok(()) };
+    let m: Manifest = serde_json::from_slice(manifest).context("parse the manifest")?;
+    let mut hashes: Vec<String> = m.objects.iter().map(|o| o.sha256.clone()).collect();
+    hashes.sort();
+    hashes.dedup();
+    let unconfirmed: Vec<String> = {
+        let r = app.home_backups.remote.lock().unwrap();
+        hashes.into_iter().filter(|h| !r.confirmed.contains(&blob_key(h))).collect()
+    };
+    if unconfirmed.is_empty() {
+        return Ok(());
+    }
+    // A few objects one by one, more in one listing of every object.
+    let listed: std::collections::HashSet<String> = if unconfirmed.len() <= 20 {
+        let mut set = std::collections::HashSet::new();
+        for h in &unconfirmed {
+            let k = blob_key(h);
+            if remote.list(&app.env, &k).await?.contains(&k) {
+                set.insert(k);
+            }
+        }
+        set
+    } else {
+        remote.list(&app.env, &format!("{ROOT}/blobs/sha256")).await?.into_iter().collect()
+    };
+    let now = now_ms();
+    let mut due = vec![];
+    let mut waiting = 0;
+    {
+        let mut r = app.home_backups.remote.lock().unwrap();
+        for h in &unconfirmed {
+            let k = blob_key(h);
+            if listed.contains(&k) {
+                r.absent_since.remove(&k);
+                r.confirmed.insert(k);
+            } else if now - *r.absent_since.entry(k).or_insert(now) >= grace_ms {
+                due.push(h.clone());
+            } else {
+                waiting += 1;
+            }
+        }
+    }
+    let mut failed = vec![];
+    for h in &due {
+        let local = async {
+            if let Ok(d) = store.get(&app.env, &blob_key(h)).await {
+                return Some(d);
+            }
+            for path in [crate::plain::blob_path(app, h).ok(), Some(app.paths.data_dir.join("uploads").join(h))].into_iter().flatten() {
+                if let Ok(d) = tokio::fs::read(&path).await {
+                    return Some(d);
+                }
+            }
+            None
+        };
+        let result = match local.await {
+            Some(data) if hex::encode(Sha256::digest(&data)) == *h => remote.put(&app.env, &blob_key(h), data).await,
+            Some(_) => Err(anyhow::anyhow!("the local copy does not match its hash")),
+            None => Err(anyhow::anyhow!("no local copy")),
+        };
+        let name = m.objects.iter().find(|o| o.sha256 == *h).map_or(h.as_str(), |o| o.name.as_str());
+        match result {
+            Ok(()) => {
+                tracing::warn!("home backup: {name} was missing from the bucket behind the backup folder: uploaded it directly");
+                let mut r = app.home_backups.remote.lock().unwrap();
+                r.absent_since.remove(&blob_key(h));
+                r.confirmed.insert(blob_key(h));
+            }
+            Err(e) => failed.push(format!("{name} ({e:#})")),
+        }
+    }
+    ensure!(failed.is_empty(), "backup {key}: {} objects are missing from the bucket and could not be uploaded again: {}", failed.len(), failed.join(", "));
+    if waiting > 0 {
+        tracing::info!("home backup: {waiting} objects of {key} are not in the bucket yet (the mount uploads them in the background)");
+    }
+    Ok(())
+}
+
 /// An update's final checkpoint (`launchpad_setup::home_update`, with `state.db` frozen by `maintenance::freeze`):
 /// a new copy of `state.db` with every other object, then the manifest, then a check in the destination itself
 /// (the bucket behind a mounted folder) that downloads the copy and checks its hash, for up to five minutes.
@@ -666,6 +768,8 @@ pub async fn checkpoint(app: &App) -> Result<String> {
     let base = backups.base.lock().unwrap().clone();
     let (key, manifest) = backup(app, &store, When::Always, true, base).await?;
     verify_base(app, &store, &key, &manifest, Verify::Downloaded, CHECKPOINT_WITHIN).await?;
+    // The replacement restores this backup: every object it lists must be in the bucket now.
+    check_remote(app, &store, &key, &manifest, 0).await?;
     backups.info.lock().unwrap().verify_error = None;
     tracing::info!("home backup: final checkpoint {key} verified");
     Ok(key)
@@ -1127,11 +1231,15 @@ pub(crate) fn restore_tried(project_id: &str, folder: &str, result: &Result<()>,
     tracing::warn!("home backup: Launchpad branches of {folder} not restored yet (try {}, next in {} min): {}", f.tries, wait / 60_000, f.error);
 }
 
+/// The objects the boot restore left out because the destination lacked them (`fetch_newest`).
+static RESTORE_MISSING: Mutex<Option<String>> = Mutex::new(None);
+
 /// The folders whose Launchpad branches a restore could not bring back yet, with why (for `BackupInfo`).
 fn restore_errors() -> Option<String> {
     let all = RESTORE_FAILURES.lock().unwrap();
     let mut lines: Vec<String> = all.values().map(|f| format!("{}: {} ({} failed tries)", f.folder, f.error, f.tries)).collect();
     lines.sort();
+    lines.extend(RESTORE_MISSING.lock().unwrap().clone());
     (!lines.is_empty()).then(|| lines.join("; "))
 }
 
@@ -1264,6 +1372,8 @@ struct Pruned {
     manifests: usize,
     blobs: usize,
     bytes: u64,
+    /// The objects deleted, by key.
+    deleted: Vec<String>,
 }
 
 /// A manifest's bytes. Manifests never change once written, so `cache` keeps those that parse between passes (one
@@ -1371,7 +1481,7 @@ async fn prune(store: &Store, env: &UserEnv, latest: &str, now: i64, cache: &mut
     let unused = unused_objects(&blobs, &needed, now);
     let keys: Vec<String> = unused.iter().map(|e| e.key.clone()).collect();
     store.remove_many(env, &blob_dir, &keys).await?;
-    Ok(Pruned { kept, manifests: gone.len(), blobs: keys.len(), bytes: unused.iter().filter_map(|e| e.size).sum() })
+    Ok(Pruned { kept, manifests: gone.len(), blobs: keys.len(), bytes: unused.iter().filter_map(|e| e.size).sum(), deleted: keys })
 }
 
 /// After a complete backup: prunes once the backup released `Backups.running` (never during a backup or another
@@ -1388,6 +1498,12 @@ fn spawn_prune(app: &App, store: Store, latest: String) {
         let mut cache = std::mem::take(&mut *backups.manifests.lock().unwrap());
         let result = prune(&store, &env, &latest, now_ms(), &mut cache).await;
         *backups.manifests.lock().unwrap() = cache;
+        if let Ok(p) = &result {
+            let mut r = backups.remote.lock().unwrap();
+            for k in &p.deleted {
+                r.confirmed.remove(k);
+            }
+        }
         let mut info = backups.info.lock().unwrap();
         match result {
             Ok(p) => {
@@ -1421,7 +1537,9 @@ pub async fn restore_if_empty(paths: &crate::paths::Paths, env: &UserEnv) -> Res
     // and a day later pruning would delete them. Only a destination with no backup starts fresh.
     let mut delay = Duration::from_secs(2);
     let fetched = loop {
-        match fetch_newest(paths, &store, env).await {
+        // Objects other than `state.db` that stay missing through every try are left out on the last one.
+        let last = delay > Duration::from_secs(32);
+        match fetch_newest(paths, &store, env, last).await {
             Ok(f) => break f,
             Err(e) if delay <= Duration::from_secs(32) => {
                 tracing::warn!("home backup: restore failed, trying again in {} s: {e:#}", delay.as_secs());
@@ -1479,7 +1597,7 @@ async fn restore_extra(paths: &crate::paths::Paths, store: &Store, env: &UserEnv
 }
 
 /// The newest complete backup and the files a restore writes now, or None when the destination has no backup.
-async fn fetch_newest(paths: &crate::paths::Paths, store: &Store, env: &UserEnv) -> Result<Option<(String, Manifest, Vec<(PathBuf, Vec<u8>)>)>> {
+async fn fetch_newest(paths: &crate::paths::Paths, store: &Store, env: &UserEnv, tolerate_missing: bool) -> Result<Option<(String, Manifest, Vec<(PathBuf, Vec<u8>)>)>> {
     let all = manifests(store, env, ROOT).await?;
     let existing: std::collections::HashSet<String> = store.list(env, &format!("{ROOT}/blobs/sha256")).await?.into_iter().collect();
     let Some((key, m)) = all.into_iter().next() else {
@@ -1487,10 +1605,25 @@ async fn fetch_newest(paths: &crate::paths::Paths, store: &Store, env: &UserEnv)
         ensure!(existing.is_empty(), "the backup destination holds backup objects but no readable backup under {ROOT}/backup: fix it, or empty {ROOT}/ to start a new Home");
         return Ok(None);
     };
-    // Complete: every object is there. Only the files restored now are downloaded (and their hashes checked);
-    // Home Git bundles and plain blobs are fetched, and checked, when first needed (`restore_bundle`, `fetch_blob`).
-    if let Some(o) = m.objects.iter().find(|o| !o.name.starts_with(EXTRA) && !existing.contains(&blob_key(&o.sha256))) {
-        bail!("backup {key} is incomplete: object {} is missing", o.name);
+    // Only `state.db` is required: without it there is nothing to restore. Any other object missing from the
+    // destination (a plain blob, a Home Git bundle, an upload) fails the tries but the last one (a listing that lags
+    // behind), then is left out and reported (`restore_errors`): refusing the whole Home for one lost file would keep
+    // every other record offline. Objects that are listed are downloaded (and their hashes checked) now, or, for
+    // Home Git bundles and plain blobs, when first needed (`restore_bundle`, `fetch_blob`).
+    let mut m = m;
+    let (present, missing): (Vec<Object>, Vec<Object>) = m.objects.drain(..).partition(|o| o.name.starts_with(EXTRA) || existing.contains(&blob_key(&o.sha256)));
+    m.objects = present;
+    if let Some(o) = missing.iter().find(|o| o.name == "state.db") {
+        bail!("backup {key} is incomplete: its copy of state.db ({}) is missing from the destination", o.sha256);
+    }
+    if let Some(o) = missing.first().filter(|_| !tolerate_missing) {
+        bail!("backup {key} is incomplete: object {} is missing ({} missing in all)", o.name, missing.len());
+    }
+    if !missing.is_empty() {
+        let names: Vec<&str> = missing.iter().map(|o| o.name.as_str()).collect();
+        let text = format!("the restored backup {key} lacked {} files, restored without them: {}", names.len(), names.join(", "));
+        tracing::error!("home backup: {text}");
+        *RESTORE_MISSING.lock().unwrap() = Some(text);
     }
     let mut files: Vec<(PathBuf, Vec<u8>)> = vec![];
     for o in &m.objects {
