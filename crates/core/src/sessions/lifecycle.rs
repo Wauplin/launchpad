@@ -200,9 +200,6 @@ impl Sessions {
         let _action = self.action_locks(&locked).await;
         anyhow::ensure!(self.get(&id).is_none(), "a session with this id already exists");
         let mut spec = spec;
-        // A pull request on GitHub needs the owner's own launch: others open a Local PR the owner publishes.
-        let when_done = spec.when_done();
-        if let Some(w) = spec.worktree.as_mut() { w.when_done = when_done; }
         if let Target::SessionFolder { session_id } = &spec.target {
             let source = self.get(session_id).context("source session no longer exists")?;
             anyhow::ensure!(!self.is_busy(&source) && source.status != SessionStatus::InTerminal, "stop the source agent or re-attach its terminal before continuing with another agent");

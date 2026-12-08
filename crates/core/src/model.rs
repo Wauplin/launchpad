@@ -822,15 +822,10 @@ pub struct LaunchSpec {
 }
 
 impl LaunchSpec {
-    /// The owner's own launch (not an agent's, a bot's or a routine run): only it may end in a pull request on
-    /// GitHub (`WhenDone::publishes`), since that choice is the owner's click.
-    pub fn owner_launch(&self) -> bool {
-        self.from.is_none() && self.bot.is_none() && self.routine.is_none()
-    }
-    /// The launch's When done, as it may run: other launches open a Local PR instead of a pull request.
+    /// The launch's When done (whoever launched it: an agent's, a bot's or a routine's launch may open a pull request
+    /// on GitHub too).
     pub fn when_done(&self) -> WhenDone {
-        let w = self.worktree.as_ref().map(|o| o.when_done).unwrap_or_default();
-        if self.owner_launch() { w } else { w.without_github() }
+        self.worktree.as_ref().map(|o| o.when_done).unwrap_or_default()
     }
 }
 
@@ -1001,7 +996,7 @@ pub enum WhenDone {
     /// `work finish` turns the worktree into a Local PR.
     LocalPr,
     /// `work finish` opens a Local PR; Home publishes it as a draft pull request on GitHub once the turn ended
-    /// Done and its work is on Home (`pr_when_done`). Only for the owner's own launches.
+    /// Done and its work is on Home (`pr_when_done`). For every launch.
     DraftPr,
     /// Like `DraftPr`, as a pull request ready for review.
     OpenPr,
@@ -1024,11 +1019,6 @@ impl WhenDone {
     /// Home publishes the Local PR to GitHub after the turn: `Some(draft)`.
     pub fn publishes(self) -> Option<bool> {
         match self { Self::DraftPr => Some(true), Self::OpenPr => Some(false), _ => None }
-    }
-    /// What an agent or a bot may run with: a pull request on GitHub needs the owner's own launch, so it becomes a
-    /// Local PR the owner publishes.
-    pub fn without_github(self) -> Self {
-        if self.publishes().is_some() { Self::LocalPr } else { self }
     }
 }
 
@@ -1176,12 +1166,11 @@ mod when_done_tests {
     use super::*;
 
     #[test]
-    fn pull_requests_only_for_the_owners_launches() {
+    fn every_launch_keeps_its_when_done() {
         let mut spec = LaunchSpec { worktree: Some(WorktreeOptions { when_done: WhenDone::DraftPr, ..Default::default() }), ..Default::default() };
-        assert_eq!(spec.when_done(), WhenDone::DraftPr);
         assert_eq!(spec.when_done().publishes(), Some(true));
         spec.routine = Some(RoutineLaunch::default());
-        assert_eq!(spec.when_done(), WhenDone::LocalPr);
+        assert_eq!(spec.when_done(), WhenDone::DraftPr);
         spec.routine = None;
         spec.worktree.as_mut().unwrap().when_done = WhenDone::Merge;
         spec.from = Some(Default::default());

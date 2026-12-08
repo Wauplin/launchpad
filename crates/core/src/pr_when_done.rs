@@ -1,7 +1,7 @@
 //! Home: When done = Draft PR or Open PR. The agent's `work finish` opens a Local PR of its branch on Home; once the
 //! turn ended Done and its work is on Home (`after_turn`, from the session replica, like `rebase_merge`), Home
 //! publishes that Local PR on GitHub with the owner's login, as `predrafts::publish` does for the owner's Publish.
-//! Only the owner's own launches (`LaunchSpec::owner_launch`): choosing it in the composer is the owner's click.
+//! Every launch with that When done, the owner's, an agent's, a bot's or a routine's.
 //! A Local PR is published at most once per Home run, and only one whose publication never started (no claimed
 //! head or remote branch), so an uncertain publication is never retried: it waits for the owner's Publish or Unlock.
 use std::collections::HashSet;
@@ -17,7 +17,7 @@ static STARTED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::defaul
 
 /// Home: a session's turn ended and its work is on Home (no `unsaved` mark).
 pub fn after_turn(app: &App, s: &Session) {
-    if s.status != SessionStatus::Waiting || s.unsaved.is_some() || s.open_question || !s.launch_spec.owner_launch() {
+    if s.status != SessionStatus::Waiting || s.unsaved.is_some() || s.open_question {
         return;
     }
     let Some(draft) = s.launch_spec.when_done().publishes() else { return };
