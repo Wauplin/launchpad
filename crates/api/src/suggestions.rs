@@ -149,12 +149,11 @@ async fn create(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_ht
 }
 /// `launchpad suggest … --post`: the agent posts at once what the owner explicitly asked of it, signed `posted
 /// automatically`, with the ledger and topic links of any suggestion. Home's gate, from its own records: an agent
-/// session (`agent_auth` checked the body's `session_id`) with propose or admin access, in which the owner wrote
-/// (`senders::owner_wrote`) or that the owner's request for this item reached through other bots' requests
-/// (`senders::asked_for_item`), about a repository of its workspace, and nothing the owner keeps a click for
-/// (`suggestions::direct_refusal`: merge, CI). A close (close only, Comment and close, duplicate) also needs the item
-/// named by an owner's message (`senders::asked_for_item`). Each post becomes an activity line, with the sessions the
-/// request came through (`asked_via`).
+/// session (`agent_auth` checked the body's `session_id`) with propose or admin access, about a repository of its
+/// workspace, and nothing `suggestions::direct_refusal` keeps out (`--run-ci`: `ci approve` checks the diff). Whether to
+/// act is the agent's instructions' call, not Home's: any session may post, close or merge (an approving review with
+/// `--merge` merges at its reviewed head, under GitHub's permissions and branch protection). Each post becomes an
+/// activity line.
 async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create) -> ApiResult<Value> {
     use axum::http::StatusCode;
     let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
@@ -171,12 +170,6 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &q.target else { return Err(refuse("--post is for GitHub items".into())) };
     let (repo, number) = (repo.clone(), *number);
     launchpad_github::items::validate(&repo)?;
-    use launchpad_core::senders::{self, Op};
-    let op = if suggestions::closes(&q) { Op::Close } else { Op::Comment };
-    let asked = senders::asked_for_item(app, &sid, &repo, number, op).await;
-    if let Some(why) = senders::direct_gate(op, senders::owner_wrote(app, &sid).await, asked.is_some()) {
-        return Err(refuse(why.into()));
-    }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else {
         return Err(refuse("this session has no workspace: leave the suggestion for the owner's click".into()));
     };
@@ -185,7 +178,7 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     }
     let created = suggestions::create(app, q).await?;
     let posted = suggestions::post(app, &created.id, None, None, launchpad_core::attribution::Origin::Automatic).await;
-    let body = json!({"suggestion": created.id, "kind": created.kind, "url": posted.as_ref().ok().and_then(|p| p.url.clone()), "error": posted.as_ref().err().map(|e| format!("{e:#}")), "asked_via": asked});
+    let body = json!({"suggestion": created.id, "kind": created.kind, "url": posted.as_ref().ok().and_then(|p| p.url.clone()), "error": posted.as_ref().err().map(|e| format!("{e:#}"))});
     if let Err(e) = launchpad_automation::activity::record_github(app, &sid, "github.post", format!("{repo}#{number}"), body).await {
         tracing::warn!("Direct post on {repo}#{number}: activity: {e:#}");
     }
@@ -249,17 +242,13 @@ struct Own {
 }
 
 /// The gate of an agent's removal of its own Suggestion or note (`suggest discard`, `note delete`): the calling agent
-/// session (`agent_auth` checked the body's `session_id`), in which the owner wrote (`senders::owner_wrote`: the owner
-/// asked), with a workspace. Returns its workspace and author key (its bot, else the session).
+/// session (`agent_auth` checked the body's `session_id`), with a workspace. Returns its workspace and author key (its bot, else the session).
 async fn own_gate(app: &launchpad_core::App, agent: Option<axum::Extension<launchpad_http::AgentSession>>, q: &Own, what: &str) -> Result<(String, String), crate::ApiError> {
     use axum::http::StatusCode;
     let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
     let Some(sid) = agent.map(|a| a.0.0).filter(|a| *a == q.session_id) else {
         return Err(refuse(format!("{what} is an agent's own removal (with its --session-id); the owner removes it in the extension or Today")));
     };
-    if !launchpad_core::senders::owner_wrote(app, &sid).await {
-        return Err(refuse(format!("the owner wrote nothing in this session (a routine run, another bot's or a channel's request): an agent removes its own {what} only when the owner asked in the session; leave it for the owner")));
-    }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else { return Err(refuse("this session has no workspace".into())) };
     let Some(me) = launchpad_automation::proposals::author_key(app, Some(&sid)) else { return Err(refuse("session not found".into())) };
     Ok((ws, me))

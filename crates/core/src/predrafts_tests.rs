@@ -76,21 +76,15 @@ fn a_branch_contained_in_its_base_reads_as_merged() {
 }
 
 #[test]
-fn agents_publish_their_own_drafts_and_ready_prs_when_the_owner_asked() {
+fn agents_publish_their_own_local_prs_draft_or_ready() {
     use super::publish_refusal;
     let draft = serde_json::json!({"remote_branch": "fix", "draft": true, "head": "abc"});
     let ready = serde_json::json!({"remote_branch": "fix", "draft": false, "head": "abc"});
-    assert_eq!(publish_refusal(true, false, true, Some(&draft)), None);
-    // Another bot's Local PR; an agent that is no bot without the owner's request.
-    assert!(publish_refusal(true, false, false, Some(&draft)).is_some());
-    assert!(publish_refusal(false, false, true, Some(&draft)).is_some());
-    // Ready for review: only on the owner's request; from a fork: never.
-    assert!(publish_refusal(true, false, true, Some(&ready)).is_some());
-    assert!(publish_refusal(true, false, true, Some(&serde_json::json!({"remote_branch": "fix", "head": "abc"}))).is_some());
-    assert_eq!(publish_refusal(true, true, true, Some(&ready)), None);
-    assert_eq!(publish_refusal(false, true, true, Some(&ready)), None);
-    assert!(publish_refusal(false, true, false, Some(&ready)).is_some());
-    assert!(publish_refusal(true, true, true, Some(&serde_json::json!({"remote_branch": "fix", "draft": true, "fork": true, "head": "abc"}))).is_some());
+    assert_eq!(publish_refusal(true, Some(&draft)), None);
+    assert_eq!(publish_refusal(true, Some(&ready)), None);
+    // Another bot's or agent's Local PR; from a fork: never.
+    assert!(publish_refusal(false, Some(&draft)).is_some());
+    assert!(publish_refusal(true, Some(&serde_json::json!({"remote_branch": "fix", "draft": true, "fork": true, "head": "abc"}))).is_some());
 }
 
 const HEAD: &str = "9ca18f08b5bb564a169090102b73cdc5fbe3546d";
@@ -263,10 +257,9 @@ fn only_pull_requests_launchpad_published_change_on_github() {
     assert!(published_text_refusal(&linked).is_some());
     let discarded = super::Predraft { archived: true, ..published };
     assert!(published_refusal(&discarded).is_none() && published_text_refusal(&discarded).is_some());
-    // A bot changes its own pull request's text; the draft rule is publication's.
-    assert_eq!(super::publish_refusal(true, false, true, None), None);
-    assert!(super::publish_refusal(true, false, false, None).is_some());
-    assert!(super::publish_refusal(false, false, true, None).is_some());
+    // An agent changes only its own pull request's text.
+    assert_eq!(super::publish_refusal(true, None), None);
+    assert!(super::publish_refusal(false, None).is_some());
 }
 
 #[test]

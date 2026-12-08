@@ -83,9 +83,7 @@ struct AgentPush {
     session_id: String,
 }
 /// `launchpad pr push-to`: an agent pushes its own Launchpad branch to an existing pull request on the owner's request,
-/// like the owner's Push to this PR (`ext::push_to_pr`: fast-forward only, never forced). Home refuses a session the
-/// owner wrote nothing in (`senders::owner_wrote`) unless the owner's request for this pull request reached it through
-/// other bots' requests (`senders::asked_for_item`), a branch of another session (`lp/<slug>-<session8>`) and a
+/// like the owner's Push to this PR (`ext::push_to_pr`: fast-forward only, never forced). Home refuses a branch of another session (`lp/<slug>-<session8>`) and a
 /// repository of another workspace's folders; each push becomes an activity line.
 async fn agent_push(State(s): State<Ctx>, Json(b): Json<AgentPush>) -> ApiResult<Value> {
     use axum::http::StatusCode;
@@ -94,11 +92,6 @@ async fn agent_push(State(s): State<Ctx>, Json(b): Json<AgentPush>) -> ApiResult
     launchpad_github::items::validate(&b.repo)?;
     if !own_branch(&b.branch, &b.session_id) {
         return Err(refuse(format!("{} is not a branch of this session (lp/…-{})", b.branch, b.session_id.get(..8).unwrap_or_default())));
-    }
-    use launchpad_core::senders::{self, Op};
-    let asked = senders::asked_for_item(app, &b.session_id, &b.repo, b.number, Op::Push).await;
-    if let Some(why) = senders::direct_gate(Op::Push, senders::owner_wrote(app, &b.session_id).await, asked.is_some()) {
-        return Err(refuse(why.into()));
     }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &b.session_id).await else {
         return Err(refuse("this session has no workspace: only the owner pushes here".into()));
@@ -109,7 +102,7 @@ async fn agent_push(State(s): State<Ctx>, Json(b): Json<AgentPush>) -> ApiResult
     let head = b.head.to_ascii_lowercase();
     let result = launchpad_github::ext::push_to_pr(app, &b.repo, b.number, &b.branch, &head, Some(&b.session_id)).await.map_err(|e| crate::ApiError::new(StatusCode::CONFLICT, format!("{e:#}")))?;
     let target = format!("{}#{}", b.repo, b.number);
-    if let Err(e) = launchpad_automation::activity::record_github(app, &b.session_id, "github.push-to-pr", target.clone(), json!({"branch": b.branch, "head": head, "asked_via": asked})).await {
+    if let Err(e) = launchpad_automation::activity::record_github(app, &b.session_id, "github.push-to-pr", target.clone(), json!({"branch": b.branch, "head": head})).await {
         tracing::warn!("Push of {} to {target}: activity: {e:#}", b.branch);
     }
     Ok(Json(result))
