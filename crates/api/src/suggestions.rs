@@ -150,9 +150,11 @@ async fn create(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_ht
 /// `launchpad suggest … --post`: the agent posts at once what the owner explicitly asked of it, signed `posted
 /// automatically`, with the ledger and topic links of any suggestion. Home's gate, from its own records: an agent
 /// session (`agent_auth` checked the body's `session_id`) with propose or admin access, in which the owner wrote
-/// (`senders::owner_wrote`), about a repository of its workspace, and nothing the owner keeps a click for
-/// (`suggestions::direct_refusal`: merge, CI). A close (close only, Comment and close, duplicate) also needs one of the
-/// owner's messages in the session to name this item (`senders::owner_named_item`). Each post becomes an activity line.
+/// (`senders::owner_wrote`) or that the owner's request for this item reached through other bots' requests
+/// (`senders::asked_for_item`), about a repository of its workspace, and nothing the owner keeps a click for
+/// (`suggestions::direct_refusal`: merge, CI). A close (close only, Comment and close, duplicate) also needs the item
+/// named by an owner's message (`senders::asked_for_item`). Each post becomes an activity line, with the sessions the
+/// request came through (`asked_via`).
 async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create) -> ApiResult<Value> {
     use axum::http::StatusCode;
     let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
@@ -166,13 +168,14 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     if access.is_none_or(|a| a < launchpad_core::vault::LaunchpadAccess::Propose) {
         return Err(refuse("--post needs propose or admin Launchpad CLI access; leave the suggestion for the owner's click".into()));
     }
-    if !launchpad_core::senders::owner_wrote(app, &sid).await {
-        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
-    }
     let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &q.target else { return Err(refuse("--post is for GitHub items".into())) };
     let (repo, number) = (repo.clone(), *number);
     launchpad_github::items::validate(&repo)?;
-    if suggestions::closes(&q) && !launchpad_core::senders::owner_named_item(app, &sid, &repo, number).await {
+    let asked = launchpad_core::senders::asked_for_item(app, &sid, &repo, number).await;
+    if asked.is_none() && !launchpad_core::senders::owner_wrote(app, &sid).await {
+        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
+    }
+    if suggestions::closes(&q) && asked.is_none() {
         return Err(refuse(launchpad_core::senders::CLOSE_NOT_NAMED.into()));
     }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else {
@@ -183,7 +186,7 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     }
     let created = suggestions::create(app, q).await?;
     let posted = suggestions::post(app, &created.id, None, None, launchpad_core::attribution::Origin::Automatic).await;
-    let body = json!({"suggestion": created.id, "kind": created.kind, "url": posted.as_ref().ok().and_then(|p| p.url.clone()), "error": posted.as_ref().err().map(|e| format!("{e:#}"))});
+    let body = json!({"suggestion": created.id, "kind": created.kind, "url": posted.as_ref().ok().and_then(|p| p.url.clone()), "error": posted.as_ref().err().map(|e| format!("{e:#}")), "asked_via": asked});
     if let Err(e) = launchpad_automation::activity::record_github(app, &sid, "github.post", format!("{repo}#{number}"), body).await {
         tracing::warn!("Direct post on {repo}#{number}: activity: {e:#}");
     }
