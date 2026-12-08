@@ -118,6 +118,44 @@ pub async fn owner_wrote(app: &App, session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Home: one of the owner's own messages in the session (`owner_wrote`) names this GitHub item (`names_item`): its
+/// URL, as the context of an owner's private note or of Ask on the item's page carries it, or `owner/repo#n`. The
+/// item-specific gate of an agent's direct close (`suggest … --close|--duplicate-of --post`): the owner asked to
+/// close this item, not another one the session also touches.
+pub async fn owner_named_item(app: &App, session_id: &str, repo: &str, number: u64) -> bool {
+    let id = session_id.to_string();
+    let texts: Vec<String> = app
+        .state_db
+        .call(move |c| {
+            let mut q = c.prepare("SELECT json_extract(json, '$.text') FROM session_event WHERE session_id = ?1 AND kind = 'user_message' AND json_extract(json, '$.from') IS NULL")?;
+            let rows = q.query_map([id], |r| r.get::<_, Option<String>>(0))?.filter_map(|r| r.ok().flatten()).collect();
+            Ok(rows)
+        })
+        .await
+        .unwrap_or_default();
+    texts.iter().any(|t| names_item(t, repo, number))
+}
+
+/// Pure: the text names the item `repo#number`: `https://github.com/<repo>/issues/<n>` or `/pull/<n>`, or
+/// `<repo>#<n>`, case-insensitive for the repository, with no digit right after the number (`#30` never names `#301`)
+/// and, for `<repo>#<n>`, no name character right before the repository (`xowner/repo` never names `owner/repo`).
+pub fn names_item(text: &str, repo: &str, number: u64) -> bool {
+    let text = text.to_ascii_lowercase();
+    let repo = repo.to_ascii_lowercase();
+    let n = number.to_string();
+    let found = |needle: &str, check_before: bool| {
+        text.match_indices(needle).any(|(i, m)| {
+            let after = text[i + m.len()..].chars().next();
+            let before = text[..i].chars().next_back();
+            !after.is_some_and(|c| c.is_ascii_digit()) && !(check_before && before.is_some_and(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)))
+        })
+    };
+    found(&format!("github.com/{repo}/issues/{n}"), false) || found(&format!("github.com/{repo}/pull/{n}"), false) || found(&format!("{repo}#{n}"), true)
+}
+
+/// Why Home refuses an agent's direct close when no message of the owner in the session names the item.
+pub const CLOSE_NOT_NAMED: &str = "closing at once needs the owner's explicit request to close this item in this session (one of the owner's messages, such as their private note on the item, names it by URL or owner/repo#n): leave the close as a suggestion without --post (`suggest action --close`) for the owner's click";
+
 /// Why Home refuses an agent's direct GitHub write when the owner did not write in its session.
 pub const NOT_ASKED: &str = "the owner wrote nothing in this session (a routine run, another bot's or a channel's request): Home acts directly on GitHub only when the owner asked in the session; prepare it for the owner's click instead (a suggestion without --post, a Local PR, a ready card)";
 
@@ -210,6 +248,19 @@ pub fn delivered(body: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_owner_message_names_one_item_by_url_or_reference() {
+        let note = "The owner added a private note on huggingface/huggingface.js#3019 (https://github.com/huggingface/huggingface.js/issues/3019) in Launchpad";
+        assert!(names_item(note, "huggingface/huggingface.js", 3019));
+        assert!(names_item("see https://github.com/O/R/pull/12.", "o/r", 12));
+        assert!(names_item("close o/r#12 please", "O/R", 12));
+        assert!(!names_item(note, "huggingface/huggingface.js", 301));
+        assert!(!names_item(note, "huggingface/huggingface.js", 30190));
+        assert!(!names_item("close xo/r#12", "o/r", 12));
+        assert!(!names_item("close https://github.com/o/r2/issues/12", "o/r", 12));
+        assert!(!names_item("close #12", "o/r", 12));
+    }
 
     #[test]
     fn fences_are_longer_than_any_backtick_run() {

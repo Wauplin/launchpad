@@ -909,8 +909,10 @@ struct SuggestActionArgs {
     #[command(flatten)]
     actions: ActionFlags,
     /// Post it on GitHub now instead of saving a suggestion for the owner's click: only when the owner explicitly asked
-    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge, --close,
-    /// --duplicate-of or --run-ci, which stay the owner's click). Signed `posted automatically`.
+    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge or --run-ci, which
+    /// stay the owner's click). With --close or --duplicate-of it also closes the item, only when the owner explicitly
+    /// asked to close this item: Home also requires one of the owner's messages in the session (such as their private
+    /// note on it) to name the item by URL or owner/repo#n. Signed `posted automatically`.
     #[arg(long)]
     post: bool,
     #[arg(long)]
@@ -955,8 +957,10 @@ struct SuggestArgs {
     #[command(flatten)]
     actions: ActionFlags,
     /// Post it on GitHub now instead of saving a suggestion for the owner's click: only when the owner explicitly asked
-    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge, --close,
-    /// --duplicate-of or --run-ci, which stay the owner's click). Signed `posted automatically`.
+    /// you in this session (Home refuses it in sessions the owner wrote nothing in, and with --merge or --run-ci, which
+    /// stay the owner's click). With --close or --duplicate-of it also closes the item, only when the owner explicitly
+    /// asked to close this item: Home also requires one of the owner's messages in the session (such as their private
+    /// note on it) to name the item by URL or owner/repo#n. Signed `posted automatically`.
     #[arg(long, conflicts_with = "predraft")]
     post: bool,
     #[arg(long)]

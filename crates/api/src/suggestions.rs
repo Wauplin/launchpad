@@ -151,7 +151,8 @@ async fn create(State(s): State<Ctx>, agent: Option<axum::Extension<launchpad_ht
 /// automatically`, with the ledger and topic links of any suggestion. Home's gate, from its own records: an agent
 /// session (`agent_auth` checked the body's `session_id`) with propose or admin access, in which the owner wrote
 /// (`senders::owner_wrote`), about a repository of its workspace, and nothing the owner keeps a click for
-/// (`suggestions::direct_refusal`: merge, close, CI). Each post becomes an activity line.
+/// (`suggestions::direct_refusal`: merge, CI). A close (close only, Comment and close, duplicate) also needs one of the
+/// owner's messages in the session to name this item (`senders::owner_named_item`). Each post becomes an activity line.
 async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create) -> ApiResult<Value> {
     use axum::http::StatusCode;
     let refuse = |why: String| crate::ApiError::new(StatusCode::FORBIDDEN, why);
@@ -171,6 +172,9 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &q.target else { return Err(refuse("--post is for GitHub items".into())) };
     let (repo, number) = (repo.clone(), *number);
     launchpad_github::items::validate(&repo)?;
+    if suggestions::closes(&q) && !launchpad_core::senders::owner_named_item(app, &sid, &repo, number).await {
+        return Err(refuse(launchpad_core::senders::CLOSE_NOT_NAMED.into()));
+    }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else {
         return Err(refuse("this session has no workspace: leave the suggestion for the owner's click".into()));
     };
