@@ -177,7 +177,12 @@ impl Store {
     pub(crate) async fn remove(&self, env: &UserEnv, key: &str) -> Result<()> {
         match self {
             Store::Bucket(b) => crate::hf::hf(env, &["buckets", "rm", &format!("{b}/{key}"), "--quiet"], None).await.map(|_| ()),
-            Store::Dir(d) => Ok(tokio::fs::remove_file(d.join(key)).await?),
+            // Already gone is done: a copy removed by hand (or by a crash after its delete) must not stop every
+            // later pass.
+            Store::Dir(d) => match tokio::fs::remove_file(d.join(key)).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(anyhow::Error::from(e).context(format!("delete {key}"))),
+                _ => Ok(()),
+            },
         }
     }
 
@@ -301,6 +306,9 @@ pub struct Backups {
     /// The last copy of `state.db` and the objects it needs (`run`).
     base: Arc<Mutex<Option<Base>>>,
     running: Arc<tokio::sync::Mutex<()>>,
+    /// The readable and trace copies after a backup: outside `running`, so an update's final checkpoint never waits
+    /// for them (on a mounted bucket they can take many minutes).
+    copies: Arc<tokio::sync::Mutex<()>>,
     /// Per mirror: the hash of its refs and the bundle object saved for them.
     bundles: Arc<Mutex<std::collections::HashMap<String, (String, Object)>>>,
     /// A pruning pass waits for `running`.
@@ -533,7 +541,11 @@ pub async fn run(app: &App, when: When) -> Result<bool> {
     // Before the lock: applying a bundle may first fetch the folder's remote.
     retry_restores(app).await;
     let backups = app.home_backups.clone();
-    let _one = backups.running.lock().await;
+    let one = backups.running.lock().await;
+    // An update waits for this lock with writes paused: its checkpoint takes the backup.
+    if when == When::Due && crate::maintenance::active() {
+        return Ok(false);
+    }
     let current = app.state_db.call(|c| Ok(c.query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0))?)).await?;
     let db_changed = *backups.changes.lock().unwrap() != Some(current);
     let base = backups.base.lock().unwrap().clone();
@@ -564,6 +576,13 @@ pub async fn run(app: &App, when: When) -> Result<bool> {
     }
     backups.info.lock().unwrap().verify_error = verified.err().map(|e| format!("{e:#}"));
     spawn_prune(app, store.clone(), written);
+    // The copies are for browsing the bucket, not for a restore: the next backup (or checkpoint) does not wait for
+    // them, and one pass at a time runs (a pass still running skips this one).
+    drop(one);
+    let Ok(_copies) = backups.copies.try_lock() else { return Ok(true) };
+    if crate::maintenance::active() {
+        return Ok(true);
+    }
     if let Err(e) = readable(app, &store).await {
         tracing::warn!("home backup: readable copies: {e:#}");
     }
@@ -1495,6 +1514,10 @@ fn spawn_prune(app: &App, store: Store, latest: String) {
     tokio::spawn(async move {
         let _one = backups.running.lock().await;
         backups.prune_queued.store(false, std::sync::atomic::Ordering::SeqCst);
+        // An update's checkpoint may be waiting for the lock with writes paused: the next backup prunes.
+        if crate::maintenance::active() {
+            return;
+        }
         let mut cache = std::mem::take(&mut *backups.manifests.lock().unwrap());
         let result = prune(&store, &env, &latest, now_ms(), &mut cache).await;
         *backups.manifests.lock().unwrap() = cache;

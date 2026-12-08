@@ -130,6 +130,10 @@ pub(crate) fn spawn(app: &App) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            // During a planned update writes are paused: no claim (a run missed meanwhile is not caught up).
+            if launchpad_core::maintenance::active() {
+                continue;
+            }
             let now = now_ms();
             let Some((day, at)) = due_now(&app, now) else { continue };
             if now < at {

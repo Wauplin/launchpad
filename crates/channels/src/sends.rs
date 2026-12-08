@@ -400,6 +400,11 @@ pub(crate) fn spawn(app: &App) {
             Err(e) => tracing::warn!("bot messages after a restart: {e:#}"),
         }
         loop {
+            // During a planned update writes are paused: the sweep waits for the new Home (or the thaw).
+            if launchpad_core::maintenance::active() {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                continue;
+            }
             match waiting_threads(&app.state_db).await {
                 Ok(threads) => threads.iter().for_each(|(b, t)| kick(&app, b, t)),
                 Err(e) => tracing::warn!("bot messages: {e:#}"),

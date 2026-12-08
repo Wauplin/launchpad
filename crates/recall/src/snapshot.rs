@@ -166,7 +166,9 @@ pub async fn backup_files(app: &App, when: When, fresh: bool, in_destination: &H
     let in_destination = Arc::new(in_destination.clone());
     let mut sets = vec![];
     for ws in workspaces {
-        let last = st.taken.lock().unwrap().get(&ws).cloned();
+        // A snapshot listed again must still be whole in the destination (its upload may have failed, or pruning
+        // removed files of a set a backup left out): else it is taken again in full, never left out each time.
+        let last = st.taken.lock().unwrap().get(&ws).cloned().filter(|t| t.files.iter().all(|f| in_destination.contains(&f.sha256)));
         let due = fresh && (when != When::Due || last.as_ref().is_none_or(|t| now_ms() - t.at >= EVERY_MS));
         if due && let Some(compat) = &compat {
             match take_locked(app, &ws, compat.clone(), in_destination.clone(), last.as_ref().map(|t| t.mark.clone())).await {
