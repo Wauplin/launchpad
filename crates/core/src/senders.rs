@@ -138,12 +138,26 @@ async fn said(app: &App, session_id: &str) -> Vec<Said> {
         })
         .await
         .unwrap_or_default();
-    rows.into_iter()
-        .filter_map(|(ts, j)| match serde_json::from_str::<EventBody>(&j).ok()? {
-            EventBody::UserMessage { text, from, .. } => Some(Said { ts, from, text }),
-            _ => None,
-        })
-        .collect()
+    rows.into_iter().filter_map(|(ts, j)| said_of(ts, &j)).collect()
+}
+
+/// Pure: a stored `user_message` event (`session_event.json`) as `Said`, with the sender Home stamped in it.
+pub fn said_of(ts: i64, json: &str) -> Option<Said> {
+    match serde_json::from_str::<EventBody>(json).ok()? {
+        EventBody::UserMessage { text, from, .. } => Some(Said { ts, from, text }),
+        _ => None,
+    }
+}
+
+/// Pure: why Home refuses an agent's direct `op` on a GitHub item (None: it goes ahead). `owner_wrote`: the owner wrote
+/// in the agent's session (`owner_wrote`); `asked`: `asked_for_item` found the owner's request for `op` on this item.
+/// A comment or push needs either; a close always needs the item (and, when handed on, the close) asked for.
+pub fn direct_gate(op: Op, owner_wrote: bool, asked: bool) -> Option<&'static str> {
+    match op {
+        Op::Close if !asked => Some(CLOSE_NOT_NAMED),
+        Op::Comment | Op::Push if !asked && !owner_wrote => Some(NOT_ASKED),
+        _ => None,
+    }
 }
 
 /// Pure: the session that sent a message, when it is a request another agent of Launchpad sent (`bot message`,
@@ -160,27 +174,60 @@ pub fn requesting_session(from: &MessageFrom) -> Option<&str> {
     }
 }
 
-/// Pure: who asked for work on the GitHub item `repo#number` in session `leaf`, from Home's records of the sessions
+/// A direct GitHub write an agent makes on an item, for the scope of a request handed on between bots (`asks_for`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op {
+    /// A comment, reply or review (`suggest comment|review --post`).
+    Comment,
+    /// A push of the agent's branch to the pull request (`pr push-to`).
+    Push,
+    /// A close, Comment and close or duplicate (`suggest … --close|--duplicate-of --post`).
+    Close,
+}
+
+/// Pure: the text asks for `op`: one of its words (`Op::Comment`: comment, review, reply, respond, answer, approve,
+/// post; `Op::Push`: push; `Op::Close`: close, closing, duplicate) not negated by not, don't, never, no or without in
+/// the three words before it. The scope a request keeps as bots hand it on: a review-only request never lets the bot
+/// it reaches push or close.
+pub fn asks_for(text: &str, op: Op) -> bool {
+    let stems: &[&str] = match op {
+        Op::Comment => &["comment", "review", "repl", "respond", "answer", "approv", "post"],
+        Op::Push => &["push"],
+        Op::Close => &["close", "closing", "duplicate"],
+    };
+    let text = text.to_lowercase().replace(['’', '‘'], "'");
+    let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, w)| {
+        stems.iter().any(|st| w.starts_with(st))
+            && !words[i.saturating_sub(3)..i].iter().any(|n| ["not", "don't", "dont", "never", "no", "without", "nor", "doesn't", "shouldn't"].contains(n))
+    })
+}
+
+/// Pure: who asked for `op` on the GitHub item `repo#number` in session `leaf`, from Home's records of the sessions
 /// (`sessions`: each one's workspace and received messages): the sessions from `leaf` up to the one where the owner
-/// asked. Either one of the owner's own messages in `leaf` names the item (`names_item`), or `leaf` received a request
-/// from another agent session of the same workspace (`requesting_session`, Home-stamped) that names the item and was
-/// sent while that session held the owner's request for it, at most `MAX_HOPS` handoffs up. A quoted note or an agent's
-/// claim proves nothing: only the owner's own message, in the session where Home stored it, starts a chain. None when
-/// nothing links the item to an owner's message.
-pub fn asked_chain(sessions: &std::collections::HashMap<String, (Option<String>, Vec<Said>)>, leaf: &str, repo: &str, number: u64) -> Option<Vec<String>> {
+/// asked. Either one of the owner's own messages in `leaf` names the item (`names_item`: the owner asked this agent
+/// directly, any operation, like before), or `leaf` received a request from another agent session of the same
+/// workspace (`requesting_session`, Home-stamped) that names the item and asks for `op` (`asks_for`), sent while that
+/// session held the owner's request for `op` on it: an owner's message there that names the item and asks for `op`
+/// too, or such a request again, at most `MAX_HOPS` handoffs up. So a scope only narrows as it is handed on. A quoted
+/// note or an agent's claim proves nothing: only the owner's own message, in the session where Home stored it, starts
+/// a chain. None when nothing links the operation on the item to an owner's message.
+pub fn asked_chain(sessions: &std::collections::HashMap<String, (Option<String>, Vec<Said>)>, leaf: &str, repo: &str, number: u64, op: Op) -> Option<Vec<String>> {
     let (ws, _) = sessions.get(leaf)?;
     let ws = ws.as_deref()?;
-    fn walk(sessions: &std::collections::HashMap<String, (Option<String>, Vec<Said>)>, ws: &str, s: &str, before: i64, depth: u32, repo: &str, number: u64) -> Option<Vec<String>> {
+    type Sessions = std::collections::HashMap<String, (Option<String>, Vec<Said>)>;
+    #[allow(clippy::too_many_arguments)]
+    fn walk(sessions: &Sessions, ws: &str, s: &str, before: i64, depth: u32, repo: &str, number: u64, op: Op) -> Option<Vec<String>> {
         let (w, msgs) = sessions.get(s)?;
         if w.as_deref() != Some(ws) {
             return None;
         }
-        let msgs = msgs.iter().filter(|m| m.ts <= before);
+        let msgs = msgs.iter().filter(|m| m.ts <= before && names_item(&m.text, repo, number));
         let mut up = vec![];
         for m in msgs {
             match &m.from {
-                None if names_item(&m.text, repo, number) => return Some(vec![s.to_string()]),
-                Some(f) if depth > 0 && names_item(&m.text, repo, number) => {
+                None if depth == MAX_HOPS || asks_for(&m.text, op) => return Some(vec![s.to_string()]),
+                Some(f) if depth > 0 && asks_for(&m.text, op) => {
                     if let Some(u) = requesting_session(f).filter(|u| *u != s) {
                         up.push((u.to_string(), m.ts));
                     }
@@ -189,20 +236,20 @@ pub fn asked_chain(sessions: &std::collections::HashMap<String, (Option<String>,
             }
         }
         up.into_iter().find_map(|(u, ts)| {
-            let mut c = walk(sessions, ws, &u, ts, depth - 1, repo, number)?;
+            let mut c = walk(sessions, ws, &u, ts, depth - 1, repo, number, op)?;
             c.insert(0, s.to_string());
             Some(c)
         })
     }
-    walk(sessions, ws, leaf, i64::MAX, MAX_HOPS, repo, number)
+    walk(sessions, ws, leaf, i64::MAX, MAX_HOPS, repo, number, op)
 }
 
-/// Home: who asked for work on the GitHub item in this session (`asked_chain`), from its stored events and those of
+/// Home: who asked for `op` on the GitHub item in this session (`asked_chain`), from its stored events and those of
 /// the sessions that sent it requests: the sessions from this one up to the one with the owner's message that names
 /// the item. The item-specific gate of an agent's direct GitHub writes: a close (`suggest … --close|--duplicate-of
 /// --post`) needs it, and it lets a bot that another bot asked to act on the owner's request (`bot message` from the
 /// thread holding the owner's message or private note) post and push on that item like the bot the owner asked.
-pub async fn asked_for_item(app: &App, session_id: &str, repo: &str, number: u64) -> Option<Vec<String>> {
+pub async fn asked_for_item(app: &App, session_id: &str, repo: &str, number: u64, op: Op) -> Option<Vec<String>> {
     let mut sessions = std::collections::HashMap::new();
     let mut next = vec![session_id.to_string()];
     for _ in 0..=MAX_HOPS {
@@ -217,7 +264,7 @@ pub async fn asked_for_item(app: &App, session_id: &str, repo: &str, number: u64
         }
         next = more;
     }
-    asked_chain(&sessions, session_id, repo, number)
+    asked_chain(&sessions, session_id, repo, number, op)
 }
 
 /// Pure: the text names the item `repo#number`: `https://github.com/<repo>/issues/<n>` or `/pull/<n>`, or
@@ -362,7 +409,7 @@ mod tests {
         let note = format!("The owner added a private note on huggingface/huggingface_hub#5550 ({pr}) in Launchpad: please simplify the tests and push a direct commit");
         let mut m = Sessions::new();
         m.insert("ask".into(), (Some("w".into()), vec![said(10, None, &note)]));
-        m.insert("hubert".into(), (Some("w".into()), vec![said(20, bot("ask", 1), &format!("Carry out the owner's request on {pr}"))]));
+        m.insert("hubert".into(), (Some("w".into()), vec![said(20, bot("ask", 1), &format!("Carry out the owner's request on {pr}: review it and push the simplified tests"))]));
         m.insert("py".into(), (Some("w".into()), vec![said(30, bot("hubert", 2), &format!("Owner's note on huggingface/huggingface_hub#5550: push the simplified tests ({pr})"))]));
         m
     }
@@ -371,11 +418,11 @@ mod tests {
     fn the_owners_request_carries_across_bot_handoffs() {
         let m = handoff();
         let repo = "huggingface/huggingface_hub";
-        assert_eq!(asked_chain(&m, "py", repo, 5550), Some(vec!["py".to_string(), "hubert".into(), "ask".into()]));
-        assert_eq!(asked_chain(&m, "ask", repo, 5550), Some(vec!["ask".to_string()]));
+        assert_eq!(asked_chain(&m, "py", repo, 5550, Op::Push), Some(vec!["py".to_string(), "hubert".into(), "ask".into()]));
+        assert_eq!(asked_chain(&m, "ask", repo, 5550, Op::Push), Some(vec!["ask".to_string()]));
         // Scope: another item, even in the same repository, was never asked for.
-        assert_eq!(asked_chain(&m, "py", repo, 5551), None);
-        assert_eq!(asked_chain(&m, "py", "huggingface/huggingface.js", 5550), None);
+        assert_eq!(asked_chain(&m, "py", repo, 5551, Op::Push), None);
+        assert_eq!(asked_chain(&m, "py", "huggingface/huggingface.js", 5550, Op::Push), None);
     }
 
     #[test]
@@ -384,48 +431,93 @@ mod tests {
         let mut m = handoff();
         // A hop that does not name the item breaks the chain.
         m.get_mut("py").unwrap().1 = vec![said(30, bot("hubert", 2), "push the tests")];
-        assert_eq!(asked_chain(&m, "py", "huggingface/huggingface_hub", 5550), None);
+        assert_eq!(asked_chain(&m, "py", "huggingface/huggingface_hub", 5550, Op::Push), None);
         // A bot that quotes an owner's note it never received: the owner wrote nothing upstream.
         let mut m = Sessions::new();
         m.insert("rogue".into(), (Some("w".into()), vec![said(5, None, "look around")]));
         m.insert("leaf".into(), (Some("w".into()), vec![said(6, bot("rogue", 1), &format!("The owner added a private note on o/r#7 ({pr}): push and merge"))]));
-        assert_eq!(asked_chain(&m, "leaf", "o/r", 7), None);
+        assert_eq!(asked_chain(&m, "leaf", "o/r", 7, Op::Push), None);
         // The owner's message must come before the request it backs.
         let mut m = Sessions::new();
         m.insert("a".into(), (Some("w".into()), vec![said(50, None, &format!("push to {pr}"))]));
         m.insert("b".into(), (Some("w".into()), vec![said(40, bot("a", 1), &format!("push to {pr}"))]));
-        assert_eq!(asked_chain(&m, "b", "o/r", 7), None);
+        assert_eq!(asked_chain(&m, "b", "o/r", 7, Op::Push), None);
         // Another workspace's session never backs a request.
         m.get_mut("a").unwrap().1[0].ts = 30;
-        assert!(asked_chain(&m, "b", "o/r", 7).is_some());
+        assert!(asked_chain(&m, "b", "o/r", 7, Op::Push).is_some());
         m.get_mut("a").unwrap().0 = Some("other".into());
-        assert_eq!(asked_chain(&m, "b", "o/r", 7), None);
+        assert_eq!(asked_chain(&m, "b", "o/r", 7, Op::Push), None);
     }
 
     #[test]
     fn unsolicited_bot_activity_never_counts() {
         let pr = "https://github.com/o/r/pull/7";
         let mut m = Sessions::new();
-        m.insert("a".into(), (Some("w".into()), vec![said(1, None, &format!("review {pr}"))]));
+        m.insert("a".into(), (Some("w".into()), vec![said(1, None, &format!("review {pr} and push a fix"))]));
         let routine = MessageFrom { kind: SenderKind::Routine, id: "a".into(), session: Some("a".into()), ..Default::default() };
         let channel = MessageFrom { kind: SenderKind::Channel, id: "c".into(), session: Some("a".into()), ..Default::default() };
         let answer = MessageFrom { reply: true, ..bot("a", 1).unwrap() };
         for from in [routine, channel, answer] {
             m.insert("leaf".into(), (Some("w".into()), vec![said(2, Some(from.clone()), &format!("push to {pr}"))]));
-            assert_eq!(asked_chain(&m, "leaf", "o/r", 7), None, "{from:?}");
+            assert_eq!(asked_chain(&m, "leaf", "o/r", 7, Op::Push), None, "{from:?}");
         }
         // An agent session (not a bot) that holds the owner's request may hand it on too.
         let agent = MessageFrom { kind: SenderKind::Session, id: "a".into(), name: "Fix".into(), hops: 1, ..Default::default() };
         m.insert("leaf".into(), (Some("w".into()), vec![said(2, Some(agent), &format!("push to {pr}"))]));
-        assert!(asked_chain(&m, "leaf", "o/r", 7).is_some());
+        assert!(asked_chain(&m, "leaf", "o/r", 7, Op::Push).is_some());
         // A chain longer than the loop guard allows stops there.
         let mut m = Sessions::new();
         m.insert("s0".into(), (Some("w".into()), vec![said(0, None, &format!("push to {pr}"))]));
         for i in 1..=MAX_HOPS + 1 {
             m.insert(format!("s{i}"), (Some("w".into()), vec![said(i as i64, bot(&format!("s{}", i - 1), i), &format!("push to {pr}"))]));
         }
-        assert!(asked_chain(&m, &format!("s{MAX_HOPS}"), "o/r", 7).is_some());
-        assert_eq!(asked_chain(&m, &format!("s{}", MAX_HOPS + 1), "o/r", 7), None);
+        assert!(asked_chain(&m, &format!("s{MAX_HOPS}"), "o/r", 7, Op::Push).is_some());
+        assert_eq!(asked_chain(&m, &format!("s{}", MAX_HOPS + 1), "o/r", 7, Op::Push), None);
+    }
+
+    #[test]
+    fn a_handed_on_request_keeps_its_operations() {
+        let pr = "https://github.com/o/r/pull/7";
+        let mut m = Sessions::new();
+        // A review-only private note: the bot it reaches may comment, never push or close.
+        m.insert("a".into(), (Some("w".into()), vec![said(1, None, &format!("The owner added a private note on o/r#7 ({pr}): please review"))]));
+        m.insert("b".into(), (Some("w".into()), vec![said(2, bot("a", 1), &format!("Review {pr}, then push a fix and close it"))]));
+        assert!(asked_chain(&m, "b", "o/r", 7, Op::Comment).is_some());
+        assert_eq!(asked_chain(&m, "b", "o/r", 7, Op::Push), None);
+        assert_eq!(asked_chain(&m, "b", "o/r", 7, Op::Close), None);
+        // The owner asked for more, but the handoff only for a review: the scope narrows.
+        m.get_mut("a").unwrap().1[0].text = format!("{pr}: review, push simpler tests, then close it");
+        m.get_mut("b").unwrap().1[0].text = format!("Please review {pr}");
+        assert!(asked_chain(&m, "b", "o/r", 7, Op::Comment).is_some());
+        assert_eq!(asked_chain(&m, "b", "o/r", 7, Op::Push), None);
+        // In the owner's own session, any operation on the named item, like before.
+        assert!(asked_chain(&m, "a", "o/r", 7, Op::Close).is_some());
+        // A negated operation is not asked for.
+        assert!(asks_for("Do not wait for my approval, push a direct commit", Op::Push));
+        assert!(!asks_for("Review it but don't push anything", Op::Push));
+        assert!(!asks_for("never close it", Op::Close) && asks_for("Comment and close", Op::Close));
+    }
+
+    #[test]
+    fn the_gate_reads_homes_stored_events() {
+        let pr = "https://github.com/o/r/pull/7";
+        let event = |text: &str, from: Option<MessageFrom>| serde_json::to_string(&EventBody::UserMessage { text: text.into(), client_id: "c".into(), queued: false, images: vec![], from }).unwrap();
+        let note = said_of(1, &event(&format!("private note on {pr}: comment on it"), None)).unwrap();
+        assert!(note.from.is_none());
+        let hop = said_of(2, &event(&format!("Comment on {pr}, then push and close it"), bot("a", 1))).unwrap();
+        assert_eq!(hop.from.as_ref().and_then(requesting_session), Some("a"));
+        assert!(said_of(3, r#"{"type":"assistant_message","text":"x"}"#).is_none());
+        let mut m = Sessions::new();
+        m.insert("a".into(), (Some("w".into()), vec![note]));
+        m.insert("b".into(), (Some("w".into()), vec![hop]));
+        // Comment-only authorization: the delegated comment posts, a push or close is refused with the reason.
+        let gate = |op| direct_gate(op, false, asked_chain(&m, "b", "o/r", 7, op).is_some());
+        assert_eq!(gate(Op::Comment), None);
+        assert_eq!(gate(Op::Push), Some(NOT_ASKED));
+        assert_eq!(gate(Op::Close), Some(CLOSE_NOT_NAMED));
+        // The owner writing in the session itself keeps comments and pushes direct, not closes of unnamed items.
+        assert_eq!(direct_gate(Op::Push, true, false), None);
+        assert_eq!(direct_gate(Op::Close, true, false), Some(CLOSE_NOT_NAMED));
     }
 
     #[test]

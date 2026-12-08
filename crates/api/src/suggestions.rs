@@ -171,12 +171,11 @@ async fn direct_post(app: &launchpad_core::App, agent: Option<String>, q: Create
     let suggestions::SuggestionTarget::GitHub { repo, number, .. } = &q.target else { return Err(refuse("--post is for GitHub items".into())) };
     let (repo, number) = (repo.clone(), *number);
     launchpad_github::items::validate(&repo)?;
-    let asked = launchpad_core::senders::asked_for_item(app, &sid, &repo, number).await;
-    if asked.is_none() && !launchpad_core::senders::owner_wrote(app, &sid).await {
-        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
-    }
-    if suggestions::closes(&q) && asked.is_none() {
-        return Err(refuse(launchpad_core::senders::CLOSE_NOT_NAMED.into()));
+    use launchpad_core::senders::{self, Op};
+    let op = if suggestions::closes(&q) { Op::Close } else { Op::Comment };
+    let asked = senders::asked_for_item(app, &sid, &repo, number, op).await;
+    if let Some(why) = senders::direct_gate(op, senders::owner_wrote(app, &sid).await, asked.is_some()) {
+        return Err(refuse(why.into()));
     }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &sid).await else {
         return Err(refuse("this session has no workspace: leave the suggestion for the owner's click".into()));

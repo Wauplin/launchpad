@@ -95,9 +95,10 @@ async fn agent_push(State(s): State<Ctx>, Json(b): Json<AgentPush>) -> ApiResult
     if !own_branch(&b.branch, &b.session_id) {
         return Err(refuse(format!("{} is not a branch of this session (lp/…-{})", b.branch, b.session_id.get(..8).unwrap_or_default())));
     }
-    let asked = launchpad_core::senders::asked_for_item(app, &b.session_id, &b.repo, b.number).await;
-    if asked.is_none() && !launchpad_core::senders::owner_wrote(app, &b.session_id).await {
-        return Err(refuse(launchpad_core::senders::NOT_ASKED.into()));
+    use launchpad_core::senders::{self, Op};
+    let asked = senders::asked_for_item(app, &b.session_id, &b.repo, b.number, Op::Push).await;
+    if let Some(why) = senders::direct_gate(Op::Push, senders::owner_wrote(app, &b.session_id).await, asked.is_some()) {
+        return Err(refuse(why.into()));
     }
     let Some(ws) = launchpad_core::kb::workspace_of_session(app, &b.session_id).await else {
         return Err(refuse("this session has no workspace: only the owner pushes here".into()));
