@@ -5,8 +5,7 @@ export type UsageMetric = "agents" | "tokens" | "cost";
 
 export const tokenCount = (run: AgentRun) => run.input_tokens + run.cached_tokens + run.output_tokens;
 
-/** The run's estimated USD cost when its harness reported one above zero (Claude Code also on a subscription);
- *  null for Codex, unknown pricing or a zero cost, so the run stays out of cost totals and breakdowns. */
+/** Positive reported or API-equivalent USD estimate. */
 export const runCost = (run: AgentRun): number | null =>
   run.cost_usd != null && Number.isFinite(run.cost_usd) && run.cost_usd > 0 ? run.cost_usd : null;
 

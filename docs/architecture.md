@@ -131,7 +131,7 @@ The knowledge base (`kb.rs`) is the memory agents share; a bot's own notes live 
 Every harness maps to the same model:
 
 - A **launch spec** describes what to run: the prompt, target folder, context, profile, model, options and start conditions. The composer, schedules, crons and proposals all produce launch specs.
-- A **session** is the durable record: status, usage, title, folder, native conversation ID.
+- A **session** is the durable record: status, usage, title, folder, native conversation ID. Usage analytics delegates Codex API-equivalent recovery to the adapter, which reads the native main and child rollouts in Home’s saved handoffs.
 - **Events** are the normalized conversation (messages, tool calls, questions, approvals, subagents), stored in order with a sequence number and pushed to every client over the event bus. Clients reconnect with the last sequence number they received and get what they missed.
 
 Adapters (`crates/harness/`, contract in `crates/core/src/harness/mod.rs`) translate each native protocol into these events and own everything native: startup, resume, model discovery, quota readings, terminal commands. See [Harness adapters](harness-adapters.md).

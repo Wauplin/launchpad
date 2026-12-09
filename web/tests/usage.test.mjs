@@ -3,9 +3,10 @@ import { test } from "node:test";
 const { runAmount, runCost, usd } = await import("../src/lib/usage.ts");
 const run = (harness, cost_usd) => ({ started_at: 0, harness, profile: null, input_tokens: 100, cached_tokens: 20, output_tokens: 5, cost_usd });
 
-test("cost counts only positive reported estimates", () => {
+test("cost counts only positive reported or API-equivalent estimates", () => {
   assert.equal(runCost(run("claude", 1.5)), 1.5);
   assert.equal(runCost(run("codex", null)), null);
+  assert.equal(runCost({ ...run("codex", 2.75), api_estimate_incomplete: true }), 2.75);
   assert.equal(runCost(run("claude", 0)), null);
   assert.equal(runCost(run("claude", -1)), null);
   assert.equal(runCost(run("claude", Number.NaN)), null);

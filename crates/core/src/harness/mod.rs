@@ -189,6 +189,10 @@ pub trait Harness: Send + Sync {
     }
 
     async fn start(&self, app: &App, spec: StartSpec, sink: Sink) -> Result<Arc<dyn LiveSession>>;
+    /// Informational API-equivalent value. Kept separate from reported spend and budgets.
+    async fn api_equivalent_cost(&self, _app: &App, _session: &Session) -> Option<crate::analytics::Estimate> {
+        None
+    }
     /// Original persisted trace, in this harness's native format. No Launchpad event conversion.
     async fn native_trace(&self, _app: &App, _session: &Session) -> Result<Vec<trace::TraceFile>> {
         bail!("native trace export is not supported")

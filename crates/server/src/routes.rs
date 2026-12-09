@@ -245,7 +245,7 @@ async fn agent_runs(State(s): State<Server>, axum::extract::Query(range): axum::
     if range.from < 0 || range.until <= range.from || range.until.saturating_sub(range.from) > 32 * 86_400_000 {
         return Err(crate::error::ApiError::bad_request("Select a calendar month"));
     }
-    Ok(Json(launchpad_core::analytics::runs(&s.app.state_db, range.from, range.until).await?))
+    Ok(Json(launchpad_core::analytics::activity(&s.app, range.from, range.until).await?))
 }
 
 #[cfg(test)]

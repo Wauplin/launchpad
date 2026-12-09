@@ -72,6 +72,9 @@ export function AgentActivity({ month, selected, onSelect, onMove, onToday }: {
   const tokens = runs.reduce((sum, run) => ({ input: sum.input + run.input_tokens, cached: sum.cached + run.cached_tokens, output: sum.output + run.output_tokens }), { input: 0, cached: 0, output: 0 });
   const peak = Math.max(0, ...days.map((day) => day.total));
   const uncosted = runs.length - counted.length;
+  const codexRuns = runs.filter((run) => run.harness === "codex");
+  const codexCost = codexRuns.reduce<number | null>((sum, run) => run.cost_usd == null ? sum : (sum ?? 0) + run.cost_usd, null);
+  const incomplete = codexRuns.filter((run) => run.api_estimate_incomplete).length;
   const stats: [number, string, (value: number) => string][] = metric === "tokens"
     ? [[total, "total tokens", format], [tokens.input, "input tokens", format], [tokens.cached, "cached input", format], [tokens.output, "output tokens", format]]
     : metric === "cost"
@@ -106,6 +109,10 @@ export function AgentActivity({ month, selected, onSelect, onMove, onToday }: {
           <div className="text-[11px] text-ink-3 sm:text-[12px]">{label}</div>
         </div>)}
       </div>
+      {codexRuns.length > 0 && <p className="text-[13px] text-ink-2">
+        Codex API equivalent · {codexCost === null ? "Unavailable" : usd(codexCost)}
+        {incomplete > 0 && ` · Incomplete for ${incomplete.toLocaleString()} of ${codexRuns.length.toLocaleString()} Codex sessions`}
+      </p>}
       <div className="rounded-card border border-line px-2 pb-2 pt-4 sm:px-4">
         <div className="mb-2 flex justify-between text-[11px] text-ink-3"><span>{metric === "tokens" ? "TOKENS BY SESSION START DATE" : metric === "cost" ? "ESTIMATED USD COST BY SESSION START DATE" : "DAILY STARTS"}</span><span>Peak · {format(peak)}</span></div>
         <div className="relative">
@@ -150,10 +157,10 @@ export function AgentActivity({ month, selected, onSelect, onMove, onToday }: {
           </div>}
         </div>
       </div>
-      {!total && <p className="py-3 text-center text-[13px] text-ink-3">{metric === "tokens" ? "No reported tokens for sessions started this month." : metric === "cost" ? "No reported cost for sessions started this month. Claude Code reports an estimated cost, also on a subscription; Codex doesn’t." : "No agents started this month. Activity will appear here after a launch."}</p>}
+      {!total && <p className="py-3 text-center text-[13px] text-ink-3">{metric === "tokens" ? "No reported tokens for sessions started this month." : metric === "cost" ? "No cost estimate is available for sessions started this month." : "No agents started this month. Activity will appear here after a launch."}</p>}
     </>}
     {metric === "tokens" && <p className="rounded-card border border-line bg-chrome p-3 text-[12px] leading-relaxed text-ink-2">Session token totals (input + cached input + output) are grouped by start date, including later follow-ups. Daily consumption history is unavailable; missing usage counts as zero.</p>}
-    {metric === "cost" && <p className="rounded-card border border-line bg-chrome p-3 text-[12px] leading-relaxed text-ink-2">Estimated USD cost as each agent reported it, grouped by session start date and including later follow-ups. On a subscription this is the value of what you used, not what you pay: subscription fees are not split per session. Sessions with no reported cost (Codex, unknown pricing or $0) are left out{uncosted ? ` · ${uncosted.toLocaleString()} this month` : ""}.</p>}
+    {metric === "cost" && <p className="rounded-card border border-line bg-chrome p-3 text-[12px] leading-relaxed text-ink-2">USD estimates use reported costs and Codex’s recoverable token usage at current Standard API rates. Estimates are grouped by session start date, including later follow-ups. Subscription charges are billed separately. Missing usage, model attribution or rates can leave a partial Codex estimate. Sessions without a cost are excluded{uncosted ? ` · ${uncosted.toLocaleString()} this month` : ""}.</p>}
     <p className="text-[12px] leading-relaxed text-ink-3">{metric === "agents" && "One count per saved session on its start date, including archived sessions. Follow-up turns and resumes don’t add counts. "}Every workspace · your timezone ({Intl.DateTimeFormat().resolvedOptions().timeZone}). Historical profiles use their saved ID if no longer configured.</p>
   </Card>;
 }

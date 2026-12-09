@@ -132,7 +132,7 @@ fun UsageScreen() {
             Muted(
                 when (metric) {
                     "tokens" -> "No reported tokens for sessions started this month."
-                    "cost" -> "No reported cost for sessions started this month. Claude Code reports an estimated cost, also on a subscription; Codex doesn’t."
+                    "cost" -> "No cost estimate is available for sessions started this month."
                     else -> "No agents started this month. Activity will appear here after a launch."
                 },
                 Modifier.padding(16.dp),
@@ -157,10 +157,18 @@ fun UsageScreen() {
         }
         item {
             val uncosted = list.size - counted
+            val codexRuns = list.filter { it.harness == "codex" }
+            val codexCosts = codexRuns.mapNotNull { it.cost_usd }
+            val incomplete = codexRuns.count { it.api_estimate_incomplete }
+            if (codexRuns.isNotEmpty()) {
+                val amount = if (codexCosts.isEmpty()) "Unavailable" else usd(codexCosts.sum())
+                val coverage = if (incomplete > 0) " · Incomplete for $incomplete of ${codexRuns.size} Codex sessions" else ""
+                Muted("Codex API equivalent · $amount$coverage", Modifier.padding(horizontal = 16.dp))
+            }
             Muted(
                 when (metric) {
                     "tokens" -> "Session token totals (input + cached input + output) are grouped by start date, including later follow-ups. "
-                    "cost" -> "Estimated USD cost as each agent reported it, grouped by session start date and including later follow-ups. On a subscription this is the value of what you used, not what you pay. Sessions with no reported cost are left out" + (if (uncosted > 0) " · $uncosted this month. " else ". ")
+                    "cost" -> "USD estimates use reported costs and Codex’s recoverable token usage at current Standard API rates. Estimates are grouped by session start date, including later follow-ups. Subscription charges are billed separately. Missing usage, model attribution or rates can leave a partial Codex estimate. Sessions without a cost are excluded" + (if (uncosted > 0) " · $uncosted this month. " else ". ")
                     else -> "One count per saved session on its start date, including archived sessions. "
                 } + "Every workspace · your timezone (${java.util.TimeZone.getDefault().id}).",
                 Modifier.padding(16.dp),

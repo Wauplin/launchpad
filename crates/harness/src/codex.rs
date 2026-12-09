@@ -6,6 +6,7 @@
 //! those with a `threadId` to the session of that thread.
 
 mod rpc;
+mod pricing;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -1071,6 +1072,7 @@ pub const REGISTRATION: harness::Registration = harness::Registration {
             server: CodexServer::new(env.clone()),
             profile_servers: Arc::default(),
             quota_servers: Mutex::default(),
+            usage_estimates: Mutex::default(),
             threads: Arc::default(),
         })
     },
@@ -1119,6 +1121,7 @@ pub struct Adapter {
     profile_servers: Pool,
     /// App-servers that only read the quota of another account (`CODEX_HOME`), by account key.
     quota_servers: Mutex<HashMap<String, CodexServer>>,
+    usage_estimates: Mutex<HashMap<String, pricing::CachedEstimate>>,
     threads: Threads,
 }
 #[async_trait]
@@ -1215,10 +1218,44 @@ impl harness::Harness for Adapter {
         let dir = home.join(".codex/memories");
         if dir.is_dir() { vec![("memories".into(), dir)] } else { vec![] }
     }
+    async fn api_equivalent_cost(&self, app: &App, session: &Session) -> Option<launchpad_core::analytics::Estimate> {
+        let missing = || Some(launchpad_core::analytics::Estimate { usd: None, incomplete: true });
+        let Some(root) = session.harness_session_id.clone() else { return missing() };
+        let Ok(Some(handoff)) = launchpad_core::handoff::latest_metadata(app, &session.id).await else { return missing() };
+        let Ok(children) = launchpad_core::analytics::native_children(app, &session.id).await else { return missing() };
+        let hashes = handoff.files.iter().map(|file| file.sha256.clone()).collect::<Option<Vec<_>>>();
+        let active = session.live && matches!(session.status, SessionStatus::Working);
+        let cached = self.usage_estimates.lock().unwrap().get(&session.id)
+            .filter(|entry| hashes.as_ref() == Some(&entry.hashes) && entry.root == root
+                && entry.children == children && entry.usage == session.usage)
+            .map(|entry| entry.estimate);
+        let mut estimate = if let Some(estimate) = cached {
+            estimate
+        } else {
+            let file_count = handoff.files.len();
+            let files = launchpad_core::handoff::native_blobs(app, handoff).await;
+            let all_files_read = files.len() == file_count;
+            let usage = session.usage.clone();
+            let (native_root, native_children) = (root.clone(), children.clone());
+            let Ok(mut estimate) = tokio::task::spawn_blocking(move || pricing::estimate(&native_root, &native_children, &usage, &files)).await else { return missing() };
+            estimate.incomplete |= !all_files_read;
+            if all_files_read && let Some(hashes) = hashes {
+                let mut cache = self.usage_estimates.lock().unwrap();
+                if cache.len() >= 1024 { cache.clear(); }
+                cache.insert(session.id.clone(), pricing::CachedEstimate {
+                    hashes, root, children, usage: session.usage.clone(), estimate,
+                });
+            }
+            estimate
+        };
+        estimate.incomplete |= active;
+        Some(estimate)
+    }
     async fn native_trace(&self, app: &App, session: &Session) -> Result<Vec<harness::trace::TraceFile>> {
         let id = harness::trace::conversation(session)?;
         let root = harness::trace::root(app, session, "CODEX_HOME", ".codex").await?;
-        trace_files(&app.paths.data_dir, &root, id).await
+        let children = launchpad_core::analytics::native_children(app, &session.id).await.unwrap_or_default();
+        trace_files_with_children(&app.paths.data_dir, &root, id, &children).await
     }
     /// Codex finds rollouts by date: `sessions/YYYY/MM/DD/rollout-YYYY-MM-DDT…-<id>.jsonl`.
     async fn restore_native(&self, app: &App, session: &Session, files: Vec<harness::trace::TraceFile>) -> Result<()> {
@@ -1412,17 +1449,31 @@ fn rollout_path(name: &str) -> Result<String> {
     Ok(format!("{}/{}/{}/{name}", parts[0], parts[1], parts[2]))
 }
 
-async fn trace_files(trusted: &std::path::Path, root: &std::path::Path, id: &str) -> Result<Vec<harness::trace::TraceFile>> {
+#[cfg(test)]
+async fn trace_files(trusted: &Path, root: &Path, id: &str) -> Result<Vec<harness::trace::TraceFile>> {
+    trace_files_with_children(trusted, root, id, &[]).await
+}
+
+async fn trace_files_with_children(trusted: &Path, root: &Path, id: &str, children: &[String]) -> Result<Vec<harness::trace::TraceFile>> {
     let mut traces = vec![];
+    let matches = |name: &str, thread: &str| name.ends_with(&format!("-{thread}.jsonl")) || name.contains(&format!("-{thread}_"));
+    let mut found_root = false;
     for folder in ["sessions", "archived_sessions"] {
         for path in harness::trace::files(&root.join(folder), 3).await? {
             let name = path.file_name().unwrap().to_string_lossy();
-            if name.starts_with("rollout-") && (name.ends_with(&format!("-{id}.jsonl")) || name.contains(&format!("-{id}_"))) && name.ends_with(".jsonl") {
+            if !name.starts_with("rollout-") || !name.ends_with(".jsonl") {
+                continue;
+            }
+            if matches(&name, id) {
                 traces.push(harness::trace::read(trusted, &path, name.into_owned()).await?);
+                found_root = true;
+            } else if children.iter().any(|child| matches(&name, child))
+                && let Ok(trace) = harness::trace::read(trusted, &path, name.into_owned()).await {
+                traces.push(trace);
             }
         }
     }
-    anyhow::ensure!(!traces.is_empty(), "native Codex rollout not found");
+    anyhow::ensure!(found_root, "native Codex rollout not found");
     Ok(traces)
 }
 

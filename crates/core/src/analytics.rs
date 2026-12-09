@@ -12,9 +12,36 @@ pub struct AgentRun {
     pub input_tokens: u64,
     pub cached_tokens: u64,
     pub output_tokens: u64,
-    /// The session's estimated USD cost as its harness reported it (also on subscriptions); None when the
-    /// harness reports none (Codex), its pricing is unknown, or the cost is zero, so charts leave it out.
+    /// Reported USD or an API-equivalent estimate for the recoverable usage.
     pub cost_usd: Option<f64>,
+    pub api_estimate_incomplete: bool,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Estimate {
+    pub usd: Option<f64>,
+    pub incomplete: bool,
+}
+
+pub async fn activity(app: &crate::App, from: i64, until: i64) -> Result<Vec<AgentRun>> {
+    let mut rows = rows(&app.state_db, from, until).await?;
+    for (id, run) in &mut rows {
+        if let Some(session) = app.sessions.get(id)
+            && let Some(estimate) = app.harnesses.get(session.harness).api_equivalent_cost(app, &session).await {
+            run.cost_usd = estimate.usd;
+            run.api_estimate_incomplete = estimate.incomplete;
+        }
+    }
+    Ok(rows.into_iter().map(|(_, run)| run).collect())
+}
+
+/// Native children already discovered and recorded by the harness.
+pub async fn native_children(app: &crate::App, id: &str) -> Result<Vec<String>> {
+    let id = id.to_owned();
+    app.state_db.call(move |conn| {
+        let mut stmt = conn.prepare("SELECT DISTINCT json_extract(json, '$.agent_id') FROM session_event WHERE session_id = ?1 AND kind = 'subagent' ORDER BY 1")?;
+        Ok(stmt.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }).await
 }
 
 /// A reported cost that counts toward usage value: positive, finite and with known pricing.
@@ -23,17 +50,18 @@ fn known_cost(cost: Option<f64>, unavailable: bool) -> Option<f64> {
 }
 
 /// Count each agent session once, including archives. Group into local days in the UI.
-pub async fn runs(db: &crate::db::Db, from: i64, until: i64) -> Result<Vec<AgentRun>> {
+async fn rows(db: &crate::db::Db, from: i64, until: i64) -> Result<Vec<(String, AgentRun)>> {
     db.call(move |conn| {
-        let mut stmt = conn.prepare("SELECT started_at, harness, json_extract(launch_spec_json, '$.profile'), usage_json, cost_usd FROM session WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at, id")?;
+        let mut stmt = conn.prepare("SELECT started_at, harness, json_extract(launch_spec_json, '$.profile'), usage_json, cost_usd, id FROM session WHERE started_at >= ?1 AND started_at < ?2 ORDER BY started_at, id")?;
         Ok(stmt.query_map(rusqlite::params![from, until], |row| {
             let stored: Option<String> = row.get(3)?;
             let usage = stored.and_then(|s| serde_json::from_str::<crate::model::Usage>(&s).ok()).unwrap_or_default();
-            Ok(AgentRun {
+            Ok((row.get(5)?, AgentRun {
                 started_at: row.get(0)?, harness: row.get(1)?, profile: row.get(2)?,
                 input_tokens: usage.input_tokens, cached_tokens: usage.cached_tokens, output_tokens: usage.output_tokens,
                 cost_usd: known_cost(row.get::<_, Option<f64>>(4)?.or(usage.cost_usd), usage.cost_unavailable),
-            })
+                api_estimate_incomplete: false,
+            }))
         })?.collect::<rusqlite::Result<Vec<_>>>()?)
     }).await
 }
@@ -41,6 +69,10 @@ pub async fn runs(db: &crate::db::Db, from: i64, until: i64) -> Result<Vec<Agent
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn runs(db: &crate::db::Db, from: i64, until: i64) -> Result<Vec<AgentRun>> {
+        Ok(rows(db, from, until).await?.into_iter().map(|(_, run)| run).collect())
+    }
 
     #[tokio::test]
     async fn includes_archived_and_old_specs_with_exclusive_end() -> Result<()> {

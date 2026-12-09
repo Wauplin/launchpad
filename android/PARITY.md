@@ -123,7 +123,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Settings → Workspace: name (`workspace.rename`), folders and bots, Delete (the web's texts; the last one cannot be deleted) | `WorkspaceSettingsScreen` | Partial: tool and MCP defaults, New bot ↗ |
 | Settings → Presets: name, text, Bots, Agent composer, Move up/down, Delete, New preset (`settings.set`) | `PresetsScreen` | Native (Move up/down in ⋯) |
 | Settings → Home and runners: Home update (Check, Update with "Then update the runners", Cancel), pending runners (Approve, Refuse), runners (badges, Remove, Update with progress, Check network), Agent CLI updates | `RunnersScreen` | Partial: Add a runner (its install command), Exit routes, Burst and Recall ↗ |
-| Settings → Usage: month, Agents · Tokens · Cost, per day and per harness × profile | `UsageScreen` | Native (read-only) |
+| Settings → Usage: month, Agents · Tokens · Cost, per day and per harness × profile, Codex API equivalent and coverage | `UsageScreen` | Native (read-only) |
 | Settings → Profiles: list, default model and effort (`profile.set`) | `ProfilesScreen` | Partial: new profiles, environment, Logins, billing and limits ↗ |
 | Settings → GitHub, Slack, Tools, Onboarding | ↗ | ↗ Browser (tokens stay out of the app) |
 | Finish setup (steps left) | `SetupScreen` (`/api/setup/checklist`), shown when steps are left | Partial: each step ↗ Browser |

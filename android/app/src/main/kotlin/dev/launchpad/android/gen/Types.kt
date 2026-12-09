@@ -77,6 +77,7 @@ data class AgentRun(
     val cached_tokens: Double = 0.0,
     val output_tokens: Double = 0.0,
     val cost_usd: Double? = null,
+    val api_estimate_incomplete: Boolean = false,
 )
 
 typealias AgentState = String

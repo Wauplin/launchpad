@@ -737,14 +737,33 @@ async fn latest_hashes(app: &App, id: &str) -> Result<(std::collections::HashMap
     Ok((native, h.attachments.into_iter().filter_map(|f| f.sha256).collect()))
 }
 
-/// Home: the latest handoff of a session.
-pub async fn latest(app: &App, id: &str) -> Result<Option<Handoff>> {
+/// Native blobs for read-only analysis. A missing blob leaves the other files usable.
+pub async fn native_blobs(app: &App, handoff: Handoff) -> Vec<Vec<u8>> {
+    let mut files = Vec::new();
+    for file in handoff.files {
+        let data = match file.sha256 {
+            Some(sha) => crate::plain::read_blob(app, &sha).await.ok(),
+            None => base64::engine::general_purpose::STANDARD.decode(file.data).ok(),
+        };
+        if let Some(data) = data {
+            files.push(data);
+        }
+    }
+    files
+}
+
+pub async fn latest_metadata(app: &App, id: &str) -> Result<Option<Handoff>> {
     let key = id.to_string();
     let json: Option<String> = app
         .state_db
         .call(move |c| Ok(rusqlite::OptionalExtension::optional(c.query_row("SELECT json FROM session_handoff WHERE session_id = ?1", [key], |r| r.get(0)))?))
         .await?;
-    let Some(mut h) = json.and_then(|j| serde_json::from_str::<Handoff>(&j).ok()) else { return Ok(None) };
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+}
+
+/// Home: the latest handoff of a session.
+pub async fn latest(app: &App, id: &str) -> Result<Option<Handoff>> {
+    let Some(mut h) = latest_metadata(app, id).await? else { return Ok(None) };
     for f in h.files.iter_mut().chain(h.attachments.iter_mut()) {
         if let Some(sha) = &f.sha256 {
             f.data = base64::engine::general_purpose::STANDARD.encode(crate::plain::read_blob(app, sha).await?);

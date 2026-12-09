@@ -267,7 +267,11 @@ Home reads each vault login's quota itself, and running sessions report theirs. 
 
 For pay-as-you-go profiles that report costs (Claude Code, OpenCode), set a USD cost limit per session or rolling spending limits per profile. Reaching a limit blocks new input and interrupts the current turn. Spending limits count the costs of every runner and Burst job together, and Home starts no Burst job past a limit.
 
-**Settings → Usage** charts agent activity per month and day, split by harness and profile, as **Agents** (session starts), **Tokens** or **Cost**: the estimated USD cost each agent reported, by session start date. Claude Code reports this estimate also on a subscription, so it shows the value of what you used, not what you pay; subscription fees are not split per session. Sessions with no reported cost (Codex, unknown pricing or $0) are left out of the cost totals and breakdown.
+**Settings → Usage** charts session starts, tokens and estimated USD by session start date, including follow-ups and archived sessions. Codex API-equivalent estimates apply current [OpenAI Standard text token rates](https://developers.openai.com/api/docs/pricing) to recoverable main and child usage, including subscription sessions. Cached input is charged at its own rate. Reported harness costs also appear in Cost. Subscription charges are billed separately.
+
+Codex estimates update after the runner saves a native conversation to Home. Launchpad reads available historical rollouts automatically and marks estimates incomplete when retained usage, model attribution or rates are missing. Older handoffs generally include only the main rollout. Saved aggregates without model attribution leave mixed-model usage unpriced. A child rollout needs an identifiable ownership boundary so inherited parent usage is counted once. Coverage reflects gaps visible in retained data. Requests that report premium cache writes are left unpriced. The existing Tokens view uses the harness’s saved session counters.
+
+For a weekly pricing check, schedule a Launchpad routine in this repository with cron `0 9 * * 1` and the desired timezone. Run `python3 scripts/check-codex-pricing.py` and report a mismatch or source failure. The check reads OpenAI’s public docs and exits with an error for rate changes, newly listed supported model families, or source failures. Deploy the updated Home for historical replay and updated runners to include child rollouts in new handoffs.
 
 ## Ask Launchpad
 

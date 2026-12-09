@@ -2,7 +2,6 @@
 
 export type AgentRun = { started_at: number, harness: string, profile: string | null, input_tokens: number, cached_tokens: number, output_tokens: number, 
 /**
- * The session's estimated USD cost as its harness reported it (also on subscriptions); None when the
- * harness reports none (Codex), its pricing is unknown, or the cost is zero, so charts leave it out.
+ * Reported USD or an API-equivalent estimate for the recoverable usage.
  */
-cost_usd: number | null, };
+cost_usd: number | null, api_estimate_incomplete: boolean, };
