@@ -30,7 +30,7 @@ fn tool_need(method: &Method, path: &str) -> Option<LaunchpadAccess> {
         Some(LaunchpadAccess::Propose)
     } else if oracle_read(method, path) || recall_read(method, path) {
         Some(LaunchpadAccess::Read)
-    } else if oracle_test(method, path) || bot_publish(method, path).is_some() {
+    } else if oracle_test(method, path) || bot_publish(method, path).is_some() || bot_message(method, path) {
         Some(LaunchpadAccess::Propose)
     } else {
         folio_need(method, path).or_else(|| task_need(method, path))
@@ -117,6 +117,13 @@ fn oracle_test(method: &Method, path: &str) -> bool {
 fn bot_publish<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'a str)> {
     let (id, action) = path.strip_prefix("/api/predrafts/")?.split_once('/')?;
     (*method == Method::POST && !id.is_empty() && matches!(action, "publish" | "update-published")).then_some((id, action))
+}
+
+/// `launchpad bot message <bot>` (`POST /api/bots/{id}/message`, the action `bot.message`): every agent with propose
+/// access messages the bots of its workspace directly, never through a card. Home stamps it as the agent's
+/// (`senders::agent`), keeps it in the workspace (`within_workspace`) and applies the loop guard.
+fn bot_message(method: &Method, path: &str) -> bool {
+    *method == Method::POST && path.strip_prefix("/api/bots/").and_then(|r| r.strip_suffix("/message")).is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 /// `launchpad channel post` and `launchpad dm`: propose access (Home lets only member bots post), also with
@@ -368,6 +375,17 @@ async fn check_access(app: &App, id: &str, req: Request) -> Result<Request, ApiE
     }
     if tool_need(req.method(), &path) == Some(LaunchpadAccess::Admin) || oracle_read(req.method(), &path) || recall_read(req.method(), &path) || oracle_test(req.method(), &path) || folio_need(req.method(), &path).is_some() || task_need(req.method(), &path).is_some() {
         return Ok(req);
+    }
+    if bot_message(req.method(), &path) {
+        let (parts, body) = req.into_parts();
+        let bytes = to_bytes(body, 1 << 20).await.map_err(|_| denied())?;
+        let value = serde_json::from_slice::<Value>(&bytes).ok();
+        if let Some(a) = actions::find(parts.method.as_str(), &path)
+            && let Some(key) = unknown_field(a, value.as_ref())
+        {
+            return Err(ApiError::new(axum::http::StatusCode::FORBIDDEN, format!("{} takes no field {key:?}: {}", a.name, actions::usage("launchpad", a))));
+        }
+        return Ok(Request::from_parts(parts, Body::from(bytes)));
     }
     if access == Some(LaunchpadAccess::Admin) && admin_direct(req.method(), &path) {
         if req.method() == Method::GET || req.method() == Method::DELETE {
@@ -754,6 +772,9 @@ mod tests {
         }
         assert!(read_allowed("/api/context/folders"));
         assert!(own_write("/api/worktrees/finish"));
+        // `launchpad bot message`: propose access, not admin.
+        assert_eq!(tool_need(&Method::POST, "/api/bots/b/message"), Some(LaunchpadAccess::Propose));
+        assert!(!bot_message(&Method::GET, "/api/bots/b/message") && !bot_message(&Method::POST, "/api/bots//message") && !bot_message(&Method::POST, "/api/bots/b/x/message"));
         // `launchpad pr publish`: propose access, then Home's own check (a bot's own Local PR, as a draft); never the
         // other publication routes.
         assert_eq!(bot_publish(&Method::POST, "/api/predrafts/p/publish"), Some(("p", "publish")));
@@ -838,12 +859,12 @@ mod tests {
         assert_eq!(names(&Method::POST, CI_APPROVE), Shared);
         assert!(own_write(BOT_INSTRUCTIONS) && tool_need(&Method::POST, BOT_INSTRUCTIONS).is_none() && names(&Method::POST, BOT_INSTRUCTIONS) == Shared);
         assert!(own_write(PR_PUSH) && tool_need(&Method::POST, PR_PUSH) == Some(LaunchpadAccess::Propose) && names(&Method::POST, PR_PUSH) == Shared);
-        // Scheduled bot messages: `bot.message` with in or at (admin, like the message), listed by the session's own read.
+        // Scheduled bot messages: `bot.message` with in or at (propose, like the message), listed by the session's own read.
         assert_eq!(names(&Method::GET, "/api/context/scheduled-messages"), Shared);
         assert!(read_allowed("/api/context/scheduled-messages") && !oracle_may_read(&Method::GET, "/api/context/scheduled-messages"));
         let message = actions::get("bot.message").unwrap();
         assert_eq!(unknown_field(message, Some(&serde_json::json!({"text": "x", "in": "2h", "at": "2026-11-21T09:00:00Z"}))), None);
-        assert!(admin_allows(&Method::POST, "/api/bots/b/message") && tool_need(&Method::POST, "/api/bots/b/message").is_none());
+        assert!(bot_message(&Method::POST, "/api/bots/b/message") && tool_need(&Method::POST, "/api/bots/b/message") == Some(LaunchpadAccess::Propose) && names(&Method::POST, "/api/bots/b/message") == Bot("b"));
         assert!(own_write("/api/sleep"));
         assert_eq!(names(&Method::POST, "/api/sleep"), Shared);
         assert_eq!(names(&Method::POST, "/api/notes"), Shared);
