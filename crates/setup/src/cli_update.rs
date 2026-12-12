@@ -13,9 +13,13 @@
 //! CLI's own installer, or something else), waits until no agent of the runner is in a turn (like `self_update`),
 //! holds `CLI_INSTALL` so no harness starts meanwhile, runs the update and reads the version again. A CLI in a
 //! folder the runner cannot write, or installed another way (a system package), is not touched: the entry says so,
-//! with the command to run. Burst jobs and Home's Space use the versions pinned in the package's `release.json`
-//! (CI pins npm's `latest` Claude Code and Codex when it packages a build; `deploy/hf-home/bump_tools.py` bumps the
-//! others), so Burst starts fast and runs what Home's image was built with.
+//! with the command to run; a CLI that follows `latest` goes to Launchpad's own npm prefix instead
+//! (`harness::cli_prefix`, first on the runner's PATH).
+//!
+//! At every harness start, a runner of any kind (Burst included) also brings a CLI that follows `latest` up to
+//! date first (`at_start`), so the first session after an npm release runs it without a Home rebuild. The image
+//! pins (the package's `release.json`: CI pins npm's `latest` Claude Code and Codex when it packages a build;
+//! `deploy/hf-home/bump_tools.py` bumps the others) are a warm start, so most Burst starts install nothing.
 //!
 //! Today shows a major version to approve, the newest completed update of each harness (until Mark read) and
 //! updates that did not install (Fix).
@@ -832,45 +836,13 @@ pub async fn start_job(app: &App, b: Request) -> Result<Job> {
     }
     let from = app.status.get().harnesses.get(id.as_str()).and_then(|h| h.version.clone());
     let mut j = Job { harness: b.harness.clone(), version: b.version.clone(), from, state: JobState::Waiting, running: 0, error: None, command: None };
-    let spec = format!("{}@{}", pkg.npm, b.version);
-    let (program, args) = match app.env.which(pkg.program) {
-        None => {
+    let (program, args) = match how(app, &pkg, &b.version) {
+        Ok(cmd) => cmd,
+        Err(m) => {
             j.state = JobState::Manual;
-            j.error = Some(format!("{} is not on this runner's PATH.", pkg.program));
-            j.command = Some(format!("npm install --global {spec}"));
+            j.error = Some(m.error);
+            j.command = m.command;
             (String::new(), vec![])
-        }
-        Some(exe) => {
-            let resolved = std::fs::canonicalize(&exe).unwrap_or(exe.clone());
-            match detect(&resolved, &pkg, &b.version) {
-                Method::Npm { prefix } => {
-                    let args = vec!["install".into(), "--global".into(), "--prefix".into(), prefix.to_string_lossy().into_owned(), spec.clone()];
-                    if writable(&prefix.join("lib/node_modules")) && writable(&prefix.join("bin")) {
-                        ("npm".to_string(), args)
-                    } else {
-                        j.state = JobState::Manual;
-                        j.error = Some(format!("{} is installed in {}, which this runner's user cannot write.", pkg.program, prefix.display()));
-                        j.command = Some(format!("sudo {}", shell_words("npm", &args)));
-                        (String::new(), vec![])
-                    }
-                }
-                Method::Native { args } => {
-                    let dir = resolved.parent().map(Path::to_path_buf).unwrap_or_default();
-                    if writable(&dir) {
-                        (exe.to_string_lossy().into_owned(), args)
-                    } else {
-                        j.state = JobState::Manual;
-                        j.error = Some(format!("{} is installed in {}, which this runner's user cannot write.", pkg.program, dir.display()));
-                        j.command = Some(shell_words(&exe.to_string_lossy(), &args));
-                        (String::new(), vec![])
-                    }
-                }
-                Method::Other => {
-                    j.state = JobState::Manual;
-                    j.error = Some(format!("{} comes from {}, not from npm or its own installer: update it the way you installed it.", pkg.program, resolved.display()));
-                    (String::new(), vec![])
-                }
-            }
         }
     };
     if j.state == JobState::Waiting {
@@ -898,6 +870,73 @@ pub async fn start_job(app: &App, b: Request) -> Result<Job> {
     Ok(j)
 }
 
+/// Why a CLI cannot be updated here, and the command to run on that machine.
+struct Manual {
+    error: String,
+    command: Option<String>,
+}
+
+/// The command that installs `version` of a CLI on this runner: with the installer that installed it (its npm
+/// prefix, or its own installer), when the runner's user can write there. A CLI that follows `latest` and cannot
+/// be updated where it is (a root-owned npm prefix, such as Home's image on Burst, or another installer) goes to
+/// Launchpad's own prefix (`harness::cli_prefix`), whose `bin` comes first on the runner's PATH.
+fn how(app: &App, pkg: &CliPackage, version: &str) -> std::result::Result<(String, Vec<String>), Manual> {
+    let spec = format!("{}@{}", pkg.npm, version);
+    let npm = |prefix: &Path| vec!["install".into(), "--global".into(), "--prefix".into(), prefix.to_string_lossy().into_owned(), spec.clone()];
+    let own = || {
+        let prefix = launchpad_core::harness::cli_prefix(app.paths.app_env).filter(|_| pkg.follow_latest)?;
+        std::fs::create_dir_all(prefix.join("lib/node_modules")).ok()?;
+        std::fs::create_dir_all(prefix.join("bin")).ok()?;
+        Some(("npm".to_string(), npm(&prefix)))
+    };
+    let Some(exe) = app.env.which(pkg.program) else {
+        return Err(Manual { error: format!("{} is not on this runner's PATH.", pkg.program), command: Some(format!("npm install --global {spec}")) });
+    };
+    let resolved = std::fs::canonicalize(&exe).unwrap_or(exe.clone());
+    match detect(&resolved, pkg, version) {
+        Method::Npm { prefix } => {
+            let args = npm(&prefix);
+            if writable(&prefix.join("lib/node_modules")) && writable(&prefix.join("bin")) {
+                Ok(("npm".to_string(), args))
+            } else {
+                own().ok_or_else(|| Manual { error: format!("{} is installed in {}, which this runner's user cannot write.", pkg.program, prefix.display()), command: Some(format!("sudo {}", shell_words("npm", &args))) })
+            }
+        }
+        Method::Native { args } => {
+            let dir = resolved.parent().map(Path::to_path_buf).unwrap_or_default();
+            if writable(&dir) {
+                Ok((exe.to_string_lossy().into_owned(), args))
+            } else {
+                own().ok_or_else(|| Manual { error: format!("{} is installed in {}, which this runner's user cannot write.", pkg.program, dir.display()), command: Some(shell_words(&exe.to_string_lossy(), &args)) })
+            }
+        }
+        Method::Other => own().ok_or_else(|| Manual { error: format!("{} comes from {}, not from npm or its own installer: update it the way you installed it.", pkg.program, resolved.display()), command: None }),
+    }
+}
+
+/// Runs an install command with the runner's real home folder (a runner's daemon environment points `HOME` at its
+/// discovery folder; the CLIs' own installers keep their builds under the real one), then checks that the CLI on
+/// PATH reports `version`.
+async fn run_install(app: &App, program: &str, args: &[String], harness: &str, version: &str, timeout: Duration) -> Result<()> {
+    tracing::info!("CLI update: {program} {}", args.join(" "));
+    let mut cmd = launchpad_core::procs::command(&app.env, program, None);
+    cmd.args(args).stdin(launchpad_core::exec::Io::Null);
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        cmd.env("HOME", &home).env("XDG_DATA_HOME", home.join(".local/share")).env("XDG_STATE_HOME", home.join(".local/state")).env("XDG_CACHE_HOME", home.join(".cache"));
+    }
+    let out = tokio::time::timeout(timeout, cmd.output()).await.with_context(|| format!("the install took more than {} s", timeout.as_secs()))?.with_context(|| format!("run {program}"))?;
+    if !out.status.success() {
+        let text = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).into_owned();
+        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
+        anyhow::bail!("{} exited with {}: {}", program.rsplit('/').next().unwrap_or(program), out.status, tail.into_iter().rev().collect::<Vec<_>>().join(" "));
+    }
+    launchpad_core::status::refresh_versions(app).await;
+    let now = app.status.get().harnesses.get(harness).and_then(|h| h.version.clone());
+    let ok = now.as_deref().and_then(Semver::parse).zip(Semver::parse(version)).is_some_and(|(n, v)| n == v);
+    anyhow::ensure!(ok, "installed, but the CLI on PATH still reports {}: another copy comes first on PATH", now.as_deref().unwrap_or("no version"));
+    Ok(())
+}
+
 /// Waits until no agent is in a turn, then installs with `CLI_INSTALL` held, and checks the new version.
 async fn install(app: &App, program: &str, args: &[String], harness: &str, version: &str) -> Result<()> {
     let _one = INSTALLING.lock().await;
@@ -923,20 +962,117 @@ async fn install(app: &App, program: &str, args: &[String], harness: &str, versi
         j.running = 0;
         set_job(j);
     }
-    tracing::info!("CLI update: {program} {}", args.join(" "));
-    let mut cmd = launchpad_core::procs::command(&app.env, program, None);
-    cmd.args(args).stdin(launchpad_core::exec::Io::Null);
-    let out = tokio::time::timeout(INSTALL_TIMEOUT, cmd.output()).await.context("the install took more than 10 minutes")?.with_context(|| format!("run {program}"))?;
-    if !out.status.success() {
-        let text = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).into_owned();
-        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
-        anyhow::bail!("{} exited with {}: {}", program.rsplit('/').next().unwrap_or(program), out.status, tail.into_iter().rev().collect::<Vec<_>>().join(" "));
+    run_install(app, program, args, harness, version, INSTALL_TIMEOUT).await
+}
+
+// ------------------------------------------------------------------ runner: at harness start
+
+/// How long a runner reuses npm's answer (also a failed one): a burst of launches asks npm once.
+const LATEST_TTL: Duration = Duration::from_secs(5 * 60);
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a start waits for another install of this runner before it starts with what is installed.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+const START_INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// A version that did not install is not tried again at start for this long (Home's six-hourly check still asks).
+const FAILED_BACKOFF: Duration = Duration::from_secs(3600);
+
+/// npm's answer for a package (its `latest`, or why not) and when it was read.
+type Lookup = (std::time::Instant, std::result::Result<String, String>);
+/// npm's `latest` of each package as this runner last read it.
+static START_LATEST: Mutex<BTreeMap<String, Lookup>> = Mutex::new(BTreeMap::new());
+/// Versions whose install at start failed, with when.
+static START_FAILED: Mutex<BTreeMap<String, std::time::Instant>> = Mutex::new(BTreeMap::new());
+
+/// A cached answer still valid at `now`, given when it was read and how long it lives.
+pub fn fresh(read_at: std::time::Instant, now: std::time::Instant, ttl: Duration) -> bool {
+    now.saturating_duration_since(read_at) < ttl
+}
+
+/// What a start does: the version to install before it starts, if any. Only a package that follows `latest`, only
+/// a newer release than `installed`, and not a version that failed within the backoff.
+pub fn start_target(installed: Option<&str>, latest: &str, follow_latest: bool, recently_failed: bool) -> Option<String> {
+    if !follow_latest || recently_failed {
+        return None;
     }
-    launchpad_core::status::refresh_versions(app).await;
-    let now = app.status.get().harnesses.get(harness).and_then(|h| h.version.clone());
-    let ok = now.as_deref().and_then(Semver::parse).zip(Semver::parse(version)).is_some_and(|(n, v)| n == v);
-    anyhow::ensure!(ok, "installed, but the CLI on PATH still reports {}: another copy comes first on PATH", now.as_deref().unwrap_or("no version"));
-    Ok(())
+    plan(installed?, latest, &[], true).auto
+}
+
+/// npm's `latest` of a package, and whether npm was asked now (false: the cached answer).
+async fn start_latest(npm: &str) -> (std::result::Result<String, String>, bool) {
+    let now = std::time::Instant::now();
+    if let Some((at, v)) = START_LATEST.lock().unwrap().get(npm)
+        && fresh(*at, now, LATEST_TTL)
+    {
+        return (v.clone(), false);
+    }
+    let v = match tokio::time::timeout(LOOKUP_TIMEOUT, npm_latest(npm)).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(format!("{e:#}")),
+        Err(_) => Err(format!("the npm registry did not answer within {} s", LOOKUP_TIMEOUT.as_secs())),
+    };
+    START_LATEST.lock().unwrap().insert(npm.to_string(), (now, v.clone()));
+    (v, true)
+}
+
+async fn installed_version(app: &App, harness: launchpad_core::model::HarnessKind) -> Option<String> {
+    tokio::time::timeout(Duration::from_secs(15), app.harnesses.get(harness).version(app)).await.ok()?.ok()
+}
+
+/// Before a runner starts a harness process: a CLI that follows npm's `latest` (Claude Code, Codex) is updated to
+/// it, so the first session after a release runs it, on every runner kind (Burst included). npm's answer is
+/// cached for a few minutes; one install at a time, holding `CLI_INSTALL` for writing (so starts wait for it, and a
+/// start that waited finds it done); running processes keep the version they started with. A lookup or install
+/// that fails or takes too long never blocks the start: it starts with the installed version and the session
+/// gets a notice (and the log a warning); that version is not tried again at start for an hour.
+pub async fn at_start(app: &App, harness: launchpad_core::model::HarnessKind) -> Option<String> {
+    if app.paths.role != Role::Runner {
+        return None;
+    }
+    let pkg = app.harnesses.get(harness).cli_package().filter(|p| p.follow_latest)?;
+    let name = harness.display();
+    let latest = match start_latest(pkg.npm).await {
+        (Ok(v), _) => v,
+        // Said once per lookup; starts within the next minutes reuse the failed answer quietly.
+        (Err(e), asked) => {
+            tracing::warn!("CLI update at start: {}: {e}", pkg.npm);
+            return asked.then(|| format!("Could not check npm for a newer {name} ({e}); it starts with the installed version."));
+        }
+    };
+    let cached = app.status.get().harnesses.get(harness.as_str()).and_then(|h| h.version.clone());
+    let failed_key = format!("{}@{latest}", pkg.npm);
+    let recently_failed = START_FAILED.lock().unwrap().get(&failed_key).is_some_and(|at| fresh(*at, std::time::Instant::now(), FAILED_BACKOFF));
+    if recently_failed || cached.is_some() && start_target(cached.as_deref(), &latest, true, false).is_none() {
+        return None;
+    }
+    // The cached version may be missing or old (installed by hand meanwhile): read it again before installing.
+    let installed = installed_version(app, harness).await;
+    start_target(installed.as_deref(), &latest, true, recently_failed)?;
+    let from = installed.unwrap_or_default();
+    let fail = |why: String| {
+        tracing::warn!("CLI update at start: {name} {latest}: {why}");
+        START_FAILED.lock().unwrap().insert(failed_key.clone(), std::time::Instant::now());
+        Some(format!("{name} {latest} could not be installed before this start ({why}); it runs {from}."))
+    };
+    let Ok(_one) = tokio::time::timeout(LOCK_TIMEOUT, INSTALLING.lock()).await else {
+        return fail(format!("another CLI install on this runner took more than {} s", LOCK_TIMEOUT.as_secs()));
+    };
+    let Ok(_gate) = tokio::time::timeout(LOCK_TIMEOUT, launchpad_core::harness::CLI_INSTALL.write()).await else {
+        return fail("other agents kept starting".into());
+    };
+    // Another start may have installed it while this one waited.
+    let installed = installed_version(app, harness).await;
+    start_target(installed.as_deref(), &latest, true, false)?;
+    let (program, args) = match how(app, &pkg, &latest) {
+        Ok(c) => c,
+        Err(m) => return fail(m.error),
+    };
+    match run_install(app, &program, &args, harness.as_str(), &latest, START_INSTALL_TIMEOUT).await {
+        Ok(()) => {
+            tracing::info!("CLI update at start: {name} {from} -> {latest}");
+            Some(format!("Updated {name} from {from} to {latest} before starting."))
+        }
+        Err(e) => fail(format!("{e:#}")),
+    }
 }
 
 #[cfg(test)]
@@ -987,6 +1123,29 @@ mod tests {
         assert_eq!(plan("0.171.0", "0.172.0-alpha.1", &[], true), Plan::default());
         assert_eq!(plan("0.171.0", "0.170.0", &[], true), Plan::default());
         assert_eq!(plan("0.171.0", "0.171.0", &[], true), Plan::default());
+    }
+
+    #[test]
+    fn start_installs_only_a_newer_latest_of_a_follow_latest_cli() {
+        assert_eq!(start_target(Some("0.177.3"), "0.178.0", true, false), Some("0.178.0".into()));
+        assert_eq!(start_target(Some("2.1.346"), "3.0.0", true, false), Some("3.0.0".into()));
+        // Up to date, not installed, another CLI, a pre-release or a version that just failed: start as is.
+        assert_eq!(start_target(Some("0.178.0"), "0.178.0", true, false), None);
+        assert_eq!(start_target(None, "0.178.0", true, false), None);
+        assert_eq!(start_target(Some("1.18.35"), "1.19.0", false, false), None);
+        assert_eq!(start_target(Some("0.177.3"), "0.178.0-alpha.1", true, false), None);
+        assert_eq!(start_target(Some("0.177.3"), "0.178.0", true, true), None);
+    }
+
+    #[test]
+    fn npm_answers_are_reused_for_their_ttl() {
+        let t0 = std::time::Instant::now();
+        let ttl = Duration::from_secs(300);
+        assert!(fresh(t0, t0, ttl));
+        assert!(fresh(t0, t0 + Duration::from_secs(299), ttl));
+        assert!(!fresh(t0, t0 + ttl, ttl));
+        // A clock read before the answer (another task) still counts as fresh.
+        assert!(fresh(t0 + Duration::from_secs(1), t0, ttl));
     }
 
     #[test]

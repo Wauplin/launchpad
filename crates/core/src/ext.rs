@@ -84,6 +84,12 @@ pub trait Extensions: Send + Sync {
     async fn oracle_read(&self, _app: &App, _ws: &str, _path: &str) -> Result<(u16, String)> {
         anyhow::bail!("Home's API is not available here")
     }
+    /// A runner, before it starts a harness process: brings a CLI that follows npm's `latest` up to date
+    /// (`launchpad_setup::cli_update::at_start`). Returns a notice for the session (updated, or why not); never
+    /// fails the start.
+    async fn before_harness_start(&self, _app: &App, _harness: crate::model::HarnessKind) -> Option<String> {
+        None
+    }
 }
 
 struct None_;

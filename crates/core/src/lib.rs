@@ -159,6 +159,12 @@ impl App {
                 std::fs::create_dir_all(home.join(d))?;
             }
             let value = |p: &std::path::Path| p.to_string_lossy().into_owned();
+            // CLIs a runner installed itself (`harness::cli_prefix`) come before the machine's.
+            if let Some(prefix) = harness::cli_prefix(paths.app_env) {
+                let bin = value(&prefix.join("bin"));
+                let path = env.get("PATH").map(|p| format!("{bin}:{p}")).unwrap_or(bin);
+                env = env.with(&[("PATH".into(), path)]);
+            }
             env = env.with(&[
                 ("HOME".into(), value(&home)),
                 ("CLAUDE_CONFIG_DIR".into(), value(&home.join(".claude"))),

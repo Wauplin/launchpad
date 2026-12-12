@@ -260,6 +260,10 @@ pub async fn apply(app: &App, mut start: StartSpec) -> Result<StartSpec> {
     if let Some(h) = dirs::home_dir() {
         ro.extend(crate::jail::HOME_TOOLCHAINS.iter().map(|d| h.join(d)).filter(|d| d.exists()));
     }
+    // The CLIs this runner installed itself (`harness::cli_prefix`, first on PATH), with their `lib/node_modules`.
+    if let Some(p) = crate::harness::cli_prefix(app.paths.app_env).filter(|p| p.exists()) {
+        ro.push(p);
+    }
     // Folders on PATH hold programs, never credentials: a PATH folder that holds the home folder, the data folder
     // or a credential folder (`~`, `/home`, `~/.local`) is left out.
     let protected = crate::jail::protected(dirs::home_dir().as_deref(), &app.paths.data_dir);

@@ -557,6 +557,10 @@ impl Sessions {
         let id = start.session_id.clone();
         let instance = self.inner.next_instance.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         sink.instance = instance;
+        // A CLI that follows npm's `latest` (Claude Code, Codex) is updated first, so the session runs the newest.
+        if let Some(text) = crate::ext::extensions().before_harness_start(app, harness).await {
+            sink.emit(EventBody::Notice { text }).await;
+        }
         // A runner replacing an agent CLI holds it for writing: no process starts from a half-installed CLI.
         let cli = crate::harness::CLI_INSTALL.read().await;
         let started = app.harnesses.get(harness).start(app, start, sink.clone()).await;

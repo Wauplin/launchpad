@@ -178,6 +178,20 @@ pub struct CliPackage {
     pub follow_latest: bool,
 }
 
+/// The npm prefix where a runner installs a CLI that follows npm's `latest` when the CLI's own install is not
+/// writable (Home's image on Burst, a system npm): `~/.local/share/launchpad-cli` (`-dev` for a dev runner), or
+/// `LAUNCHPAD_CLI_PREFIX`. Its `bin` comes first on a runner's `PATH`, and the jail mounts it read-only.
+pub fn cli_prefix(app_env: crate::paths::AppEnv) -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("LAUNCHPAD_CLI_PREFIX").filter(|p| !p.is_empty()) {
+        return Some(p.into());
+    }
+    let name = match app_env {
+        crate::paths::AppEnv::Prod => "launchpad-cli",
+        crate::paths::AppEnv::Dev => "launchpad-cli-dev",
+    };
+    Some(dirs::home_dir()?.join(".local/share").join(name))
+}
+
 /// Held for writing while a runner replaces an agent CLI (`launchpad_setup::cli_update`), and for reading while a
 /// harness process starts, so no session starts from a half-installed CLI.
 pub static CLI_INSTALL: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());

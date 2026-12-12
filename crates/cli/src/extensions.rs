@@ -50,6 +50,9 @@ impl launchpad_core::ext::Extensions for Extensions {
     async fn selection_lines(&self, app: &App, selection: &launchpad_core::model::DiffSelection) -> Option<String> {
         launchpad_github::ext::selection_lines(app, selection).await
     }
+    async fn before_harness_start(&self, app: &App, harness: launchpad_core::model::HarnessKind) -> Option<String> {
+        launchpad_setup::cli_update::at_start(app, harness).await
+    }
     async fn today(&self, app: &App) -> Vec<launchpad_core::today::Item> {
         let mut out = launchpad_automation::today::items(app).await;
         out.extend(launchpad_channels::today::items(app).await);
