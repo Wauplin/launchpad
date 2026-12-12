@@ -1,7 +1,9 @@
 //! Agent CLI updates on the runners. Home reads the newest version of each harness's npm package (the
 //! `latest` dist-tag, `CliPackage`) every six hours and on Check now, asks each connected runner which version it
-//! has, and decides with `plan`: a newer version of the same major version (semver; for 0.x, the same minor) is
-//! installed without asking; a new major version waits for the owner's Approve on Today. Home records each
+//! has, and decides with `plan`: a CLI whose package follows `latest` (`CliPackage::follow_latest`: Claude Code and
+//! Codex, whose vendors support only their newest release) installs every newer release without asking, also a new
+//! major version; for the others, a newer version of the same major version (semver; for 0.x, the same minor) is
+//! installed without asking and a new major version waits for the owner's Approve on Today. Home records each
 //! update (`cli_update` in `state.db`, one record per harness and version, with one entry per runner) and claims
 //! a runner's entry before it asks the runner, so an update is never asked twice after a crash or a failure: only
 //! Retry (the owner's click) or a newer version asks again. Settings → Home and runners turns automatic updates
@@ -11,8 +13,9 @@
 //! CLI's own installer, or something else), waits until no agent of the runner is in a turn (like `self_update`),
 //! holds `CLI_INSTALL` so no harness starts meanwhile, runs the update and reads the version again. A CLI in a
 //! folder the runner cannot write, or installed another way (a system package), is not touched: the entry says so,
-//! with the command to run. Burst jobs and Home's Space use the versions pinned in `deploy/hf-home/release.json`
-//! (bumped with `deploy/hf-home/bump_tools.py`), so Burst starts fast and runs what Home's image was built with.
+//! with the command to run. Burst jobs and Home's Space use the versions pinned in the package's `release.json`
+//! (CI pins npm's `latest` Claude Code and Codex when it packages a build; `deploy/hf-home/bump_tools.py` bumps the
+//! others), so Burst starts fast and runs what Home's image was built with.
 //!
 //! Today shows a major version to approve, the newest completed update of each harness (until Mark read) and
 //! updates that did not install (Fix).
@@ -101,14 +104,15 @@ pub struct Plan {
 }
 
 /// The update decision. `latest` is npm's `latest` dist-tag; `versions` (empty when not fetched) lets a runner
-/// behind a new major version still get the newest release of its own major version. Pre-releases are never
-/// installed, and nothing older than `installed` is.
-pub fn plan(installed: &str, latest: &str, versions: &[String]) -> Plan {
+/// behind a new major version still get the newest release of its own major version. `follow_latest`
+/// (`CliPackage::follow_latest`): `latest` installs without asking, also a new major version. Pre-releases are
+/// never installed, and nothing older than `installed` is.
+pub fn plan(installed: &str, latest: &str, versions: &[String], follow_latest: bool) -> Plan {
     let (Some(i), Some(l)) = (Semver::parse(installed), Semver::parse(latest)) else { return Plan::default() };
     if l <= i || !l.pre.is_empty() {
         return Plan::default();
     }
-    if l.line() == i.line() {
+    if follow_latest || l.line() == i.line() {
         return Plan { auto: Some(latest.to_string()), major: None };
     }
     let auto = versions
@@ -380,7 +384,8 @@ pub async fn check(app: &App) -> Result<CliUpdates> {
             };
             for h in latest.iter().filter(|h| h.auto) {
                 let (Some(l), Some(Some(installed))) = (&h.latest, clis.installed.get(&h.harness)) else { continue };
-                let mut p = plan(installed, l, &[]);
+                let follow = package(app, &h.harness).is_some_and(|(_, p)| p.follow_latest);
+                let mut p = plan(installed, l, &[], follow);
                 if p.major.is_some() {
                     if !versions.contains_key(&h.npm) {
                         let list = npm_versions(&h.npm).await.unwrap_or_else(|e| {
@@ -389,7 +394,7 @@ pub async fn check(app: &App) -> Result<CliUpdates> {
                         });
                         versions.insert(h.npm.clone(), list);
                     }
-                    p = plan(installed, l, &versions[&h.npm]);
+                    p = plan(installed, l, &versions[&h.npm], follow);
                 }
                 if let Some(v) = p.auto {
                     add(app, &mut records, &t, &h.harness, &v, installed, State::Queued).await?;
@@ -944,39 +949,51 @@ mod tests {
 
     #[test]
     fn same_major_installs_without_asking() {
-        assert_eq!(plan("2.1.311", "2.1.315", &[]), Plan { auto: Some("2.1.315".into()), major: None });
-        assert_eq!(plan("1.18.35", "1.19.0", &[]), Plan { auto: Some("1.19.0".into()), major: None });
+        assert_eq!(plan("2.1.311", "2.1.315", &[], false), Plan { auto: Some("2.1.315".into()), major: None });
+        assert_eq!(plan("1.18.35", "1.19.0", &[], false), Plan { auto: Some("1.19.0".into()), major: None });
         // Up to date, older or unreadable: nothing.
-        assert_eq!(plan("2.1.315", "2.1.315", &[]), Plan::default());
-        assert_eq!(plan("2.1.316", "2.1.315", &[]), Plan::default());
-        assert_eq!(plan("garbage", "2.1.315", &[]), Plan::default());
-        assert_eq!(plan("2.1.315", "", &[]), Plan::default());
+        assert_eq!(plan("2.1.315", "2.1.315", &[], false), Plan::default());
+        assert_eq!(plan("2.1.316", "2.1.315", &[], false), Plan::default());
+        assert_eq!(plan("garbage", "2.1.315", &[], false), Plan::default());
+        assert_eq!(plan("2.1.315", "", &[], false), Plan::default());
     }
 
     #[test]
     fn a_major_version_waits_for_approval() {
-        assert_eq!(plan("2.1.311", "3.0.0", &[]), Plan { auto: None, major: Some("3.0.0".into()) });
+        assert_eq!(plan("2.1.311", "3.0.0", &[], false), Plan { auto: None, major: Some("3.0.0".into()) });
         // Behind a new major version, the newest release of its own major version still installs.
         let all = s(&["2.1.311", "2.1.320", "2.2.0-beta.1", "2.1.319", "3.0.0", "1.9.9"]);
-        assert_eq!(plan("2.1.311", "3.0.0", &all), Plan { auto: Some("2.1.320".into()), major: Some("3.0.0".into()) });
+        assert_eq!(plan("2.1.311", "3.0.0", &all, false), Plan { auto: Some("2.1.320".into()), major: Some("3.0.0".into()) });
     }
 
     #[test]
     fn zero_minor_bumps_are_major() {
         // Semver: 0.x minors may break (Codex is 0.x; its app-server protocol changes between minors).
-        assert_eq!(plan("0.166.0", "0.166.2", &[]), Plan { auto: Some("0.166.2".into()), major: None });
-        assert_eq!(plan("0.166.0", "0.167.0", &[]), Plan { auto: None, major: Some("0.167.0".into()) });
-        assert_eq!(plan("0.166.0", "0.167.0", &s(&["0.166.1", "0.166.3", "0.167.0"])), Plan { auto: Some("0.166.3".into()), major: Some("0.167.0".into()) });
+        assert_eq!(plan("0.166.0", "0.166.2", &[], false), Plan { auto: Some("0.166.2".into()), major: None });
+        assert_eq!(plan("0.166.0", "0.167.0", &[], false), Plan { auto: None, major: Some("0.167.0".into()) });
+        assert_eq!(plan("0.166.0", "0.167.0", &s(&["0.166.1", "0.166.3", "0.167.0"]), false), Plan { auto: Some("0.166.3".into()), major: Some("0.167.0".into()) });
         // 0.0.x: every release may break.
-        assert_eq!(plan("0.0.3", "0.0.4", &[]), Plan { auto: None, major: Some("0.0.4".into()) });
-        assert_eq!(plan("0.9.1", "1.0.0", &[]), Plan { auto: None, major: Some("1.0.0".into()) });
+        assert_eq!(plan("0.0.3", "0.0.4", &[], false), Plan { auto: None, major: Some("0.0.4".into()) });
+        assert_eq!(plan("0.9.1", "1.0.0", &[], false), Plan { auto: None, major: Some("1.0.0".into()) });
+    }
+
+    #[test]
+    fn follow_latest_installs_every_new_release() {
+        // Claude Code and Codex: a new major version, or a new 0.x minor, installs without asking.
+        assert_eq!(plan("0.171.0", "0.172.0", &[], true), Plan { auto: Some("0.172.0".into()), major: None });
+        assert_eq!(plan("2.1.330", "3.0.0", &s(&["2.1.331", "3.0.0"]), true), Plan { auto: Some("3.0.0".into()), major: None });
+        assert_eq!(plan("0.171.0", "0.171.2", &[], true), Plan { auto: Some("0.171.2".into()), major: None });
+        // Still never a pre-release, an older or the same version.
+        assert_eq!(plan("0.171.0", "0.172.0-alpha.1", &[], true), Plan::default());
+        assert_eq!(plan("0.171.0", "0.170.0", &[], true), Plan::default());
+        assert_eq!(plan("0.171.0", "0.171.0", &[], true), Plan::default());
     }
 
     #[test]
     fn pre_releases_never_install() {
-        assert_eq!(plan("2.1.311", "2.1.312-beta.1", &[]), Plan::default());
+        assert_eq!(plan("2.1.311", "2.1.312-beta.1", &[], false), Plan::default());
         // A pre-release installed by hand gets its release.
-        assert_eq!(plan("2.1.312-beta.1", "2.1.312", &[]), Plan { auto: Some("2.1.312".into()), major: None });
+        assert_eq!(plan("2.1.312-beta.1", "2.1.312", &[], false), Plan { auto: Some("2.1.312".into()), major: None });
     }
 
     #[test]
@@ -989,7 +1006,7 @@ mod tests {
 
     #[test]
     fn finds_how_the_cli_was_installed() {
-        let claude = CliPackage { npm: "@anthropic-ai/claude-code", program: "claude", native: Some(("/.local/share/claude/", &["install", "{version}"])), changelog: "" };
+        let claude = CliPackage { npm: "@anthropic-ai/claude-code", program: "claude", native: Some(("/.local/share/claude/", &["install", "{version}"])), changelog: "", follow_latest: true };
         assert_eq!(detect(Path::new("/home/u/.nvm/versions/node/v24/lib/node_modules/@anthropic-ai/claude-code/cli.js"), &claude, "2.1.3"), Method::Npm { prefix: "/home/u/.nvm/versions/node/v24".into() });
         assert_eq!(detect(Path::new("/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude"), &claude, "2.1.3"), Method::Npm { prefix: "/usr".into() });
         assert_eq!(detect(Path::new("/home/u/.local/share/claude/versions/2.1.0"), &claude, "2.1.3"), Method::Native { args: s(&["install", "2.1.3"]) });

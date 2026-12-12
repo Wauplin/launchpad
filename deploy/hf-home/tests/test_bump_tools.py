@@ -23,6 +23,13 @@ class Plan(unittest.TestCase):
     def test_pre_release(self):
         self.assertEqual(plan("2.1.311", "2.1.312-beta.1"), (None, None))
 
+    def test_follow_latest(self):
+        """Claude Code and Codex: every newer release, also a new major version or 0.x minor."""
+        self.assertEqual(plan("0.171.0", "0.172.0", follow_latest=True), ("0.172.0", None))
+        self.assertEqual(plan("2.1.330", "3.0.0", ["2.1.331", "3.0.0"], follow_latest=True), ("3.0.0", None))
+        self.assertEqual(plan("0.171.0", "0.172.0-alpha.1", follow_latest=True), (None, None))
+        self.assertEqual(plan("0.171.0", "0.171.0", follow_latest=True), (None, None))
+
 
 class Sources(unittest.TestCase):
     """Versions read from PyPI and GitHub answers (Monty, Ruff, slackline)."""

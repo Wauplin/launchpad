@@ -161,6 +161,11 @@ jobs:
           mkdir -p artifacts/extension
           cp launchpad-chrome-extension.zip extension/README.md artifacts/extension/
           printf '%s\n' "$GITHUB_SHA" > artifacts/COMMIT
+          # Home's image and Burst install the tool pins of the package's release.json: the repository's, with npm's
+          # newest Claude Code and Codex (their `latest`, also a new major version), so every package ships them.
+          cp deploy/hf-home/release.json artifacts/release.json
+          python3 deploy/hf-home/bump_tools.py --only claude,codex --release artifacts/release.json
+          jq -e '.tools.claude and .tools.codex' artifacts/release.json
           # pigz: the same gzip format and size as tar -z, on every core (half the time).
           tar --use-compress-program=pigz -cf launchpad-linux-x86_64.tar.gz -C artifacts .
           sha256sum launchpad-linux-x86_64.tar.gz > launchpad-linux-x86_64.tar.gz.sha256

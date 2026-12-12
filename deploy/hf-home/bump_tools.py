@@ -1,11 +1,15 @@
-"""Bumps the agent CLI and oracle tool pins of Home's image and Burst jobs in release.json to the newest release of the
-same major version (semver; for 0.x the same minor), like runners do on their own (launchpad_setup::cli_update): agent
-CLIs from npm, Ruff from PyPI, slackline from its GitHub releases. A new major version is only reported; pass --major
-to pin it. Monty's worker is not bumped here: it speaks the protocol of the monty crates Home is built with, so its pin
-changes only together with theirs (`crates/automation/Cargo.toml`). Run it from the repository root, review the diff, then commit:
-the next release (or main package) builds the image with the new pins.
+"""Bumps the agent CLI and oracle tool pins of Home's image and Burst jobs in release.json, with the rule runners follow
+on their own (launchpad_setup::cli_update): Claude Code and Codex (FOLLOW_LATEST) to npm's `latest`, also a new major
+version; the other tools to the newest release of the same major version (semver; for 0.x the same minor): OpenCode
+from npm, Ruff from PyPI, slackline from its GitHub releases. A new major version of those is only reported; pass
+--major to pin it. Monty's worker is not bumped here: it speaks the protocol of the monty crates Home is built with, so
+its pin changes only together with theirs (`crates/automation/Cargo.toml`). Run it from the repository root, review the
+diff, then commit: the next release (or main package) builds the image with the new pins.
 
-    python3 deploy/hf-home/bump_tools.py [--major] [--dry-run]
+CI runs `--only claude,codex --release <package>/release.json` on a copy of release.json when it packages a release or
+main build, so every new image gets the newest Claude Code and Codex while the package still names exact versions.
+
+    python3 deploy/hf-home/bump_tools.py [--major] [--dry-run] [--only tool,...] [--release <file>]
 """
 import argparse
 import json
@@ -14,6 +18,8 @@ import urllib.request
 from pathlib import Path
 
 PACKAGES = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "opencode": "opencode-ai"}
+# Pinned to npm's `latest` whatever its version (CliPackage::follow_latest): their vendors support only the newest release.
+FOLLOW_LATEST = {"claude", "codex"}
 PYPI = {"ruff": "ruff"}
 GITHUB = {"slackline": "co42/slackline"}
 # The archive install_tools.py downloads per GitHub tool; its digest is pinned in release.json's "checksums", so the
@@ -38,12 +44,13 @@ def key(v):
     return (v[0], v[1], v[2], v[3] == "", v[3])
 
 
-def plan(installed, latest, versions=()):
-    """(auto, major): the newest compatible release, and latest when it is a new major version."""
+def plan(installed, latest, versions=(), follow_latest=False):
+    """(auto, major): the newest compatible release, and latest when it is a new major version. follow_latest: latest
+    is auto, also a new major version."""
     i, l = parse(installed), parse(latest)
     if not i or not l or key(l) <= key(i) or l[3]:
         return None, None
-    if line(l) == line(i):
+    if follow_latest or line(l) == line(i):
         return latest, None
     ok = [(parse(v), v) for v in versions]
     ok = [(p, v) for p, v in ok if p and not p[3] and line(p) == line(i) and key(p) > key(i)]
@@ -96,16 +103,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--major", action="store_true", help="also pin new major versions")
     ap.add_argument("--dry-run", action="store_true", help="print the changes, write nothing")
+    ap.add_argument("--only", help="comma-separated tools to bump (default: all)")
+    ap.add_argument("--release", type=Path, default=RELEASE, help="the release.json to change (default: this folder's)")
     args = ap.parse_args()
-    data = json.loads(RELEASE.read_text())
+    release_file = args.release
+    data = json.loads(release_file.read_text())
     changed = False
-    for tool in [*PACKAGES, *PYPI, *GITHUB]:
+    tools = [*PACKAGES, *PYPI, *GITHUB]
+    if args.only:
+        only = [t.strip() for t in args.only.split(",") if t.strip()]
+        unknown = [t for t in only if t not in tools]
+        if unknown:
+            ap.error(f"unknown tools: {', '.join(unknown)}")
+        tools = [t for t in tools if t in only]
+    for tool in tools:
         pinned = data["tools"][tool]
         latest, versions = releases(tool)
-        auto, major = plan(pinned, latest or "", versions or ())
+        follow = tool in FOLLOW_LATEST
+        auto, major = plan(pinned, latest or "", versions or (), follow)
         if major and versions is None:
             versions = npm(PACKAGES[tool].replace("/", "%2F"), "application/vnd.npm.install-v1+json")["versions"].keys()
-            auto, major = plan(pinned, latest, versions)
+            auto, major = plan(pinned, latest, versions, follow)
         target = major if major and args.major else auto
         if major and not args.major:
             print(f"{tool}: {major} is a new major version (pinned {pinned}); --major pins it")
@@ -123,9 +141,9 @@ def main():
                 checksums[tool] = digest
                 changed = True
     if changed and not args.dry_run:
-        RELEASE.write_text(json.dumps(data, indent=2) + "\n")
+        release_file.write_text(json.dumps(data, indent=2) + "\n")
     if not changed:
-        print("release.json is up to date")
+        print(f"{release_file} is up to date")
 
 
 if __name__ == "__main__":

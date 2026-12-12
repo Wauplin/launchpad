@@ -173,6 +173,9 @@ pub struct CliPackage {
     pub native: Option<(&'static str, &'static [&'static str])>,
     /// Release notes; `{version}` replaced.
     pub changelog: &'static str,
+    /// Every newer `latest` release installs on its own, also a new major version (for 0.x, a new minor), without
+    /// the owner's Approve: the vendor supports only its newest release. False: a new major version waits.
+    pub follow_latest: bool,
 }
 
 /// Held for writing while a runner replaces an agent CLI (`launchpad_setup::cli_update`), and for reading while a

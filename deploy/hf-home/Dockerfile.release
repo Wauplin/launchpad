@@ -4,6 +4,8 @@
 # rebuilds on save). The binary and the deploy files both come from that tag.
 # A main commit uses LAUNCHPAD_RELEASE=main-build and
 # LAUNCHPAD_PACKAGE=launchpad-linux-x86_64-<commit> (published by CI).
+# Tool pins come from the package's release.json (CI pins npm's newest Claude
+# Code and Codex when it packages), else from the commit's.
 ARG LAUNCHPAD_RELEASE=v2026.11.06.1
 ARG LAUNCHPAD_PACKAGE=launchpad-linux-x86_64
 
@@ -19,6 +21,7 @@ RUN set -eu; base="https://github.com/Wauplin/launchpad/releases/download/${LAUN
     install -m 0755 pkg/target/release/launchpad /launchpad; commit="$(cat pkg/COMMIT)"; \
     install -m 0755 pkg/target/release/funes /funes; \
     mkdir /src && curl -fsSL "https://codeload.github.com/Wauplin/launchpad/tar.gz/${commit}" | tar xz -C /src --strip-components=1; \
+    if [ -f pkg/release.json ]; then cp pkg/release.json /src/deploy/hf-home/release.json; fi; \
     /launchpad help >/dev/null
 
 FROM node:24.14.1-bookworm-slim
