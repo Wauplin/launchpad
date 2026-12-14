@@ -8,6 +8,18 @@ export type Local = {
   "hf.refresh"?: string;
   /** The Hugging Face account of the sign-in. */
   "hf.user"?: { name: string; avatar?: string };
+  /** The OAuth scopes of the Hugging Face sign-in. */
+  "hf.scope"?: string[];
+  /** The team bucket and its repositories (team.ts), pinned here: never read from the bucket. */
+  "team"?: import("../shared/messages").TeamInfo;
+  /** Team records not uploaded yet, with their exact bytes (Retry sends the same bytes). */
+  "team.outbox"?: { path: string; text: string; type: string; repo: string; number: number; error: string; at: number }[];
+  /** Content hashes of the team records this browser read, per path (a change or a disappearance is a warning). */
+  "team.known"?: Record<string, string>;
+  /** IDs this person marked seen whose acknowledgment is not in the bucket yet. */
+  "team.seen"?: string[];
+  /** The GitHub login github.com last showed signed in. */
+  "github.login"?: string;
   /** The owner's OAuth client ID, set in the panel's Settings. */
   "hf.client_id"?: string;
   /** Where the extension is connected, and its device secret (`X-Launchpad-Device`). */

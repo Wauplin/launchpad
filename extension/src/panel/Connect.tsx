@@ -1,5 +1,6 @@
-// Connection screens: Welcome (Sign in with Hugging Face, or an address), Find your Home (the Spaces discovery found),
-// the address with a pairing code, and Home that disconnected this browser.
+// Connection screens: Welcome (Sign in with Hugging Face, or an address), Start (after the sign-in: find your Home, or
+// connect a team bucket; two separate sources), Find your Home (the Spaces discovery found), the address with a pairing
+// code, and Home that disconnected this browser.
 
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionState, FoundHome } from "../shared/messages";
@@ -34,6 +35,28 @@ export function Welcome({ state, open }: { state: ConnectionState; open: (s: Scr
     <Problem text={error ?? state.error} />
     <p className="x-small x-faint" style={{ marginTop: 6 }}>Home on another computer? <button className="x-inline" onClick={() => open("address")}>Use an address</button></p>
   </div></div>;
+}
+
+/** Signed in with Hugging Face, nothing connected yet: Home and team notes are separate steps, each optional. */
+export function Start({ state, open }: { state: ConnectionState; open: (s: Screen) => void }) {
+  return <div className="x-app">
+    <header className="x-top"><img className="x-logo" src={logo()} alt="" /><span className="x-title">Launchpad</span></header>
+    <div className="x-body">
+      {state.user && <p className="x-small x-muted" style={{ margin: "0 2px" }}>Signed in to Hugging Face as <b>{state.user.name}</b></p>}
+      <div className="x-setrow" style={{ display: "grid", gap: 6 }}>
+        <b style={{ fontWeight: 500 }}>Your Launchpad Home</b>
+        <small className="x-muted">Your agents on GitHub, Today and the chat: connect the Home in your account or your organizations.</small>
+        <div className="x-btns"><button className="x-btn x-pri x-sm" onClick={() => open("find")}>Find my Home</button><button className="x-btn x-sm x-link" onClick={() => open("address")}>Use an address</button></div>
+      </div>
+      <div className="x-setrow" style={{ display: "grid", gap: 6 }}>
+        <b style={{ fontWeight: 500 }}>Team notes</b>
+        <small className="x-muted">Shared notes about issues and pull requests, kept in your team's private Hugging Face bucket and shown in GitHub's timeline. No Home needed.</small>
+        <div className="x-btns"><button className="x-btn x-sm" onClick={() => open("team-setup")}>Connect a team bucket</button></div>
+      </div>
+      <Problem text={state.error} />
+      <div className="x-btns"><button className="x-btn x-sm x-link" onClick={() => void request("disconnect")}>Sign out</button></div>
+    </div>
+  </div>;
 }
 
 function stageText(h: FoundHome) {

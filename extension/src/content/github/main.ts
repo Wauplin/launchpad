@@ -1,10 +1,13 @@
 // The GitHub layer's loop (notifications.ts has its own, from row states only): at each navigation, the page kind from the URL, the widgets rendered at once from the last
 // context of the same repository (so the badge shows within GitHub's render), then Home's context for this page
 // through the worker (cached there 30 s), then the widgets again. Bus changes arrive as the worker's `ext.context`
-// topic. Widgets are idempotent: renders only change what changed.
+// topic. Widgets are idempotent: renders only change what changed. Two independent sources feed it: Home (context,
+// lists, notifications, agents) and the team bucket (`team.item`, `ext.team`; teamTimeline.ts). The layer runs when
+// either is connected; each keeps its own errors and freshness, and losing one never clears the other's widgets.
 
 import type { ExtContext } from "@/gen/ExtContext";
-import { CONTEXT_TOPIC, request, subscribe, type Phase, type TabCommand } from "../../shared/messages";
+import { CONTEXT_TOPIC, request, subscribe, TEAM_TOPIC, type Phase, type TabCommand } from "../../shared/messages";
+import { clearTeam, loadTeam, pageLogin, setTeam, teamOn } from "./teamTimeline";
 import { beginPage } from "./anchors";
 import { closeAgentView } from "./agentView";
 import { renderComments, watch } from "./comments";
@@ -22,6 +25,8 @@ import { clearTimeline, renderTimeline, showNote } from "./timeline";
 import { closeOverlays, unmount, unmountAll } from "./widgets";
 
 let page: Page = pageOf(location.href);
+/** The team bucket, status and repositories last seen: a change reads the page's team notes again. */
+let lastTeam: string | null = null;
 let context: ExtContext | null = null;
 /** The last context of each repository (lowercase `owner/name`): what the next page of it shows until Home answers. */
 const byRepo = new Map<string, ExtContext>();
@@ -78,8 +83,8 @@ async function load(fresh = false) {
     byRepo.set(page.repo.toLowerCase(), data);
     render();
   } catch {
-    // Not connected, or Home did not answer: nothing on the page (the side panel says why).
-    if (mine === generation && !context) unmountAll();
+    // Not connected, or Home did not answer: nothing of Home on the page (the side panel says why); team notes stay.
+    if (mine === generation && !context) { unmountAll(); render(); }
   } finally {
     if (mine === generation) loading = false;
   }
@@ -97,6 +102,11 @@ function navigated() {
   if (!page.repo) { generation++; unmountAll(); return; }
   render();
   observePage(render);
+  if (isItem(page)) loadTeam(page);
+  const login = pageLogin();
+  if (login) void request("github.login", { login }).catch(() => undefined);
+  // Before the first state (a fresh tab) Home's context loads anyway; without Home, only team notes.
+  if (phase !== null && !connected()) return;
   void load();
   // `load` took its generation synchronously: the peek counts only until another navigation or load starts.
   const mine = generation;
@@ -139,18 +149,32 @@ export function start() {
   document.addEventListener("toggle", filesRender, true);
   // Live cards count their minutes.
   setInterval(() => { if (isItem(page) && document.visibilityState === "visible") render(); }, 30_000);
+  // Team notes while the page is visible: the worker reads the bucket again once its 60 s are over.
+  setInterval(() => { if (isItem(page) && teamOn() && document.visibilityState === "visible") loadTeam(page); }, 60_000);
+  document.addEventListener("visibilitychange", () => { if (isItem(page) && teamOn() && document.visibilityState === "visible") loadTeam(page); });
   watchNavigation((sameUrl) => {
     if (sameUrl) { render(); observePage(render); } else navigated();
   });
-  subscribe([CONTEXT_TOPIC], {
+  subscribe([CONTEXT_TOPIC, TEAM_TOPIC], {
     state: (s) => {
       const was = phase;
       phase = s.phase;
       prefill = s.prefill === true;
+      const hadTeam = teamOn();
+      const teamWas = JSON.stringify(s.team && [s.team.bucket, s.team.status, s.team.repos]);
+      setTeam(s.team, render);
+      if (s.team && (!hadTeam || teamWas !== lastTeam) && isItem(page)) loadTeam(page);
+      lastTeam = teamWas;
+      if (!s.team && hadTeam) { clearTeam(); render(); }
       if (s.phase === "online" && was !== "online") { listsStale(); notificationsStale(); if (page.kind === "notifications") render(); else void load(); }
-      if (!s.home || s.phase === "revoked" || s.phase === "signed-out") { context = null; byRepo.clear(); clearLists(); clearNotifications(); closeAgentView(); unmountAll(); }
+      if (!s.home || s.phase === "revoked" || s.phase === "signed-out") { context = null; byRepo.clear(); clearLists(); clearNotifications(); closeAgentView(); unmountAll(); render(); }
     },
     event: (e) => {
+      if (e.topic === TEAM_TOPIC) {
+        const items = (e.payload as { items?: string[] } | null)?.items ?? [];
+        if (isItem(page) && (items.includes("*") || items.includes(`${page.repo.toLowerCase()}#${page.number}`))) loadTeam(page);
+        return;
+      }
       const urls = (e.payload as { urls?: string[] | "*" } | null)?.urls;
       // Rows are not cached by the worker: any change of Home's records asks again.
       listsStale();

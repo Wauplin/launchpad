@@ -1,12 +1,20 @@
-// Sign in with Hugging Face (OAuth authorization code with PKCE, public client) and discovery of the Launchpad Space.
-// The access token goes to chrome.storage.session and is refreshed before it expires; the refresh token stays in
-// chrome.storage.local. Only the worker reads them.
+// Sign in with Hugging Face (OAuth authorization code with PKCE, public client), apart from what uses it: discovery of
+// the Launchpad Space (home.ts) and the team bucket (team.ts). Home asks for `read-repos`; connecting a team bucket asks
+// for read and write together (`write-repos`, plus `manage-repos` to create the bucket): Hugging Face has no scope for
+// one bucket, so the write grant reaches every repository the account may write to. The scopes granted so far are kept,
+// so a later sign-in never narrows them. The access token goes to chrome.storage.session and is refreshed before it
+// expires; the refresh token stays in chrome.storage.local. Only the worker reads them, never page code.
 
 import type { FoundHome } from "../shared/messages";
 import { local, removeLocal, removeSession, session, setLocal, setSession } from "./store";
 
-const HUB = "https://huggingface.co";
-const SCOPES = "openid profile read-repos";
+export const HUB = "https://huggingface.co";
+/** Home discovery and pairing. */
+export const HOME_SCOPES = ["openid", "profile", "read-repos"];
+/** A team bucket: read and write, requested together. */
+export const TEAM_SCOPES = ["openid", "profile", "read-repos", "write-repos"];
+/** Creating the team bucket. */
+export const CREATE_SCOPES = [...TEAM_SCOPES, "manage-repos"];
 /** Refresh this long before the access token expires. */
 const MARGIN_MS = 5 * 60_000;
 export const REFRESH_ALARM = "hf-refresh";
@@ -21,7 +29,7 @@ export async function clientId(): Promise<{ value: string; source: "build" | "se
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const random = (n: number) => base64url(crypto.getRandomValues(new Uint8Array(n)));
 
-type TokenAnswer = { access_token: string; expires_in?: number; refresh_token?: string };
+type TokenAnswer = { access_token: string; expires_in?: number; refresh_token?: string; scope?: string };
 
 async function token(form: Record<string, string>): Promise<TokenAnswer> {
   const response = await fetch(`${HUB}/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form) });
@@ -34,18 +42,26 @@ async function keep(answer: TokenAnswer) {
   const expires_at = Date.now() + (answer.expires_in ?? 3600) * 1000;
   await setSession({ "hf.access": { token: answer.access_token, expires_at } });
   if (answer.refresh_token) await setLocal({ "hf.refresh": answer.refresh_token });
+  if (answer.scope) await setLocal({ "hf.scope": answer.scope.split(/[\s,]+/).filter(Boolean) });
   await chrome.alarms.create(REFRESH_ALARM, { when: Math.max(Date.now() + 30_000, expires_at - MARGIN_MS) });
 }
 
-/** The authorization flow in a Chrome sign-in window; `interactive: false` renews silently when Hugging Face allows. */
-async function authorize(interactive: boolean): Promise<void> {
+/** The scopes of the current sign-in (as Hugging Face granted them, else as asked). */
+export async function grantedScopes(): Promise<string[]> {
+  return (await local("hf.scope")) ?? [];
+}
+
+/** The authorization flow in a Chrome sign-in window; `interactive: false` renews silently when Hugging Face allows.
+ * Asks for `scopes` plus those granted before. */
+async function authorize(interactive: boolean, scopes: string[] = HOME_SCOPES): Promise<void> {
   const id = await clientId();
   if (!id) throw new Error("Sign in with Hugging Face is not configured yet");
   const verifier = random(48);
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
   const state = random(16);
   const redirect = chrome.identity.getRedirectURL();
-  const url = `${HUB}/oauth/authorize?${new URLSearchParams({ client_id: id.value, redirect_uri: redirect, response_type: "code", scope: SCOPES, state, code_challenge: challenge, code_challenge_method: "S256" })}`;
+  const scope = [...new Set([...(await grantedScopes()), ...scopes])].join(" ");
+  const url = `${HUB}/oauth/authorize?${new URLSearchParams({ client_id: id.value, redirect_uri: redirect, response_type: "code", scope, state, code_challenge: challenge, code_challenge_method: "S256" })}`;
   const back = await chrome.identity.launchWebAuthFlow({ url, interactive });
   if (!back) throw new Error("The sign-in window closed");
   const params = new URL(back).searchParams;
@@ -53,18 +69,22 @@ async function authorize(interactive: boolean): Promise<void> {
   if (params.get("state") !== state) throw new Error("The sign-in answer did not match this request");
   const code = params.get("code");
   if (!code) throw new Error("Hugging Face returned no authorization code");
-  await keep(await token({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: id.value, code_verifier: verifier }));
+  const answer = await token({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: id.value, code_verifier: verifier });
+  // Hugging Face's answer names the scopes granted; without it, the ones asked for.
+  await keep({ ...answer, scope: answer.scope ?? scope });
 }
 
-export async function signIn() {
-  await authorize(true);
+/** Sign in with Hugging Face: only the sign-in. Finding a Home and connecting a team bucket are separate steps. */
+export async function signIn(scopes: string[] = HOME_SCOPES) {
+  await authorize(true, scopes);
   const me = await whoami();
   await setLocal({ "hf.user": { name: me.name, avatar: me.avatarUrl } });
+  return me;
 }
 
 export async function signOut() {
   await removeSession("hf.access");
-  await removeLocal("hf.refresh", "hf.user");
+  await removeLocal("hf.refresh", "hf.user", "hf.scope");
   await chrome.alarms.clear(REFRESH_ALARM);
 }
 
@@ -79,7 +99,7 @@ export function refresh(): Promise<void> {
       if (!id || !stored) throw new Error("no refresh token");
       await keep(await token({ grant_type: "refresh_token", refresh_token: stored, client_id: id.value }));
     } catch {
-      await authorize(false);
+      await authorize(false, await grantedScopes());
     }
   })().finally(() => { refreshing = null; });
   return refreshing;
@@ -103,7 +123,7 @@ async function hub<T>(path: string): Promise<T> {
 }
 
 type Whoami = { name: string; avatarUrl?: string; orgs?: { name: string }[] };
-const whoami = () => hub<Whoami>("/api/whoami-v2");
+export const whoami = () => hub<Whoami>("/api/whoami-v2");
 
 type SpaceInfo = { id: string; host?: string; subdomain?: string; runtime?: { stage?: string }; cardData?: { title?: string; tags?: string[] }; tags?: string[] };
 const TAG = "launchpad-home";

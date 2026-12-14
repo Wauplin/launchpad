@@ -7,7 +7,9 @@
 // request reviewers, ready for review, draft, update branch; the owner unticks some, and the button names what the
 // click does: Comment and close, Approve and merge…; an action-only suggestion has no text), Edit (`suggestion.edit`: a comment's text, a review's summary and each line comment, raw Markdown), Insert into comment box (insert.ts)
 // and Discard. Home sends only the newest waiting suggestion of the item: a newer one supersedes the older ones (a note
-// whose suggestion was superseded says so). Above GitHub's comment form, the owner's box adds a private note and tells the agents about it.
+// whose suggestion was superseded says so). The team bucket's notes and suggestions (teamTimeline.ts) are placed among
+// them the same way, each entry tagged by its source; above GitHub's comment form, the note box writes to the team
+// bucket (or asks to connect one).
 // Without timeline items, the entries go above the comment form, else under the description: nothing is lost.
 // Notes link to other notes with their link (`#lp-note-<id>`, refs.ts): a link to a note of this item scrolls to it and
 // marks it (also when the page opens with that fragment), a link to another item's note opens that page; each note
@@ -19,7 +21,7 @@ import type { ExtSuggestion } from "@/gen/ExtSuggestion";
 import { editRequest, edited, lineKeys, lineText, startEdit, submitSuggestion, type EditDraft } from "./suggestionAction";
 import type { ItemAction } from "@/gen/ItemAction";
 import { describeAction, postButton, ranked } from "@/lib/suggestionActions";
-import { request, sentSummary } from "../../shared/messages";
+import { request, type HomeEntry, type TeamEntry, type TimelineEntry } from "../../shared/messages";
 import { openAgentView } from "./agentView";
 import { findAnchor, findAnchors, timeOf } from "./anchors";
 import { insertSuggestion, NeedsChoice } from "./insert";
@@ -30,13 +32,13 @@ import { pushDialog, pushedNow, pushing } from "./pushDialog";
 import { blockedReason, cardsByNote, fromCard } from "../../shared/readyPush";
 import type { ExtReadyPush } from "@/gen/ExtReadyPush";
 import { noteIdsIn, type NoteRef } from "./refs";
-import { button, h, logo, more, mount, popover, unmount } from "./widgets";
+import { button, h, logo, more, mount, popover } from "./widgets";
+import { clearTeam as clearTeamBox, renderNoteBox, replyTo, teamEntries, teamEntry, teamFingerprint } from "./teamTimeline";
 
-/** One entry: a note, or a suggested comment without a note. */
-type Entry = { key: string; at: number; note: ExtNote | null; suggestion: ExtSuggestion | null };
+/** One Home entry: a note, or a suggested comment without a note. */
+type Entry = HomeEntry;
 
 const PREFIX = "tl-";
-const BOX = "note-box";
 /** Entries unfolded in this tab. */
 const unfolded = new Set<string>();
 /** Suggestions being edited: their text so far (a review's summary and line comments), and those being saved. */
@@ -47,9 +49,6 @@ const errors = new Map<string, string>();
 const pending = new Set<string>();
 /** The actions the owner unticked or ticked, per suggestion (kinds); unset: the agent's own. */
 const ticks = new Map<string, Set<string>>();
-/** The owner's note being typed, per page, and the last answer of Add private note. */
-const drafts = new Map<string, string>();
-let sent: { url: string; text: string; error: boolean } | null = null;
 /** The entry of each note on this page, the item shown, the note marked as the target and the fragment already shown. */
 const noteEls = new Map<string, HTMLElement>();
 let shownItem: { repo: string; number: number } | null = null;
@@ -75,10 +74,10 @@ function field(label: string, value: string, placeholder?: string) {
 /** Pure: the entries in time order (notes, then the waiting suggested comments of this item no note carries). */
 function entriesOf(ctx: ExtContext, number: number): Entry[] {
   const carried = new Set(ctx.notes.map((n) => n.suggestion?.id).filter((x): x is string => !!x));
-  const out: Entry[] = ctx.notes.map((n) => ({ key: n.id, at: n.created_at, note: n, suggestion: n.suggestion ? ctx.suggestions.find((s) => s.id === n.suggestion!.id) ?? null : null }));
+  const out: Entry[] = ctx.notes.map((n) => ({ source: "home", key: n.id, at: n.created_at, note: n, suggestion: n.suggestion ? ctx.suggestions.find((s) => s.id === n.suggestion!.id) ?? null : null }));
   for (const s of ctx.suggestions) {
     if (s.number !== number || carried.has(s.id) || !WAITING.includes(s.status)) continue;
-    out.push({ key: s.id, at: s.created_at, note: null, suggestion: s });
+    out.push({ source: "home", key: s.id, at: s.created_at, note: null, suggestion: s });
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -161,20 +160,23 @@ function stopReading() {
   reading = null;
 }
 
+const keyOfEntry = (e: TimelineEntry) => (e.source === "home" ? e.key : e.id);
+
 export function renderTimeline(page: ItemPage, ctx: ExtContext | null, refresh: () => void) {
   const ws = ctx ? ctx.folder?.workspace_id ?? ctx.workspace?.id ?? null : null;
   if (ctx) readSoon(page, ctx, ws); else stopReading();
   const form = findAnchor("comment-form", { repo: page.repo, number: page.number });
-  const box = ctx && ws && form ? renderBox(page, ctx, ws, form.el, refresh) : (unmount(BOX), null);
-  const entries = ctx ? entriesOf(ctx, page.number) : [];
+  const box = form ? renderNoteBox(page, ctx, ws, form.el) : null;
+  const team: TeamEntry[] = teamEntries(page);
+  const entries: TimelineEntry[] = [...(ctx ? entriesOf(ctx, page.number) : []), ...team].sort((a, b) => a.at - b.at);
   const ids = new Set<string>();
   if (!sameItem(shownItem, page)) { noteEls.clear(); target = null; }
   shownItem = { repo: page.repo, number: page.number };
   const refs = ctx ? referencesOf(ctx, page) : new Map<string, ExtNote[]>();
-  if (ctx && entries.length) {
+  if (entries.length) {
     const found = findAnchors("timeline-items", { repo: page.repo, number: page.number });
     const items = found?.els ?? [];
-    const groups: { anchor: Element; place: InsertPosition; entries: Entry[] }[] = [];
+    const groups: { anchor: Element; place: InsertPosition; entries: TimelineEntry[] }[] = [];
     if (items.length) {
       for (const g of placeEntries(items.map(timeOf), entries.map((e) => e.at))) {
         const list = g.entries.map((i) => entries[i]!);
@@ -187,12 +189,19 @@ export function renderTimeline(page: ItemPage, ctx: ExtContext | null, refresh: 
       if (d) groups.push({ anchor: d.el, place: d.place, entries });
     }
     for (const g of groups) {
-      const id = `${PREFIX}${g.entries[0]!.key}`;
+      const id = `${PREFIX}${keyOfEntry(g.entries[0]!)}`;
       ids.add(id);
-      const key = JSON.stringify([page.url, g.entries.map((e) => [e.key, e.note?.body.length, fresh.has(e.key), e.note?.suggestion?.status, e.suggestion?.status, e.suggestion?.body, e.suggestion?.lines, e.suggestion?.event, e.suggestion?.head, e.suggestion?.merge, e.suggestion?.run_ci, e.suggestion?.close, e.suggestion?.actions, [...(ticks.get(e.suggestion?.id ?? "") ?? [])], pending.has(e.suggestion?.id ?? ""), Object.entries(editing.get(e.suggestion?.id ?? "")?.lines ?? {}).filter(([, v]) => v === null).map(([k]) => k), editing.has(e.suggestion?.id ?? ""), saving.has(e.suggestion?.id ?? ""), errors.get(e.key), unfolded.has(e.key), refs.get(e.key)?.map((r) => r.id)]), ctx.notes.map((n) => n.id), ctx.ready_pushes.map((r) => [r.id, r.state, r.head, r.session_id, pushing(fromCard(r)), pushedNow(fromCard(r))])]);
+      const key = JSON.stringify([page.url, g.entries.map((e) => e.source === "team" ? teamFingerprint(e) : [e.key, e.note?.body.length, fresh.has(e.key), e.note?.suggestion?.status, e.suggestion?.status, e.suggestion?.body, e.suggestion?.lines, e.suggestion?.event, e.suggestion?.head, e.suggestion?.merge, e.suggestion?.run_ci, e.suggestion?.close, e.suggestion?.actions, [...(ticks.get(e.suggestion?.id ?? "") ?? [])], pending.has(e.suggestion?.id ?? ""), Object.entries(editing.get(e.suggestion?.id ?? "")?.lines ?? {}).filter(([, v]) => v === null).map(([k]) => k), editing.has(e.suggestion?.id ?? ""), saving.has(e.suggestion?.id ?? ""), errors.get(e.key), unfolded.has(e.key), refs.get(e.key)?.map((r) => r.id)]), ctx?.notes.map((n) => n.id), team.map((t) => t.id), ctx?.ready_pushes.map((r) => [r.id, r.state, r.head, r.session_id, pushing(fromCard(r)), pushedNow(fromCard(r))])]);
       const w = mount(id, key, g.anchor, g.place, "card");
       if (!w.fresh) continue;
-      for (const e of g.entries) w.root.append(entry(w.root, page, ctx, ws, e, refs.get(e.key) ?? [], refresh));
+      for (const e of g.entries) {
+        if (e.source === "team") {
+          const el = teamEntry(w.root, page, e, (to, label) => noteButton(label, page, to, "lp-tag"), (to) => replyTo(page, to));
+          if (e.id === target) el.classList.add("lp-target");
+          noteEls.set(e.id, el);
+          w.root.append(el);
+        } else if (ctx) w.root.append(entry(w.root, page, ctx, ws, e, refs.get(e.key) ?? [], refresh));
+      }
     }
   }
   for (const el of document.querySelectorAll<HTMLElement>(`[data-launchpad^="${PREFIX}"]`)) if (!ids.has(el.dataset.launchpad ?? "")) el.remove();
@@ -207,7 +216,7 @@ export function renderTimeline(page: ItemPage, ctx: ExtContext | null, refresh: 
 export function clearTimeline() {
   stopReading();
   fresh.clear();
-  unmount(BOX);
+  clearTeamBox();
   noteEls.clear();
   shownItem = null;
   for (const el of document.querySelectorAll<HTMLElement>(`[data-launchpad^="${PREFIX}"]`)) el.remove();
@@ -472,39 +481,6 @@ function editForm(e: Entry, s: ExtSuggestion, d: EditDraft, refresh: () => void)
   cancel.disabled = busy;
   form.append(h("div", { class: "lp-actions" }, save, cancel, h("span", { class: "lp-muted lp-grow", text: review ? "Line comments keep their place in the diff." : "" })));
   return form;
-}
-
-/** The owner's private note box, right above GitHub's comment form. Returns its host. */
-function renderBox(page: ItemPage, ctx: ExtContext, ws: string, form: Element, refresh: () => void): HTMLElement {
-  const last = sent?.url === page.url ? sent : null;
-  const w = mount(BOX, JSON.stringify([page.url, ws, last]), form, "beforebegin", "card");
-  if (!w.fresh) return w.host;
-  const area = field("Private note to your agents", drafts.get(page.url) ?? "", "A question or a thought about this item for your agents. Only Launchpad keeps it; nothing goes to GitHub.");
-  area.addEventListener("input", () => drafts.set(page.url, area.value));
-  const add = h("button", { class: "lp-btn lp-primary lp-small", text: "Add private note", attrs: { type: "button", title: "Ctrl+Enter in the box adds it too" } });
-  const write = (ev: Event) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    // Only the owner's own click or key adds a note (never an event the page synthesized).
-    if (!ev.isTrusted || add.disabled || !area.value.trim()) return;
-    add.disabled = true;
-    add.textContent = "Adding…";
-    request("note.write", { repo: page.repo, number: page.number, body: area.value, workspace: ws })
-      .then((r) => {
-        drafts.delete(page.url);
-        sent = { url: page.url, ...sentSummary(r, "Saved. No agent of this workspace wrote about this item and it has no default bot.") };
-        refresh();
-      })
-      .catch((x) => { sent = { url: page.url, text: fail(x), error: true }; refresh(); });
-  };
-  add.addEventListener("click", write);
-  area.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) write(ev); });
-  const others = ctx.notes.some((n) => !n.by_owner) || ctx.suggestions.some((s) => s.number === page.number);
-  w.root.append(h("div", { class: "lp-card lp-notebox" },
-    h("div", { class: "lp-row" }, logo(), h("span", { class: "lp-title", text: "Private note to your agents" }), h("span", { class: "lp-muted lp-grow", text: others ? "· the agents that wrote about this item answer if useful" : `· ${ctx.defaults.bot ? `${ctx.defaults.bot.name} answers if useful` : "stored in Launchpad only"}` })),
-    area,
-    h("div", { class: "lp-actions" }, add, last ? h("span", { class: last.error ? "lp-error lp-grow" : "lp-muted lp-grow", text: last.text, attrs: { role: "status", style: "margin-top: 0" } }) : null)));
-  return w.host;
 }
 
 function confirmDelete(root: ShadowRoot, anchor: HTMLElement, n: ExtNote, refresh: () => void) {

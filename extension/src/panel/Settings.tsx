@@ -6,8 +6,10 @@ import type { AnchorHealth, ConnectionState } from "../shared/messages";
 import { request } from "../shared/messages";
 import { Icon } from "../icons";
 import { TEXT_SIZES, applyTextSize, textSize } from "../textSize";
+import type { Screen } from "./main";
+import { TeamSettings } from "./Team";
 
-export function Settings({ state, back }: { state: ConnectionState; back: () => void }) {
+export function Settings({ state, back, open }: { state: ConnectionState; back: () => void; open: (s: Screen) => void }) {
   const [size, setSize] = useState(textSize);
   const [clientId, setClientId] = useState(state.client_id?.source === "settings" ? state.client_id.value : "");
   const [saved, setSaved] = useState<string | null>(null);
@@ -37,6 +39,8 @@ export function Settings({ state, back }: { state: ConnectionState; back: () => 
         : <div className="x-setrow"><Icon name="plug" /><span className="x-d"><b style={{ fontWeight: 500 }}>Not connected</b></span></div>}
       {state.user && <div className="x-setrow"><span style={{ width: 18, textAlign: "center" }} aria-hidden="true">🤗</span><span className="x-d"><b style={{ fontWeight: 500 }}>Signed in to Hugging Face</b><small>{state.user.name}</small></span></div>}
 
+      <TeamSettings state={state} setup={() => open("team-setup")} />
+
       <div className="x-sect" style={{ marginLeft: 4, marginTop: 16 }}>Sign in with Hugging Face</div>
       <div className="x-setrow" style={{ display: "grid", gap: 6 }}>
         <label className="x-small x-faint">OAuth client ID<input className="x-field" style={{ marginTop: 4 }} value={clientId} placeholder={built || "Client ID of the “Launchpad for Chrome” app"} onChange={(e) => { setClientId(e.target.value); setSaved(null); }} spellCheck={false} autoComplete="off" /></label>
@@ -55,10 +59,10 @@ export function Settings({ state, back }: { state: ConnectionState; back: () => 
       <div className="x-sect" style={{ marginLeft: 4, marginTop: 16 }}>Text size</div>
       <div className="x-sizes" role="radiogroup" aria-label="Text size">{TEXT_SIZES.map((v) => <button key={v} role="radio" aria-checked={v === size} className={`x-btn x-sm ${v === size ? "x-pri" : ""}`} onClick={() => { applyTextSize(v); setSize(v); }}>{v}%</button>)}</div>
 
-      {(home || state.user) && <>
+      {(home || (state.user && !state.team)) && <>
         <div className="x-sect" style={{ marginLeft: 4, marginTop: 16 }}>Disconnect</div>
         <div className="x-setrow" style={{ display: "grid", gap: 8 }}>
-          <small className="x-muted">Removes this browser from Home's devices and signs out of Hugging Face in this extension.</small>
+          <small className="x-muted">{state.team ? "Removes this browser from Home's devices. The team bucket stays connected (disconnect it above)." : "Removes this browser from Home's devices and signs out of Hugging Face in this extension."}</small>
           {confirm
             ? <div className="x-btns"><button className="x-btn x-sm x-danger" disabled={busy} onClick={() => void disconnect()}>{busy ? "Disconnecting…" : "Disconnect this browser"}</button><button className="x-btn x-sm" onClick={() => setConfirm(false)}>Cancel</button></div>
             : <div className="x-btns"><button className="x-btn x-sm" onClick={() => setConfirm(true)}>Disconnect</button></div>}

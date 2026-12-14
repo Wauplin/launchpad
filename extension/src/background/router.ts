@@ -10,6 +10,7 @@ import { startEvents, stopEvents } from "./events";
 import { clientId, discover, signIn } from "./hf";
 import { connectSpace, current, disconnect, pollPairing, setWorkspace, signedIn, startPairing, update } from "./home";
 import { removeLocal, setLocal } from "./store";
+import { acknowledge, connect as teamConnect, disconnect as teamDisconnect, discard as teamDiscard, homeTeam, item as teamItem, publish as teamPublish, reconnect as teamReconnect, recentNotes, result as teamResult, retry as teamRetry, sawLogin, setHomeTeam, setRepos } from "./team";
 
 /** A path of Home's web app to open in a tab: absolute, no scheme or host, no dot segments. */
 function appPath(path: unknown): string {
@@ -79,6 +80,20 @@ const handlers: { [K in Kind]: Handler<K> } = {
   "localpr.detail": (args) => localPr(args),
   "localpr.publish": (args) => publish(args),
   "quote.take": async () => takeQuote(),
+  "team.connect": (args) => teamConnect(args),
+  "team.reconnect": () => teamReconnect(),
+  "team.disconnect": () => teamDisconnect(),
+  "team.repos": ({ repos }) => setRepos(Array.isArray(repos) ? repos.map(String) : []),
+  "team.home.get": ({ workspace }) => homeTeam(String(workspace)),
+  "team.home.set": ({ workspace }) => setHomeTeam(String(workspace)),
+  "team.recent": ({ fresh } = {}) => recentNotes(!!fresh),
+  "team.item": ({ url, fresh }) => teamItem(String(url), !!fresh),
+  "team.publish": (args, sender) => teamPublish(args, sender),
+  "team.ack": (args, sender) => acknowledge(args, sender),
+  "team.result": (args, sender) => teamResult(args, sender),
+  "team.retry": ({ path }) => teamRetry(String(path)),
+  "team.discard": ({ path }) => teamDiscard(String(path)),
+  "github.login": ({ login }) => sawLogin(String(login)),
 };
 
 /** The extension's own pages (the side panel, also when opened in a tab); a content script's URL is its page's. */

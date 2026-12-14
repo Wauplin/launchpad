@@ -5,6 +5,8 @@
 import type { BotThread } from "@/gen/BotThread";
 import type { DiffSelection } from "@/gen/DiffSelection";
 import type { ExtContext } from "@/gen/ExtContext";
+import type { ExtNote } from "@/gen/ExtNote";
+import type { ExtSuggestion } from "@/gen/ExtSuggestion";
 import type { ItemAction } from "@/gen/ItemAction";
 import type { ExtReviewChoice } from "@/gen/ExtReviewChoice";
 import type { ExtRows } from "@/gen/ExtRows";
@@ -65,7 +67,92 @@ export type ConnectionState = {
    * default: suggested comments show in the item's timeline with Post this comment). Posting stays GitHub's own button. */
   prefill: boolean;
   error: string | null;
+  /** The team bucket of this browser, independent of Home: its own authorization, errors and freshness. */
+  team: TeamState | null;
+  /** The GitHub login github.com last showed signed in (`<meta name="user-login">`), to prefill the team setup. */
+  github_login: string | null;
 };
+
+/** The team bucket this browser writes notes to, pinned in local settings with its repositories: never read from the
+ * bucket itself. One bucket; every note and reply there is visible to everyone who can read it. */
+export type TeamInfo = {
+  /** `namespace/name` of the private Hugging Face bucket. */
+  bucket: string;
+  /** Lowercase `owner/repo` of github.com: the only items whose team notes the extension reads, shows and writes. */
+  repos: string[];
+  /** The Hugging Face account of the sign-in that connected it (`by.hf` of this browser's records). */
+  hf: string;
+  /** The GitHub login checked at setup (`by.github`): writes refuse a github.com page signed in as someone else. */
+  github: string;
+  connected_at: number;
+};
+export type TeamState = TeamInfo & {
+  /** ok: read and write checked for this bucket; reconnect: a permission is missing or was revoked (see `missing`). */
+  status: "ok" | "checking" | "reconnect";
+  missing: ("read" | "write")[];
+  error: string | null;
+  checked_at: number | null;
+  /** Records this browser could not upload yet (kept with their exact bytes until sent again or discarded). */
+  unsent: number;
+};
+
+/** A record of the team timeline as the GitHub layer and the panel draw it (team/protocol.ts reduced it). */
+export type TeamEntry = {
+  source: "team";
+  id: string;
+  type: "note" | "suggest";
+  /** Milliseconds of `at` (the writer's claim). */
+  at: number;
+  by: { hf: string; github: string; agent?: string };
+  /** A note's Markdown, or a suggestion's team context. */
+  text: string | null;
+  reply_to: string | null;
+  note_id: string | null;
+  supersedes: string | null;
+  head: string | null;
+  /** A suggestion's proposed GitHub text and its action (protocol v1). */
+  public: TeamPublic | null;
+  actions: TeamAction[];
+  /** Newer suggestions that revise this one. */
+  revised_by: string[];
+  /** Confirmed GitHub actions of a suggestion. */
+  results: { step: string; url: string; by: string; at: number }[];
+  /** A referenced record is not in the bucket yet. */
+  pending: boolean;
+  /** Written by this person themselves (not by an agent on their behalf). */
+  mine: boolean;
+  /** Not written by this person and not acknowledged by them yet. */
+  unread: boolean;
+};
+export type TeamPublic = { kind: "comment"; body: string; replyTo?: string } | { kind: "review"; event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; body: string; lines: { path: string; line: number; side: "LEFT" | "RIGHT"; body: string; startLine?: number }[] };
+export type TeamAction = { op: "close"; reason?: "completed" | "not-planned" } | { op: "reopen" | "ready" | "draft" | "update" | "ci" } | { op: "reviewers"; users: string[]; teams: string[] } | { op: "merge"; method: "squash" | "merge" | "rebase" };
+/** A Home record of the item's private timeline (a legacy note, or a suggested comment without a note). */
+export type HomeEntry = { source: "home"; key: string; at: number; note: ExtNote | null; suggestion: ExtSuggestion | null };
+/** One entry of an item's timeline: each source keeps its own records, errors and freshness. */
+export type TimelineEntry = HomeEntry | TeamEntry;
+
+/** A record this browser could not upload: the same bytes go again on Retry. */
+export type TeamUnsent = { path: string; type: string; repo: string; number: number; excerpt: string; error: string; at: number };
+
+/** The team notes of one item (`team.item`). */
+export type TeamItemView = {
+  bucket: string;
+  repo: string;
+  number: number;
+  me: { hf: string; github: string };
+  entries: TeamEntry[];
+  warnings: { code: string; message: string; id?: string; path?: string }[];
+  unsent: TeamUnsent[];
+  /** When the bucket was listed (the worker keeps an item 60 s). */
+  fetched_at: number;
+};
+
+/** The newest team notes and suggestions across the allowed repositories (the panel's Team tab). */
+export type TeamRecentEntry = { repo: string; number: number; id: string; type: "note" | "suggest"; at: number; by: { hf: string; github: string; agent?: string }; excerpt: string; unread: boolean; url: string };
+export type TeamRecent = { entries: TeamRecentEntry[]; unread: number; /** Every page of the listing was read. */ complete: boolean; fetched_at: number };
+
+/** Home's team bucket of a workspace (`GET /api/team`), when it has one. */
+export type HomeTeam = { bucket: string; repos: string[]; hf_account: string; github_login: string; error?: string | null };
 
 /** A Launchpad Space found by discovery. */
 export type FoundHome = {
@@ -228,6 +315,35 @@ export type Requests = {
   "localpr.publish": Req<{ id: string; remote_branch: string; draft: boolean; head: string; fork: boolean }, unknown>;
   /** The selection the context menu sent, once (the panel takes it when it opens). */
   "quote.take": Req<void, Quote | null>;
+  // Team notes (background/team.ts): Hugging Face only, with or without Home.
+  /** Connects an existing private bucket, or creates a new private one (`create`): asks Hugging Face for read and
+   * write together, then checks both for that bucket before keeping it. */
+  "team.connect": Req<{ bucket: string; repos: string[]; github: string; create: boolean }, ConnectionState>;
+  /** Asks Hugging Face again for the missing permission and checks the bucket again. */
+  "team.reconnect": Req<void, ConnectionState>;
+  "team.disconnect": Req<void, ConnectionState>;
+  "team.repos": Req<{ repos: string[] }, ConnectionState>;
+  /** Home's team bucket of a workspace (null: none). */
+  "team.home.get": Req<{ workspace: string }, HomeTeam | null>;
+  /** Registers this browser's team bucket with Home for a workspace: Home's agents then write their notes there, with
+   * Home's own Hugging Face login, also while Chrome is closed. */
+  "team.home.set": Req<{ workspace: string }, HomeTeam>;
+  /** The newest team notes of the allowed repositories. */
+  "team.recent": Req<{ fresh?: boolean }, TeamRecent>;
+  // Every client (the GitHub layer checks a trusted click before the writes):
+  /** The team notes of an item page (null: no team bucket, or a repository outside its list). */
+  "team.item": Req<{ url: string; fresh?: boolean }, TeamItemView | null>;
+  /** A team note or reply on the sender's item page, written as this person (`login`: the page's GitHub login). */
+  "team.publish": Req<{ url: string; kind: "pr" | "issue"; text: string; reply_to?: string | null; login: string | null }, TeamItemView>;
+  /** Mark seen: an acknowledgment of the displayed records. */
+  "team.ack": Req<{ url: string; kind: "pr" | "issue"; ids: string[]; login: string | null }, TeamItemView>;
+  /** A confirmed GitHub action of a suggestion (its permalink, checked against the item). */
+  "team.result": Req<{ url: string; kind: "pr" | "issue"; suggestion: string; step: "public" | "action:0"; link: string; login: string | null }, TeamItemView>;
+  /** Sends an unsent record again, with the same bytes. */
+  "team.retry": Req<{ path: string }, void>;
+  "team.discard": Req<{ path: string }, void>;
+  /** The GitHub layer reports the login github.com shows (for the setup's prefill). */
+  "github.login": Req<{ login: string }, void>;
 };
 export type Kind = keyof Requests;
 export type Args<K extends Kind> = Requests[K]["args"];
@@ -237,7 +353,10 @@ export type Message<K extends Kind = Kind> = { kind: K; args: Args<K> };
 export type Answer<K extends Kind = Kind> = { ok: true; data: Result<K> } | { ok: false; error: string; status?: number };
 
 /** Requests only extension pages (the panel) may send. */
-export const PAGE_ONLY: readonly Kind[] = ["signin", "discover", "connect.space", "connect.address.start", "connect.address.poll", "disconnect", "settings.client-id", "settings.prefill", "workspace.set", "anchors.health", "quote.take"];
+export const PAGE_ONLY: readonly Kind[] = ["signin", "discover", "connect.space", "connect.address.start", "connect.address.poll", "disconnect", "settings.client-id", "settings.prefill", "workspace.set", "anchors.health", "quote.take", "team.connect", "team.reconnect", "team.disconnect", "team.repos", "team.home.get", "team.home.set", "team.recent"];
+
+/** The synthetic topic the worker pushes when an item's team notes changed: `payload.items` lists `owner/repo#n`. */
+export const TEAM_TOPIC = "ext.team";
 
 /** An error of a request, with Home's HTTP status when there was one. */
 export class RequestError extends Error {

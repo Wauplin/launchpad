@@ -9,10 +9,13 @@ import { current, load } from "./home";
 import { listen } from "./ports";
 import { route } from "./router";
 import { lockStorage } from "./store";
+import { loadTeam } from "./team";
 
 const ready = (async () => {
   await lockStorage();
-  if (await load()) startEvents();
+  const home = await load();
+  await loadTeam();
+  if (home) startEvents();
 })().catch((e) => console.warn("start", e));
 
 // Listeners right away, so the event that woke the worker reaches them; they answer once the state is loaded.

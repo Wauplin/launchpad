@@ -111,6 +111,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm test:suggestions
+          pnpm test:team
           pnpm build
 
   desktop:

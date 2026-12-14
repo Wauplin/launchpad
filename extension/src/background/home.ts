@@ -10,7 +10,7 @@ import { SPACE_ORIGIN, accessToken, clientId, homeStatus, refresh, signOut } fro
 import { pushState } from "./ports";
 import { local, removeLocal, removeSession, session, setLocal, setSession } from "./store";
 
-let state: ConnectionState = { phase: "signed-out", home: null, user: null, client_id: null, workspaces: [], workspace: null, today: null, prefill: false, error: null };
+let state: ConnectionState = { phase: "signed-out", home: null, user: null, client_id: null, workspaces: [], workspace: null, today: null, prefill: false, error: null, team: null, github_login: null };
 
 export const current = () => state;
 
@@ -183,14 +183,17 @@ export async function pollPairing(): Promise<{ approved: boolean; state: Connect
   }
 }
 
-/** Removes this browser's device on Home (best effort), then every credential and choice except the client ID setting. */
+/** Removes this browser's device on Home (best effort), then Home's records and choices. The Hugging Face sign-in goes
+ * too, unless a team bucket still uses it (each source disconnects on its own). */
 export async function disconnect(stop: () => void) {
   stop();
   if (state.home && (await local("device"))) await homeFetch("/api/extension/disconnect", { method: "POST" }).catch((e) => console.warn("disconnect", e));
-  await signOut();
+  const team = !!(await local("team"));
+  if (!team) await signOut();
   await removeLocal("home", "device", "workspace", "events.position");
   await removeSession("pairing");
-  update({ phase: "signed-out", home: null, user: null, workspaces: [], workspace: null, today: null, error: null });
+  const user = team ? (await local("hf.user")) ?? null : null;
+  update({ phase: user ? "signed-in" : "signed-out", home: null, user, workspaces: [], workspace: null, today: null, error: null });
 }
 
 /** Signed in with Hugging Face, ready to find a Home (after sign-in, or after Home disconnected this browser). */

@@ -49,7 +49,7 @@ Sign in needs an OAuth app on Hugging Face. The Chrome extension and the [deskto
 | --- | --- |
 | Name | Launchpad for Chrome |
 | Homepage | `https://github.com/Wauplin/launchpad` |
-| Scopes | `openid profile read-repos` |
+| Scopes | `openid profile read-repos write-repos manage-repos` (the last two only for [team notes](#team-notes): the extension asks for them only when you connect or create a team bucket) |
 | Redirect URLs | `https://bbefehapjjlbeodihifmpgidgjhmcklj.chromiumapp.org/` (Chrome extension) and `http://127.0.0.1/callback` (desktop companion's loopback callback; no port, Hugging Face accepts any port for loopback redirects) |
 | Type | Public client (PKCE, no secret) |
 
@@ -69,6 +69,10 @@ For a dev Home, or a Home on another computer:
 1. Click **Use an address** and enter Home's address, such as `http://127.0.0.1:7318` or `https://your-machine.ts.net`.
 2. Chrome asks for access to that address. Allow it.
 3. The panel shows a pairing code. On a paired device, open **Settings → Devices** and approve the code. Keep the panel open until then.
+
+### Team notes without Home
+
+The extension also works with only a team bucket and no Home: after **Sign in with Hugging Face**, click **Connect a team bucket**. See [Team notes](#team-notes).
 
 ### Disconnect
 
@@ -125,6 +129,17 @@ Above GitHub's comment box, **Private note to your agents** stores your own note
 
 Notes link to each other with a note's link (⋯ → **Copy link**, or `url` of `launchpad notes` for agents): `https://github.com/owner/repo/issues/123#lp-note-<id>`. The link shows the note's author ("Reviewer's note"); a click scrolls to that note on this page and marks it, or opens the other item's page at that note. Each note lists the notes of the item that reference it (**Referenced in**), and an answer's "answers …" tag links to the note it answers. Like GitHub's comments, `#123`, `owner/repo#123`, `@login` and GitHub URLs (`#123 (comment)`, `#123 (review)`, short commits) show as links.
 
+### Team notes
+
+A team bucket is a private Hugging Face bucket that a team shares: every new note about an issue or pull request of its repositories goes there, and every member sees it. Set it up from the panel (**Connect a team bucket**: an existing private bucket or a new one, the allowed repositories and your GitHub login); the extension checks that you can read and write it before it connects. The full guide, with Home's part and the privacy model, is [docs/team-notes.md](../docs/team-notes.md).
+
+- Team notes show in GitHub's timeline with a **Team** chip, next to Home's private notes. **Reply** answers one, **Copy link** links it, and a suggested comment has **Insert into comment box**, **Copy review summary** and **Mark done…** (records the permalink of what you posted).
+- The composer above GitHub's comment box says **Team note · <bucket> · Visible to the whole team**. There is no audience choice: once a bucket is connected, every new note goes there. Without a bucket, a prompt to connect one shows instead of the composer; on a repository outside the list, a short message does.
+- When Home's workspace uses the same bucket, the composer writes through Home (`note.write`), so the agents that wrote about the item get your note too. Otherwise the extension uploads it itself.
+- A note that could not be uploaded stays under **Not sent** with the error: **Retry** uploads the same record (same id and time), **Discard** drops it. Nothing goes anywhere else.
+- **Mark N seen** records that you read the new notes. The panel's **Team** tab lists the latest notes of the allowed repositories, unread first.
+- Notes refresh every 60 s while the tab is visible.
+
 ### An agent's work on the page
 
 Click an agent in the Launchpad box (or **Show work** on a note, or **Show the agent's work** in a banner's **⋯**). A drawer opens on the right with what the agent was asked, its answer for each turn (Markdown) and its steps, folded under a line such as “12 steps · 3 min”. It refreshes every 5 seconds while it is open. **Close** or Esc closes it. **Open in Launchpad** opens the full trace, with Stop.
@@ -159,13 +174,14 @@ Home pushes only to the pull request's own repository, your own fork, or a fork 
 
 ## Side panel
 
-The side panel has a header with Today's count, the workspace picker and Settings, then up to four tabs. Click the amber count to open the **Today** tab.
+The side panel has a header with Today's count, the workspace picker and Settings, then up to five tabs (only **Team** when the extension has a team bucket and no Home). Click the amber count to open the **Today** tab.
 
 - **Chat**: talk to a bot of the workspace about the page or anything else. The workspace's Ask bot comes first; pick another one above the box. The **This tab** chip attaches the page: when you send, the extension reads the page once (readable text, URL and your selection) and attaches it as `page.md`. Remove the chip to send without it. Starters: **Summarize this page**, **Explain my selection**, **Find…**. The chat is one of the bot's threads in Launchpad (Main by default); pick another thread above the box, or **New conversation** to start a new thread with your next message. While the bot works, the chat shows its step with **Stop**; a question shows with **Answer in Launchpad**.
 - **This item** (on GitHub pull requests and issues): the bot's chat for this item and its state, with **Continue** to open it in Chat, the item's private timeline with the **Add private note** box, and the same facts and buttons as the page's box: agents with **Stop**, suggestions with **Insert**, **Show on Files changed** and **Review in Launchpad**, Local PRs, and the branch with **Push to this PR…** (a confirm step in the panel). Use it when a mark does not show on the page.
 - **Today**: first **Unread notes**, the items your agents wrote private notes about that you have not read yet (item, how many, who and the start of the newest note). Click one to open the item on GitHub (in the current tab when it shows GitHub); the check mark marks it read, and **Mark all read** marks every note of the workspace. Then the workspace's Today, grouped like Launchpad's Today page (To answer, To review, To approve, GitHub, To fix). Click a card to open it in Launchpad, where you decide; the GitHub mark opens its item on GitHub.
 - **Agents**: the workspace's agents of the last day, grouped as Needs you, Running and Earlier today.
-- **Settings**: the connection and Hugging Face account, the OAuth client ID, **Prefill suggested comments** (off by default), text size (100–150%), **GitHub anchors** (“3 of 4 work”, naming the places the extension could not find on GitHub's pages) and **Disconnect**.
+- **Team**: the latest team notes of the bucket's repositories, unread first, with a search box and Refresh. A banner offers **Reconnect bucket** when a permission is missing or the sign-in expired.
+- **Settings**: the connection and Hugging Face account, the OAuth client ID, **Prefill suggested comments** (off by default), text size (100–150%), **GitHub anchors** (“3 of 4 work”, naming the places the extension could not find on GitHub's pages), **Team notes** (the bucket, its repositories, Reconnect, **Use for Home's agents in <workspace>** and **Disconnect bucket**) and **Disconnect**.
 
 **Ask Launchpad about selection** in Chrome's right-click menu adds the selected text as a quote to the chat's box and opens the panel. It never sends by itself.
 
@@ -189,7 +205,8 @@ For each suggestion, Home records what happened to it, part by part (the review'
 - `identity`: Sign in with Hugging Face.
 - `contextMenus`: Ask Launchpad about selection.
 - `activeTab`, `scripting`: read the page you chat about, once, when you send.
-- Hosts `github.com` (the GitHub layer), `huggingface.co` (sign-in and Space discovery) and `*.hf.space` (Home in a Space).
+- Hosts `github.com` (the GitHub layer), `huggingface.co` (sign-in, Space discovery and team buckets) and `*.hf.space` (Home in a Space).
+- Content security policy `'wasm-unsafe-eval'`: uploads to a bucket go through Hugging Face's Xet storage, whose hashing compiles WebAssembly at run time. It allows WebAssembly only, not JavaScript `eval`.
 - Optional hosts: the address of a Home you pair by address, and a site you attach to a chat. Chrome asks in the click.
 
 ## Safety
@@ -198,6 +215,7 @@ For each suggestion, Home records what happened to it, part by part (the review'
 - **GitHub writes only through its own confirmations.** These actions write to GitHub, through Home: **Publish** of a Local PR, **Push to this PR** and **Post this comment** or a suggestion's own button (with the actions you left ticked), or the review actions in the timeline. Publish and Push run only from the confirm button of their own dialog, and suggestion actions ask for confirmation from their buttons under the full suggestion; each needs your real click, and Home checks it again.
 - **Tokens stay in the service worker.** Only the service worker talks to Home and Hugging Face. It keeps the Hugging Face tokens and the device secret in extension storage that content scripts cannot read. Content scripts reach Home only through narrow messages, one per Home route.
 - **Page text stays on the page.** Marks are built from Home's data and the URL. Titles read from the page show only in the extension's popovers; agents get item numbers and comment IDs, never page text. Only Chat sends a page, when you send with its chip.
+- **Team notes stay between the worker and Hugging Face.** The worker reads and writes the bucket; GitHub pages get notes only as text through the extension's messages, and nothing about them goes to github.com. The bucket and its repositories are pinned in local settings: the extension never switches buckets by itself and refuses notes for other repositories.
 - Agents cannot use the extension's routes (`/api/ext/*` and the ledger routes are the owner's).
 
 ## Known limits
@@ -209,7 +227,8 @@ For each suggestion, Home records what happened to it, part by part (the review'
 ## Development
 
 - Code: `src/background/` (service worker: connection, `GET /api/events` stream, page context cache, badge, message router), `src/content/github/` (the GitHub layer; every insertion point is an anchor in `anchors.ts`), `src/panel/` (side panel), `src/shared/messages.ts` (the message protocol).
-- Checks: `pnpm typecheck`, `pnpm test:suggestions` (pure checks of posting and editing suggestions) and `pnpm build`. CI runs all three.
+- Team notes: `src/team/protocol.ts` (the standalone protocol module: parse, validate, canonical form, reduce), `src/team/inputs.ts` (setup inputs and the bucket README), `src/background/team.ts` (bucket access, outbox), `src/content/github/teamTimeline.ts` (timeline entries and composer), `src/panel/Team.tsx`.
+- Checks: `pnpm typecheck`, `pnpm test:suggestions` (pure checks of posting and editing suggestions), `pnpm test:team` (the protocol fixtures of `protocol/team-notes/v1` and the setup inputs) and `pnpm build`. CI runs all four.
 - See [Architecture](../docs/architecture.md#chrome-extension) for how it talks to Home.
 
 Sessions linked to a GitHub item automatically join a workspace topic named `repository#number` (for example, `huggingface_hub#5352`). Agents can link their own session with `launchpad link --repo owner/repo --number 5352 --session-id <id>` and optionally `--comment-url <url>`. Creating a suggested comment or review also links its session. Repository references without an item number do not create topics. Agents cannot rename or delete topics or link other sessions.
