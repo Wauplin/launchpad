@@ -32,7 +32,7 @@ export function newBucketBody(): { visibility: "private"; description: string } 
 /** Pure: the bucket's README, written once when this browser creates the bucket. */
 export function readme(bucket: string): string {
   const repo = "https://github.com/Wauplin/launchpad";
-  return `# Team notes\n\nThis private bucket (${bucket}) holds team notes: shared notes about GitHub issues and pull requests, written by the team and their agents with [Launchpad](${repo}). Everyone who can read this bucket reads every note.\n\n- Format: [PROTOCOL.md](PROTOCOL.md) (records under \`v1/items/\`).\n- Agent skill: [skills/team-notes/SKILL.md](${repo}/blob/main/skills/team-notes/SKILL.md)\n- Install the Launchpad CLI: [Getting started](${repo}/blob/main/docs/getting-started.md)\n- Install the browser extension: [README](${repo}#install-the-browser-extension)\n`;
+  return `# Team notes\n\nThis private bucket (${bucket}) holds team notes: shared notes and suggestions about GitHub issues and pull requests, written by the team and their agents with [Launchpad](${repo}). Everyone who can read this bucket reads every note.\n\n- Format: [PROTOCOL.md](PROTOCOL.md) (records under \`v1/items/\`).\n- Agent skill: [skills/team-notes/SKILL.md](${repo}/blob/main/skills/team-notes/SKILL.md)\n- Read and write from a terminal or an agent, without a Launchpad Home: [install \`launchpad team\`](${repo}/blob/main/docs/team-notes.md#without-a-home-the-launchpad-team-cli)\n- Install the browser extension: [README](${repo}#install-the-browser-extension)\n`;
 }
 
 /** Pure: the `owner/repo`, number and kind of a github.com item page. */

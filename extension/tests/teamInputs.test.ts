@@ -22,7 +22,7 @@ test("item URLs name github.com pull requests and issues only", () => {
 
 test("the bucket README links the project, the skill, the CLI and the extension install", () => {
   const text = readme("example-org/team-notes");
-  for (const link of ["https://github.com/Wauplin/launchpad", "skills/team-notes/SKILL.md", "docs/getting-started.md", "#install-the-browser-extension", "PROTOCOL.md"]) assert.ok(text.includes(link), link);
+  for (const link of ["https://github.com/Wauplin/launchpad", "skills/team-notes/SKILL.md", "docs/team-notes.md#without-a-home-the-launchpad-team-cli", "#install-the-browser-extension", "PROTOCOL.md"]) assert.ok(text.includes(link), link);
 });
 
 test("a new bucket is asked for as private, with the Hub's own field", () => {
