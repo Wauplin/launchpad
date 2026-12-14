@@ -12,6 +12,7 @@ mod oracle;
 mod recall;
 mod slack;
 mod task;
+mod team;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -194,6 +195,12 @@ enum Command {
     Suggest {
         #[command(subcommand)]
         command: Suggest,
+    },
+    /// Team notes without a Launchpad Home: read and write the team's private Hugging Face bucket directly, with your own
+    /// Hugging Face login and GitHub login (`team setup` pins the bucket and repositories). Never contacts Home.
+    Team {
+        #[command(subcommand)]
+        command: team::TeamCmd,
     },
     /// GitHub Actions of a pull request.
     Ci {
@@ -1748,6 +1755,10 @@ fn main() -> Result<()> {
         }
     }
     match tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run()) {
+        Err(ref e) if let Some(x) = e.chain().find_map(|c| c.downcast_ref::<team::Exit>()) => {
+            eprintln!("Error: {x}");
+            std::process::exit(x.0)
+        }
         Err(e) if e.chain().any(|c| c.is::<Retryable>()) => {
             eprintln!("Error: {e:#}\nThis is temporary: run the same command again later (exit code {RETRY_EXIT}).");
             std::process::exit(RETRY_EXIT)
@@ -1763,6 +1774,7 @@ async fn run() -> Result<()> {
     let paths = Paths::from_env();
     let cli = Cli::parse();
     match cli.command {
+        Command::Team { command } => team::run(command).await,
         Command::Link {
             repo,
             number,

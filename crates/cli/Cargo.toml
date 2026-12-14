@@ -21,6 +21,7 @@ launchpad-api = { version = "0.1.0", path = "../api" }
 launchpad-http = { version = "0.1.0", path = "../http" }
 rust-embed = "8.12.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 tokio = { version = "1.53.1", features = ["full"] }
 tracing = "0.1.44"

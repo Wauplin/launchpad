@@ -589,17 +589,266 @@ pub fn canonical(r: &Record) -> String {
     out
 }
 
-/// A new note (fresh UUID v4, `at` from `now_ms`), validated like any record Home reads, so Home never uploads what
-/// readers refuse.
-pub fn new_note(by: By, item: Item, data: NoteData, now_ms: i64) -> Checked<Record> {
-    let at = chrono::DateTime::from_timestamp_millis(now_ms).map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default();
-    let record = Record { v: VERSION, id: uuid::Uuid::new_v4().to_string(), kind: "note".into(), at, by, item, data: RecordData::Note(data) };
-    let text = canonical(&record);
-    if text.len() > MAX_BYTES {
-        return fail(ErrorClass::Size, "a note holds at most 64 KiB once written as a record");
+/// Pure: `at` of a time in milliseconds (`2026-12-14T09:00:00.000Z`).
+pub fn format_at(now_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(now_ms).map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default()
+}
+
+impl RecordData {
+    /// The record type of this data.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            RecordData::Note(_) => "note",
+            RecordData::Suggest(_) => "suggest",
+            RecordData::Ack(_) => "ack",
+            RecordData::Result(_) => "result",
+        }
+    }
+}
+
+/// A new record (a fresh UUID v4 unless `id` is given, `at` from `now_ms`), validated like any record a reader takes,
+/// so a writer never uploads what readers refuse; the 64 KiB limit counts its written bytes.
+pub fn new_record(by: By, item: Item, data: RecordData, now_ms: i64, id: Option<String>) -> Checked<Record> {
+    let record = Record { v: VERSION, id: id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()), kind: data.kind().into(), at: format_at(now_ms), by, item, data };
+    if canonical(&record).len() > MAX_BYTES {
+        return fail(ErrorClass::Size, "a record holds at most 64 KiB once written");
     }
     validate(&serde_json::to_value(&record).expect("a record serializes"))?;
     Ok(record)
+}
+
+/// A new note (fresh UUID v4), validated like any record Home reads, so Home never uploads what readers refuse.
+pub fn new_note(by: By, item: Item, data: NoteData, now_ms: i64) -> Checked<Record> {
+    new_record(by, item, RecordData::Note(data), now_ms, None)
+}
+
+// Reduction: the state of one item from the objects of its prefix (the same rules as `reduce` of
+// `extension/src/team/protocol.ts`, checked by `fixtures/reduce.json`).
+
+/// Records whose `at` and upload time differ by more than this get a clock warning.
+pub const SKEW_MS: i64 = 5 * 60_000;
+
+/// One object of an item's prefix as the bucket lists it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawRecord {
+    pub path: String,
+    pub text: String,
+    #[serde(default)]
+    pub uploaded_at: Option<String>,
+    #[serde(default)]
+    pub hash: Option<String>,
+}
+
+/// A record left out or worth a look: `code` is invalid, version, duplicate, cross-item, principal, reference, cycle,
+/// skew, changed or vanished.
+#[derive(Clone, Debug, Serialize)]
+pub struct Warning {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// A note or suggestion of the item's timeline.
+#[derive(Clone, Debug, Serialize)]
+pub struct Entry {
+    pub record: Record,
+    pub path: String,
+    pub uploaded_at: Option<String>,
+    /// A reference names no record of the item yet: shown as waiting, never acted on.
+    pub pending: bool,
+    /// Suggestions that revise this one (`supersedes`), in display order.
+    pub revised_by: Vec<String>,
+    /// Confirmed GitHub actions of a suggestion, one per (step, url).
+    pub results: Vec<Record>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ItemState {
+    pub entries: Vec<Entry>,
+    /// Per Hugging Face account: the IDs that person acknowledged (sorted).
+    pub seen: std::collections::BTreeMap<String, Vec<String>>,
+    pub pending: Vec<String>,
+    pub quarantined: Vec<String>,
+    pub warnings: Vec<Warning>,
+}
+
+/// The records a record refers to: (id, the types it may be, whether it is a revision).
+fn refs_of(r: &Record) -> Vec<(String, &'static [&'static str], bool)> {
+    match &r.data {
+        RecordData::Note(n) => n.reply_to.iter().map(|id| (id.clone(), &["note", "suggest"][..], false)).collect(),
+        RecordData::Suggest(s) => s.note_id.iter().map(|id| (id.clone(), &["note"][..], false)).chain(s.supersedes.iter().map(|id| (id.clone(), &["suggest"][..], true))).collect(),
+        RecordData::Ack(a) => a.ids.iter().map(|id| (id.clone(), &["note", "suggest"][..], false)).collect(),
+        RecordData::Result(x) => vec![(x.suggestion.clone(), &["suggest"][..], false)],
+    }
+}
+
+fn principal(b: &By) -> (String, String) {
+    (b.hf.clone(), b.agent.clone().unwrap_or_default())
+}
+
+fn millis(at: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(at).ok().map(|t| t.timestamp_millis())
+}
+
+/// Pure: the state of one item from the objects of its prefix, the same whatever their order. `previous` maps the
+/// paths this client saw before to their content hash (a change or a disappearance is a warning).
+pub fn reduce(raw: &[RawRecord], repo: &str, number: u64, previous: &std::collections::BTreeMap<String, String>) -> ItemState {
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    let warn = |code: &'static str, message: &str, path: Option<&str>, id: Option<&str>| Warning { code, message: message.into(), path: path.map(str::to_string), id: id.map(str::to_string) };
+    let mut warnings = vec![];
+    let mut quarantined: BTreeSet<String> = BTreeSet::new();
+    let prefix = item_prefix(repo, number);
+    let paths: BTreeSet<&str> = raw.iter().map(|x| x.path.as_str()).collect();
+    for path in previous.keys() {
+        if path.starts_with(&prefix) && !paths.contains(path.as_str()) {
+            warnings.push(warn("vanished", "a record this client saw before is gone from the bucket", Some(path), None));
+        }
+    }
+    let mut sorted: Vec<&RawRecord> = raw.iter().collect();
+    sorted.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.text.cmp(&b.text)));
+    let mut by_id: BTreeMap<String, Vec<(Record, &RawRecord)>> = BTreeMap::new();
+    for x in sorted {
+        let record = match parse(&x.text, Some(&x.path)) {
+            Ok(r) => r,
+            Err(e) => {
+                warnings.push(warn(if e.class == ErrorClass::Version { "version" } else { "invalid" }, &e.message, Some(&x.path), None));
+                continue;
+            }
+        };
+        if !x.path.starts_with(&prefix) {
+            warnings.push(warn("cross-item", "a record of another item", Some(&x.path), Some(&record.id)));
+            quarantined.insert(record.id);
+            continue;
+        }
+        if let (Some(prev), Some(hash)) = (previous.get(&x.path), &x.hash)
+            && prev != hash
+        {
+            warnings.push(warn("changed", "this record changed in the bucket after it was read", Some(&x.path), Some(&record.id)));
+            quarantined.insert(record.id);
+            continue;
+        }
+        by_id.entry(record.id.clone()).or_default().push((record, x));
+    }
+    let mut live: BTreeMap<String, (Record, &RawRecord)> = BTreeMap::new();
+    for (id, list) in by_id {
+        if quarantined.contains(&id) {
+            continue;
+        }
+        if list.iter().any(|(_, r)| r.text != list[0].1.text) {
+            warnings.push(warn("duplicate", "two different records share this id", None, Some(&id)));
+            quarantined.insert(id);
+            continue;
+        }
+        let first = list.into_iter().next().expect("one record");
+        live.insert(id, first);
+    }
+    // Cycles among references: every member is quarantined.
+    fn visit(id: &str, live: &BTreeMap<String, (Record, &RawRecord)>, state: &mut HashMap<String, u8>, stack: &mut Vec<String>, cyc: &mut Vec<String>) {
+        state.insert(id.to_string(), 1);
+        stack.push(id.to_string());
+        for (r, _, _) in refs_of(&live[id].0) {
+            if !live.contains_key(&r) {
+                continue;
+            }
+            match state.get(&r) {
+                Some(1) => {
+                    let at = stack.iter().position(|s| *s == r).unwrap_or(0);
+                    cyc.extend(stack[at..].iter().cloned());
+                }
+                None => visit(&r, live, state, stack, cyc),
+                _ => {}
+            }
+        }
+        stack.pop();
+        state.insert(id.to_string(), 2);
+    }
+    let (mut state, mut stack, mut cyc) = (HashMap::new(), vec![], vec![]);
+    for id in live.keys() {
+        if !state.contains_key(id) {
+            visit(id, &live, &mut state, &mut stack, &mut cyc);
+        }
+    }
+    for m in cyc {
+        if quarantined.insert(m.clone()) {
+            warnings.push(warn("cycle", "its references form a cycle", None, Some(&m)));
+        }
+    }
+    live.retain(|id, _| !quarantined.contains(id));
+    // Wrong targets: a revision of another principal's suggestion, a reference to the wrong type.
+    loop {
+        let bad = live.iter().find_map(|(id, (r, _))| {
+            refs_of(r).into_iter().find_map(|(target, want, revision)| {
+                let t = &live.get(&target)?.0;
+                if !want.contains(&t.kind.as_str()) {
+                    Some((id.clone(), "reference"))
+                } else if revision && principal(&t.by) != principal(&r.by) {
+                    Some((id.clone(), "principal"))
+                } else {
+                    None
+                }
+            })
+        });
+        let Some((id, code)) = bad else { break };
+        live.remove(&id);
+        warnings.push(warn(code, if code == "principal" { "it revises a suggestion of someone else" } else { "a reference names a record of the wrong type" }, None, Some(&id)));
+        quarantined.insert(id);
+    }
+    let pending: BTreeSet<String> = live.iter().filter(|(_, (r, _))| refs_of(r).iter().any(|(t, _, _)| !live.contains_key(t))).map(|(id, _)| id.clone()).collect();
+    for (id, (r, x)) in &live {
+        if let (Some(up), Some(at)) = (x.uploaded_at.as_deref().and_then(millis), millis(&r.at))
+            && (up - at).abs() > SKEW_MS
+        {
+            warnings.push(warn("skew", "its time differs from the upload time by more than five minutes", None, Some(id)));
+        }
+    }
+    let time_of = |r: &Record, x: &RawRecord| x.uploaded_at.as_deref().and_then(millis).or_else(|| millis(&r.at)).unwrap_or(0);
+    let mut shown: Vec<(&Record, &RawRecord)> = live.values().filter(|(r, _)| matches!(r.kind.as_str(), "note" | "suggest")).map(|(r, x)| (r, *x)).collect();
+    shown.sort_by(|a, b| time_of(a.0, a.1).cmp(&time_of(b.0, b.1)).then_with(|| a.0.id.cmp(&b.0.id)));
+    let shown_ids: BTreeSet<&str> = shown.iter().map(|(r, _)| r.id.as_str()).collect();
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    let mut entries: Vec<Entry> = vec![];
+    while entries.len() < shown.len() {
+        let (r, x) = *shown.iter().find(|(r, _)| !done.contains(&r.id) && refs_of(r).iter().all(|(t, _, _)| !shown_ids.contains(t.as_str()) || done.contains(t))).expect("references form no cycle");
+        done.insert(r.id.clone());
+        entries.push(Entry { record: r.clone(), path: x.path.clone(), uploaded_at: x.uploaded_at.clone(), pending: pending.contains(&r.id), revised_by: vec![], results: vec![] });
+    }
+    let index: HashMap<String, usize> = entries.iter().enumerate().map(|(i, e)| (e.record.id.clone(), i)).collect();
+    for i in 0..entries.len() {
+        if let RecordData::Suggest(SuggestData { supersedes: Some(old), .. }) = &entries[i].record.data
+            && let Some(&j) = index.get(old)
+        {
+            let id = entries[i].record.id.clone();
+            entries[j].revised_by.push(id);
+        }
+    }
+    let mut results: Vec<(&Record, &RawRecord)> = live.values().filter(|(r, _)| r.kind == "result").map(|(r, x)| (r, *x)).collect();
+    results.sort_by(|a, b| time_of(a.0, a.1).cmp(&time_of(b.0, b.1)).then_with(|| a.0.id.cmp(&b.0.id)));
+    for (r, _) in results {
+        let RecordData::Result(d) = &r.data else { continue };
+        let Some(&i) = index.get(&d.suggestion) else { continue };
+        let dup = entries[i].results.iter().any(|x| matches!(&x.data, RecordData::Result(y) if y.step == d.step && y.url == d.url));
+        if !dup {
+            entries[i].results.push(r.clone());
+        }
+    }
+    let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (r, _) in live.values() {
+        if let RecordData::Ack(a) = &r.data {
+            let set = seen.entry(r.by.hf.clone()).or_default();
+            set.extend(a.ids.iter().filter(|id| index.contains_key(*id)).cloned());
+        }
+    }
+    ItemState {
+        entries,
+        seen: seen.into_iter().filter(|(_, s)| !s.is_empty()).map(|(k, s)| (k, s.into_iter().collect())).collect(),
+        pending: pending.into_iter().collect(),
+        quarantined: quarantined.into_iter().collect(),
+        warnings,
+    }
 }
 
 #[cfg(test)]
@@ -648,6 +897,66 @@ mod tests {
         assert_eq!(parse(&canonical(&r), Some(&path_of(&r))).unwrap(), r);
         assert!(new_note(by.clone(), item.clone(), NoteData { text: " ".into(), reply_to: None, head: None }, 0).is_err());
         assert!(new_note(by, item, NoteData { text: "x".into(), reply_to: None, head: Some("0".repeat(40)) }, 0).is_err(), "a head on an issue");
+    }
+
+    #[derive(Deserialize)]
+    struct Scenario {
+        name: String,
+        item: ScenarioItem,
+        records: Vec<RawRecord>,
+        #[serde(default)]
+        previous: std::collections::BTreeMap<String, String>,
+        expect: Value,
+    }
+    #[derive(Deserialize)]
+    struct ScenarioItem {
+        repo: String,
+        number: u64,
+    }
+
+    fn summary(s: &ItemState) -> Value {
+        let mut codes: Vec<&str> = s.warnings.iter().map(|w| w.code).collect();
+        codes.sort();
+        let revised: Map<String, Value> = s.entries.iter().filter(|e| !e.revised_by.is_empty()).map(|e| (e.record.id.clone(), serde_json::json!(e.revised_by))).collect();
+        let results: Map<String, Value> = s
+            .entries
+            .iter()
+            .filter(|e| !e.results.is_empty())
+            .map(|e| (e.record.id.clone(), e.results.iter().map(|r| match &r.data { RecordData::Result(d) => serde_json::json!({"step": d.step, "url": d.url}), _ => Value::Null }).collect::<Vec<_>>().into()))
+            .collect();
+        serde_json::json!({"order": s.entries.iter().map(|e| &e.record.id).collect::<Vec<_>>(), "pending": s.pending, "quarantined": s.quarantined, "seen": s.seen, "revisedBy": revised, "results": results, "warnings": codes})
+    }
+
+    #[test]
+    fn reductions_reach_the_fixture_state_in_any_order() {
+        let scenarios: Vec<Scenario> = serde_json::from_str(include_str!("../../../protocol/team-notes/v1/fixtures/reduce.json")).unwrap();
+        for s in scenarios {
+            let mut records = s.records.clone();
+            for seed in 0..20u64 {
+                // A deterministic shuffle (xorshift).
+                let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                for i in (1..records.len()).rev() {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    records.swap(i, (x % (i as u64 + 1)) as usize);
+                }
+                assert_eq!(summary(&reduce(&records, &s.item.repo, s.item.number, &s.previous)), s.expect, "{} (order {seed})", s.name);
+            }
+        }
+    }
+
+    #[test]
+    fn new_records_keep_a_given_id_and_refuse_what_readers_refuse() {
+        let by = By { hf: "alice".into(), github: "alice".into(), agent: None };
+        let item = Item { repo: "o/r".into(), number: 1, kind: "pr".into() };
+        let id = "11111111-1111-4111-8111-111111111111".to_string();
+        let data = RecordData::Suggest(SuggestData { team_context: None, note_id: None, supersedes: None, head: Some("a".repeat(40)), public: None, actions: vec![Action::Merge { method: "squash".into() }] });
+        let r = new_record(by.clone(), item.clone(), data, 1_797_238_800_000, Some(id.clone())).unwrap();
+        assert_eq!((r.id.as_str(), r.kind.as_str()), (id.as_str(), "suggest"));
+        assert_eq!(new_record(by.clone(), item.clone(), r.data.clone(), 1_797_238_800_000, Some(id.clone())).map(|x| canonical(&x)).unwrap(), canonical(&r), "same input, same bytes");
+        let ack = RecordData::Ack(AckData { ids: vec![id] });
+        assert!(new_record(By { agent: Some("Bot".into()), ..by }, item, ack, 0, None).is_err(), "agents never acknowledge");
     }
 
     #[test]
