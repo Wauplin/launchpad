@@ -9,6 +9,7 @@ import { ErrorState, Loading } from "@/components/ui";
 import { api } from "@/lib/api";
 import { GitHubCard } from "./ProfilesView";
 import { Card, ConfigError, SettingsPage } from "./SettingsView";
+import { TeamNotesCard } from "./TeamNotes";
 import { useVault } from "./Vault";
 
 export function GitHubView() {
@@ -18,6 +19,7 @@ export function GitHubView() {
     <SettingsPage title="GitHub" intro="How agents appear on GitHub: the account Home uses for Clone from GitHub, publication and suggestions, and the author of agents' commits. Notifications, issues and pull requests open on github.com.">
       <ConfigError />
       <GitHubCard />
+      <TeamNotesCard />
       {vault.isLoading ? <Loading what="Git identity" /> : vault.error ? <ErrorState error={vault.error} /> : vault.data && <Identity key={`${vault.data.git_name}\n${vault.data.git_email}`} v={vault.data} onDone={() => qc.invalidateQueries({ queryKey: ["vault"] })} />}
     </SettingsPage>
   );

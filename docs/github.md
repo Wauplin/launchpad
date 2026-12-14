@@ -105,6 +105,21 @@ flowchart LR
 
 Publication and merges wait until the Local PR's agent is idle.
 
+## Team notes on Home
+
+A workspace can have a team bucket: a private Hugging Face bucket that receives every new note about a GitHub item of the workspace, visible to every member of the bucket ([Team notes](team-notes.md) explains the setup, the privacy model and the format). Connect it in **Settings → GitHub → Team notes** (bucket `namespace/name` and the repositories whose items take notes), or from the Chrome extension. Home checks with its own Hugging Face login (`hf auth login` on Home) that it can read and write the bucket, refuses a public bucket, and records its Hugging Face account and GitHub login: they sign the records Home writes.
+
+With a team bucket:
+
+- `launchpad note` (agents), Home's own notes (after `launchpad ci approve`) and your notes from the extension (`note.write`) become records of the team bucket, written by Home with its own Hugging Face login: they reach the team whether or not a browser is open. An agent's record names its bot (`Reviewer (Launchpad)`, or `Launchpad agent (Launchpad)` without a bot); never a session title, a chat or a Home address. `--head <sha>` keeps the pull request commit the agent inspected.
+- A note about a repository that is not in the bucket's repositories is refused, and so is a note whose upload fails (the bucket is missing, Home lost access, the Hub does not answer): the command fails with "not sent". Home never keeps such a note somewhere else and never writes to another bucket.
+- `--reply-to-note` names a record of the item in the bucket. `launchpad notes` lists the item's older Home notes and its team records (an unreadable bucket is an error).
+- A note's `--suggest-file` and action flags still make a Home Suggestion for your one click, saved only once the note was uploaded; it stays on Home, not in the bucket.
+- Your note still goes to the agents that wrote about the item, as before.
+- Older Home notes stay on Home, untouched, and are never exported to the bucket. **Disconnect** returns new notes to Home; the bucket keeps its records.
+
+Without a team bucket, notes are Home notes as described below.
+
 ## On github.com
 
 The [Chrome extension](../extension/README.md) shows Launchpad inside github.com: a badge on each repository, Local PRs and row states on the Pull requests and Issues lists, row states, unread notes and Review with agent or Ask on the notifications page, a box in the sidebar of each issue and pull request, private notes inside the item's timeline, Ask on comments, live agent cards, suggestions to **Insert** into GitHub's own fields, the line comments of a suggested review under their lines in Files changed. It reads all of this from Launchpad's own records (`/api/ext/*`), never from GitHub.

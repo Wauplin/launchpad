@@ -140,6 +140,10 @@ enum Command {
         /// The note this one answers (its ID).
         #[arg(long)]
         reply_to_note: Option<String>,
+        /// The pull request commit you inspected (40 hex digits), kept in a team note's record (workspaces with a team
+        /// bucket; refused on issues).
+        #[arg(long)]
+        head: Option<String>,
         #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true, required = true)]
         session_id: Option<String>,
     },
@@ -1770,7 +1774,7 @@ async fn run() -> Result<()> {
             Ok(())
         }
         Command::Note { command: Some(NoteCmd::Delete { ids, session_id }), .. } => remove_own(&paths, "/api/notes/delete", &ids, &session_id).await,
-        Command::Note { command: None, repo, number, body_file, suggest_file, reply_to, actions, reply_to_note, session_id } => {
+        Command::Note { command: None, repo, number, body_file, suggest_file, reply_to, actions, reply_to_note, head, session_id } => {
             let (Some(repo), Some(number), Some(body_file), Some(session_id)) = (repo, number, body_file, session_id) else {
                 anyhow::bail!("note needs --repo, --number, --body-file and --session-id (or `note delete <id>…`)");
             };
@@ -1779,7 +1783,7 @@ async fn run() -> Result<()> {
                 Some(f) => Some(std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?),
                 None => None,
             };
-            let value = Client::new(&paths)?.json("POST", "/api/notes", Some(serde_json::json!({"repo":repo,"number":number,"body":body,"suggest":suggest,"suggest_reply_to":reply_to,"suggest_actions":actions.to_json(),"reply_to":reply_to_note,"session_id":session_id}))).await?;
+            let value = Client::new(&paths)?.json("POST", "/api/notes", Some(serde_json::json!({"repo":repo,"number":number,"body":body,"suggest":suggest,"suggest_reply_to":reply_to,"suggest_actions":actions.to_json(),"reply_to":reply_to_note,"head":head,"session_id":session_id}))).await?;
             println!("{value}");
             Ok(())
         }

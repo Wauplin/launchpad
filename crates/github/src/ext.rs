@@ -404,6 +404,20 @@ pub struct ExtContext {
     pub login: Option<String>,
     /// Presets for messages to bots.
     pub presets: Vec<ExtPreset>,
+    /// The workspace's team bucket on Home (null: none): where Home writes every new note of this workspace.
+    pub team: Option<ExtTeam>,
+}
+
+/// Home's team bucket of the page's workspace, as the extension needs it.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct ExtTeam {
+    /// `namespace/name`.
+    pub bucket: String,
+    /// The repositories whose items take team notes (lowercase `owner/name`).
+    pub repos: Vec<String>,
+    pub hf_account: String,
+    /// The last upload or check that failed.
+    pub error: Option<String>,
 }
 
 /// The state of one row of a list page (pull requests, issues).
@@ -1052,6 +1066,10 @@ pub async fn context(app: &App, url: &str, workspace: Option<&str>) -> Result<Ex
         defaults: ExtDefaults { bot: default_bot(app, project, page.repo.as_deref(), ws.as_deref()).await, review: match page.repo.as_deref() { Some(r) => review_choice(app, r).await.unwrap_or(None), None => None } },
         login: d.login.clone(),
         presets: presets(app),
+        team: match ws.as_deref() {
+            Some(w) => crate::team::get(app, w).await.unwrap_or(None).map(|t| ExtTeam { bucket: t.bucket, repos: t.repos, hf_account: t.hf_account, error: t.error }),
+            None => None,
+        },
         page: page.clone(),
     };
     let Some(repo) = page.repo.as_deref() else { return Ok(out) };

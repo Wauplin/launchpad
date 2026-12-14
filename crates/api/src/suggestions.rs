@@ -28,6 +28,27 @@ pub fn router() -> Router<Ctx> {
         .route("/api/notes/read", post(read_notes))
         .route("/api/notes/{id}", axum::routing::delete(delete_note))
         .route(launchpad_http::agent_auth::NOTE_DELETE, post(agent_delete_note))
+        .route("/api/team", get(team_get).post(team_connect))
+        .route("/api/team/{workspace}", axum::routing::delete(team_disconnect))
+}
+#[derive(serde::Deserialize)]
+struct TeamQuery {
+    workspace: String,
+}
+/// The workspace's team bucket (null: none), as Home last checked it.
+async fn team_get(State(s): State<Ctx>, axum::extract::Query(q): axum::extract::Query<TeamQuery>) -> ApiResult<Value> {
+    Ok(Json(json!(launchpad_github::team::get(&s.app, &q.workspace).await?)))
+}
+/// `team.connect`: Home checks the private bucket with its own Hugging Face login (read and write), then makes it the
+/// workspace's destination of every new note.
+async fn team_connect(State(s): State<Ctx>, Json(q): Json<launchpad_github::team::Connect>) -> ApiResult<Value> {
+    let cfg = launchpad_github::team::connect(&s.app, &q).await.map_err(|e| crate::ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(json!(cfg)))
+}
+/// `team.disconnect`: new notes of the workspace stay on Home again; the bucket keeps its records.
+async fn team_disconnect(State(s): State<Ctx>, Path(workspace): Path<String>) -> ApiResult<Value> {
+    launchpad_github::team::disconnect(&s.app, &workspace).await.map_err(|e| crate::ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(json!({"ok": true})))
 }
 #[derive(serde::Deserialize)]
 struct NotesQuery {
@@ -51,11 +72,20 @@ async fn context_notes(State(s): State<Ctx>, axum::extract::Query(q): axum::extr
     use launchpad_github::notes;
     launchpad_github::items::validate(&q.repo)?;
     let list = notes::of_item(&s.app, &q.repo, q.number).await?;
-    Ok(Json(Value::Array(list.iter().filter(|n| n.workspace_id.as_deref() == Some(q.workspace.as_str())).map(notes::with_link).collect())))
+    let mut out: Vec<Value> = list.iter().filter(|n| n.workspace_id.as_deref() == Some(q.workspace.as_str())).map(notes::with_link).collect();
+    // The workspace's team bucket: its records of the item (an unreadable bucket is an error, never an empty list).
+    if let Some(cfg) = launchpad_github::team::get(&s.app, &q.workspace).await? {
+        let read = launchpad_github::team::read_item(&s.app, &cfg, &q.repo, q.number).await.map_err(|e| crate::ApiError::new(axum::http::StatusCode::BAD_GATEWAY, format!("could not read team bucket {}: {e:#}", cfg.bucket)))?;
+        for w in &read.warnings {
+            tracing::warn!("team bucket {}: left out {w}", cfg.bucket);
+        }
+        out.extend(read.records.iter().map(launchpad_github::team::readable));
+    }
+    Ok(Json(Value::Array(out)))
 }
 /// `launchpad note`: an agent's own write (`agent_auth` checks the body's `session_id`).
 async fn write_note(State(s): State<Ctx>, Json(q): Json<launchpad_github::notes::Write>) -> ApiResult<Value> {
-    Ok(Json(launchpad_github::notes::with_link(&launchpad_github::notes::write(&s.app, q).await?)))
+    Ok(Json(launchpad_github::notes::write(&s.app, q).await?.json()))
 }
 /// `note.write`: the owner's private note on an item's timeline, then a message to each agent that wrote about the
 /// item in the workspace (its bot's thread of the item, else its session), else to the item's default bot. The owner's
@@ -66,12 +96,13 @@ async fn write_owner_note(State(s): State<Ctx>, Json(q): Json<launchpad_github::
     let app = &s.app;
     let note = notes::write_owner(app, &q).await?;
     // Read live (never stored): whether it is a pull request, and its title, for the agents' message.
-    let item = launchpad_github::items::issue(app, &q.repo, q.number).await.map_err(|e| tracing::warn!("Owner note {}: reading {}#{}: {e:#}", note.id, q.repo, q.number)).ok();
+    let item = launchpad_github::items::issue(app, &q.repo, q.number).await.map_err(|e| tracing::warn!("Owner note {}: reading {}#{}: {e:#}", note.id(), q.repo, q.number)).ok();
     let pr = item.as_ref().is_some_and(|v| v["pull_request"].is_object());
     let url = format!("https://github.com/{}/{}/{}", q.repo, if pr { "pull" } else { "issues" }, q.number);
     let title = item.as_ref().and_then(|v| v["title"].as_str()).map(str::to_string);
     let refs = vec![GitHubRef { url: url.clone(), kind: if pr { "pr" } else { "issue" }.into(), repo: q.repo.clone(), number: Some(q.number), title }];
-    let text = notes::owner_message(app, &note, &url);
+    let team = matches!(note, notes::Written::Team(_));
+    let text = notes::owner_message(app, &q.repo, q.number, note.id(), &q.body, &url, team);
     let mut sent = vec![];
     for r in notes::recipients(app, &q.repo, q.number, &q.workspace).await.unwrap_or_default() {
         let context = MessageContext { github_refs: refs.clone(), ..Default::default() };
@@ -88,11 +119,11 @@ async fn write_owner_note(State(s): State<Ctx>, Json(q): Json<launchpad_github::
         };
         let error = result.err().map(|e| format!("{e:#}"));
         if let Some(e) = &error {
-            tracing::warn!("Owner note {}: message to {r:?}: {e}", note.id);
+            tracing::warn!("Owner note {}: message to {r:?}: {e}", note.id());
         }
         sent.push(json!({"recipient": r, "error": error}));
     }
-    Ok(Json(json!({"note": note, "sent": sent})))
+    Ok(Json(json!({"note": note.owner_json(), "sent": sent})))
 }
 /// `note.read`: the owner saw the agents' notes of an item, or marks every note of the workspace read.
 async fn read_notes(State(s): State<Ctx>, Json(q): Json<launchpad_github::notes::Read>) -> ApiResult<Value> {

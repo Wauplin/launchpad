@@ -235,6 +235,9 @@ route("GET", "/api/vault", () => ({
   git_email: "owner@example.com",
 }));
 route("GET", "/api/vault/leases", () => []);
+// Team notes: no team bucket in the demo; connecting one needs a real Hugging Face bucket.
+route("GET", "/api/team", () => null);
+route("POST", "/api/team", notInDemo);
 
 // MCP servers: a sample server whose destructive tool is off.
 let demoMcp = [{

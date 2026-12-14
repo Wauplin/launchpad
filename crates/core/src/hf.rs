@@ -24,6 +24,12 @@ pub(crate) fn last_line(err: &str) -> String {
     err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("no error output").chars().take(300).collect()
 }
 
+/// Uploads `data` to `key` of the bucket `namespace/name` with this machine's `hf` login (on Home: Home's own Hugging
+/// Face login, the same credential as `vault::home_token(HomeToken::Huggingface)`). Overwrites an existing object.
+pub async fn bucket_put(env: &UserEnv, bucket: &str, key: &str, data: Vec<u8>) -> Result<()> {
+    hf(env, &["buckets", "cp", "-", &format!("hf://buckets/{bucket}/{key}"), "--quiet"], Some(data)).await.map(|_| ())
+}
+
 pub async fn account(env: &UserEnv) -> Result<String> {
     let out = hf(env, &["auth", "whoami", "--format", "json"], None).await?;
     let value: serde_json::Value = serde_json::from_str(&out)?;

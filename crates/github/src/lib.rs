@@ -7,6 +7,8 @@ pub mod items;
 pub mod ledger;
 pub mod notes;
 pub mod suggestions;
+pub mod team;
+pub mod team_protocol;
 pub mod today;
 
 use anyhow::Result;
@@ -18,6 +20,7 @@ pub fn gen_types(cfg: &ts_rs::Config) -> Result<()> {
     ledger::LedgerRecord::export_all(cfg)?;
     notes::ItemNote::export_all(cfg)?;
     notes::Recipient::export_all(cfg)?;
+    team::TeamBucket::export_all(cfg)?;
     ext::ExtContext::export_all(cfg)?;
     ext::ExtRows::export_all(cfg)?;
     ext::ExtUnreadNotes::export_all(cfg)?;

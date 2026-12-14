@@ -70,6 +70,47 @@ pub struct Write {
     /// The note it answers (`--reply-to-note`).
     #[serde(default)]
     pub reply_to: Option<String>,
+    /// The commit a pull request was at (`--head`): kept in the team note's record (team notes only).
+    #[serde(default)]
+    pub head: Option<String>,
+}
+
+/// A note as it was written: a Home note (no team bucket in the workspace), or a record of the workspace's team bucket.
+pub enum Written {
+    Home(ItemNote),
+    Team(crate::team::Receipt),
+}
+
+impl Written {
+    /// What `launchpad note` prints: the note with its `url`.
+    pub fn json(&self) -> serde_json::Value {
+        match self {
+            Written::Home(n) => with_link(n),
+            Written::Team(r) => json!({"team": true, "id": r.id, "repo": r.repo, "number": r.number, "bucket": r.bucket, "path": r.path, "url": link(&r.repo, r.number, &r.id), "reply_to": r.reply_to, "suggestion_id": r.suggestion_id, "created_at": r.created_at, "visible_to": "every member of the team bucket"}),
+        }
+    }
+
+    /// The owner's note as `note.write` answers it (an `ItemNote`; a team note adds `team`, `bucket` and `path`).
+    pub fn owner_json(&self) -> serde_json::Value {
+        match self {
+            Written::Home(n) => json!(n),
+            Written::Team(r) => {
+                let n = ItemNote { id: r.id.clone(), repo: r.repo.clone(), number: r.number, workspace_id: Some(r.workspace_id.clone()), session_id: None, bot_id: None, author: "You".into(), by_owner: true, body: r.body.clone(), created_at: r.created_at, suggestion_id: None, reply_to: r.reply_to.clone(), seen_at: Some(r.created_at) };
+                let mut v = json!(n);
+                v["team"] = json!(true);
+                v["bucket"] = json!(r.bucket);
+                v["path"] = json!(r.path);
+                v
+            }
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Written::Home(n) => &n.id,
+            Written::Team(r) => &r.id,
+        }
+    }
 }
 
 /// The owner's private note (`note.write`).
@@ -141,41 +182,81 @@ async fn save(app: &App, note: &ItemNote) -> Result<()> {
     Ok(())
 }
 
+/// The Home Suggestion a note carries (`--suggest-file` and the action flags), created like `launchpad suggest comment`.
+struct NoteSuggestion {
+    suggest: Option<String>,
+    reply_to: Option<String>,
+    close: bool,
+    actions: Vec<crate::suggestions::ItemAction>,
+}
+
+async fn note_suggestion(app: &App, repo: &str, number: u64, session_id: &str, n: NoteSuggestion) -> Result<Option<String>> {
+    let NoteSuggestion { suggest, reply_to, close, actions } = n;
+    let body = suggest.filter(|t| !t.trim().is_empty());
+    let has_actions = close || !actions.is_empty();
+    if body.is_none() && !has_actions {
+        return Ok(None);
+    }
+    // Actions without a comment make an action-only suggestion (a close without a comment…).
+    let kind = if body.is_some() { crate::suggestions::SuggestionKind::Comment } else { crate::suggestions::SuggestionKind::Action };
+    let create = crate::suggestions::Create {
+        target: crate::suggestions::SuggestionTarget::GitHub { repo: repo.to_string(), number, reply_to: None },
+        reply_to,
+        kind,
+        body: body.unwrap_or_default(),
+        comments: vec![],
+        event: "COMMENT".into(),
+        head: None,
+        session_id: Some(session_id.to_string()),
+        merge: None,
+        run_ci: false,
+        close,
+        actions,
+        post: false,
+    };
+    Ok(Some(crate::suggestions::create(app, create).await?.id))
+}
+
 /// Appends the session's note about `repo#number`, with the suggested comment it carries (created like `launchpad
-/// suggest comment`). Links the session to the item like a suggestion does.
-pub async fn write(app: &App, q: Write) -> Result<ItemNote> {
+/// suggest comment`). Links the session to the item like a suggestion does. When the session's workspace has a team
+/// bucket, the note is a record of that bucket (`team::publish_note`) and its Suggestion is created only once the
+/// upload worked; a failed upload is an error (the note was not sent). Without a team bucket, a Home note as before.
+pub async fn write(app: &App, q: Write) -> Result<Written> {
     crate::items::validate(&q.repo)?;
     ensure!(q.number > 0, "invalid item number");
     check_body(&q.body)?;
     let s = app.sessions.get(&q.session_id).context("session not found")?;
     let workspace_id = launchpad_core::kb::workspace_of_session(app, &q.session_id).await;
-    let reply_to = check_reply(app, &q.repo, q.number, workspace_id.as_deref(), q.reply_to.as_deref()).await?;
     let bot = s.launch_spec.bot.as_ref();
-    let body = q.suggest.filter(|t| !t.trim().is_empty());
-    let has_actions = q.suggest_close || !q.suggest_actions.is_empty();
-    ensure!(body.is_some() || q.suggest_reply_to.is_none(), "--reply-to needs --suggest-file: the reply the owner posts");
-    let suggestion_id = if body.is_some() || has_actions {
-        // Actions without a comment make an action-only suggestion (a close without a comment…).
-        let kind = if body.is_some() { crate::suggestions::SuggestionKind::Comment } else { crate::suggestions::SuggestionKind::Action };
-        let create = crate::suggestions::Create {
-            target: crate::suggestions::SuggestionTarget::GitHub { repo: q.repo.clone(), number: q.number, reply_to: None },
-            reply_to: q.suggest_reply_to,
-            kind,
-            body: body.unwrap_or_default(),
-            comments: vec![],
-            event: "COMMENT".into(),
-            head: None,
-            session_id: Some(q.session_id.clone()),
-            merge: None,
-            run_ci: false,
-            close: q.suggest_close,
-            actions: q.suggest_actions,
-            post: false,
-        };
-        Some(crate::suggestions::create(app, create).await?.id)
-    } else {
-        None
+    let has_text = q.suggest.as_deref().is_some_and(|t| !t.trim().is_empty());
+    ensure!(has_text || q.suggest_reply_to.is_none(), "--reply-to needs --suggest-file: the reply the owner posts");
+    let team = match workspace_id.as_deref() {
+        Some(ws) => crate::team::get(app, ws).await?,
+        None => None,
     };
+    if let Some(cfg) = team {
+        let reply_to = q.reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+        let mut receipt = crate::team::publish_note(
+            app,
+            &cfg,
+            crate::team::NewNote { repo: &q.repo, number: q.number, text: q.body, reply_to, head: q.head, agent: Some(crate::team::agent_label(bot.map(|b| b.name.as_str()))), session_id: Some(q.session_id.clone()), bot_id: bot.map(|b| b.id.clone()) },
+        )
+        .await?;
+        match note_suggestion(app, &q.repo, q.number, &q.session_id, NoteSuggestion { suggest: q.suggest, reply_to: q.suggest_reply_to, close: q.suggest_close, actions: q.suggest_actions }).await {
+            Ok(Some(id)) => {
+                receipt.suggestion_id = Some(id);
+                crate::team::save_receipt(app, &receipt).await?;
+            }
+            Ok(None) => {}
+            Err(e) => anyhow::bail!("the team note {} was sent, but its suggested comment was not saved: {e:#}", receipt.id),
+        }
+        if let Err(e) = launchpad_core::ref_use::link(app, &q.session_id, &q.repo, q.number, None).await {
+            tracing::warn!("Note item link: {e:#}");
+        }
+        return Ok(Written::Team(receipt));
+    }
+    let reply_to = check_reply(app, &q.repo, q.number, workspace_id.as_deref(), q.reply_to.as_deref()).await?;
+    let suggestion_id = note_suggestion(app, &q.repo, q.number, &q.session_id, NoteSuggestion { suggest: q.suggest, reply_to: q.suggest_reply_to, close: q.suggest_close, actions: q.suggest_actions }).await?;
     let note = ItemNote {
         id: uuid::Uuid::new_v4().to_string(),
         repo: q.repo.clone(),
@@ -195,21 +276,27 @@ pub async fn write(app: &App, q: Write) -> Result<ItemNote> {
     if let Err(e) = launchpad_core::ref_use::link(app, &q.session_id, &q.repo, q.number, None).await {
         tracing::warn!("Note item link: {e:#}");
     }
-    Ok(note)
+    Ok(Written::Home(note))
 }
 
 /// A note Home itself writes on the session's behalf about what it did on GitHub at the session's request (`launchpad
 /// ci approve`), so the owner sees it in the item's timeline. It carries no suggestion and links the session to the item.
-pub async fn record(app: &App, session_id: &str, repo: &str, number: u64, body: String) -> Result<ItemNote> {
-    write(app, Write { repo: repo.to_string(), number, body, session_id: session_id.to_string(), suggest: None, suggest_reply_to: None, suggest_close: false, suggest_actions: vec![], reply_to: None }).await
+pub async fn record(app: &App, session_id: &str, repo: &str, number: u64, body: String) -> Result<Written> {
+    write(app, Write { repo: repo.to_string(), number, body, session_id: session_id.to_string(), suggest: None, suggest_reply_to: None, suggest_close: false, suggest_actions: vec![], reply_to: None, head: None }).await
 }
 
-/// Stores the owner's private note (`note.write`); the caller tells the agents (`recipients`).
-pub async fn write_owner(app: &App, q: &OwnerWrite) -> Result<ItemNote> {
+/// Stores the owner's private note (`note.write`); the caller tells the agents (`recipients`). With a team bucket in
+/// the workspace, a record of that bucket without an agent label (a failed upload is an error: not sent).
+pub async fn write_owner(app: &App, q: &OwnerWrite) -> Result<Written> {
     crate::items::validate(&q.repo)?;
     ensure!(q.number > 0, "invalid item number");
     check_body(&q.body)?;
     ensure!(launchpad_core::workspace::get(app, &q.workspace).await.is_ok(), "no such workspace");
+    if let Some(cfg) = crate::team::get(app, &q.workspace).await? {
+        let reply_to = q.reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+        let receipt = crate::team::publish_note(app, &cfg, crate::team::NewNote { repo: &q.repo, number: q.number, text: q.body.clone(), reply_to, head: None, agent: None, session_id: None, bot_id: None }).await?;
+        return Ok(Written::Team(receipt));
+    }
     let reply_to = check_reply(app, &q.repo, q.number, Some(&q.workspace), q.reply_to.as_deref()).await?;
     let note = ItemNote {
         id: uuid::Uuid::new_v4().to_string(),
@@ -227,7 +314,7 @@ pub async fn write_owner(app: &App, q: &OwnerWrite) -> Result<ItemNote> {
         seen_at: Some(launchpad_core::util::now_ms()),
     };
     save(app, &note).await?;
-    Ok(note)
+    Ok(Written::Home(note))
 }
 
 /// Every note of every item (old rows of another shape are left out). The table stays small: one row per note.
@@ -337,6 +424,15 @@ pub async fn recipients(app: &App, repo: &str, number: u64, workspace: &str) -> 
     for n in of_item(app, repo, number).await?.into_iter().filter(|n| !n.by_owner && n.workspace_id.as_deref() == Some(workspace)) {
         entries.push((n.created_at, n.bot_id, n.session_id, n.author));
     }
+    for r in crate::team::receipts(app, workspace, repo, number).await.unwrap_or_default() {
+        let Some(sid) = r.session_id.clone() else { continue };
+        let name = match (&r.bot_id, app.sessions.get(&sid)) {
+            (Some(_), Some(x)) => x.launch_spec.bot.as_ref().map(|b| b.name.clone()).unwrap_or_else(|| x.title.clone()),
+            (_, Some(x)) => x.title.clone(),
+            (_, None) => continue,
+        };
+        entries.push((r.created_at, r.bot_id, Some(sid), name));
+    }
     for s in crate::suggestions::list(app).await? {
         let crate::suggestions::SuggestionTarget::GitHub { repo: r, number: n, .. } = &s.target else { continue };
         let Some(sid) = s.session_id.as_deref() else { continue };
@@ -363,15 +459,14 @@ pub async fn recipients(app: &App, repo: &str, number: u64, workspace: &str) -> 
     Ok(out)
 }
 
-/// The message the owner's note sends each agent: the item, the note quoted, and how to answer.
-pub fn owner_message(app: &App, note: &ItemNote, url: &str) -> String {
-    let quoted = note.body.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+/// The message the owner's note sends each agent: the item, the note quoted, and how to answer. `team`: the note is a
+/// record of the workspace's team bucket, which every member reads.
+pub fn owner_message(app: &App, repo: &str, number: u64, id: &str, body: &str, url: &str, team: bool) -> String {
+    let quoted = body.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+    let audience = if team { "a team note: visible to every member of the workspace's team bucket; never posted on GitHub" } else { "only you agents and the owner see it; never posted on GitHub" };
     format!(
-        "The owner added a private note on {repo}#{n} ({url}) in Launchpad (only you agents and the owner see it; never posted on GitHub; its link: {link}):\n\n{quoted}\n\nAnswer only if you have something useful to add: read the item again if needed, then write a new private note with `{cli} note --repo {repo} --number {n} --reply-to-note {id} --body-file <file>` (a comment the owner could post on GitHub goes in `--suggest-file <file>`, never in the note body). Otherwise end your turn with no_update.",
-        repo = note.repo,
-        n = note.number,
-        id = note.id,
-        link = link(&note.repo, note.number, &note.id),
+        "The owner added a note on {repo}#{number} ({url}) in Launchpad ({audience}; its link: {link}):\n\n{quoted}\n\nAnswer only if you have something useful to add: read the item again if needed, then write a new note with `{cli} note --repo {repo} --number {number} --reply-to-note {id} --body-file <file>` (a comment the owner could post on GitHub goes in `--suggest-file <file>`, never in the note body). Otherwise end your turn with no_update.",
+        link = link(repo, number, id),
         cli = app.paths.cli_command(),
     )
 }
@@ -379,7 +474,7 @@ pub fn owner_message(app: &App, note: &ItemNote, url: &str) -> String {
 /// Included in every launched session, next to the suggestions' instruction.
 pub fn instruction(app: &App, session: &str) -> String {
     format!(
-        "Private notes are a private timeline of an issue or pull request, shown to the owner inside GitHub's timeline by the extension and never posted. Run `{cli} note --repo <owner/repo> --number <n> --body-file <file> --session-id {session}` (Markdown) to add a note when something new happened (new commits, new comments, the owner's note); each run appends a new note, so keep each one focused on what changed and never repeat earlier notes. Every action you recommend must be one click for the owner, never only prose or a quoted draft in the note (an \"Action: close …\" line or a draft inside the note cannot be clicked): text the owner could post on GitHub (a reply, a closing comment) goes in `--suggest-file <file>`, which the extension shows under the note as a comment the owner posts with one click (`--reply-to <comment>` as for `suggest comment`); every recommended action adds its flag, applied by the same click: `--close` (Comment and close; a pull request closes without merging; an issue may add `completed` or `not-planned`), `--duplicate-of <n>`, `--reopen`, and for pull requests `--request-reviewers <login,org/team>`, `--ready-for-review`, `--convert-to-draft` and `--update-branch`; these flags without `--suggest-file` show a one-click action without a comment (a close without comment); a recommended approval, merge, CI run or request for changes is a separate `suggest review` with `--event approve|request-changes`, `--merge` or `--run-ci`, which shows in the same timeline. Answer the owner's note with `--reply-to-note <note id>`. To point at another note (of this item or another one), put its link in your Markdown (`url` of `{cli} notes --repo <owner/repo> --number <n>`, which lists the item's notes; `note` prints the new note's `url`); links to issues, pull requests and comments (`#123`, `owner/repo#123`, GitHub URLs) show like on GitHub.",
+        "Private notes are a private timeline of an issue or pull request, shown to the owner inside GitHub's timeline by the extension and never posted. Run `{cli} note --repo <owner/repo> --number <n> --body-file <file> --session-id {session}` (Markdown) to add a note when something new happened (new commits, new comments, the owner's note); each run appends a new note, so keep each one focused on what changed and never repeat earlier notes. Every action you recommend must be one click for the owner, never only prose or a quoted draft in the note (an \"Action: close …\" line or a draft inside the note cannot be clicked): text the owner could post on GitHub (a reply, a closing comment) goes in `--suggest-file <file>`, which the extension shows under the note as a comment the owner posts with one click (`--reply-to <comment>` as for `suggest comment`); every recommended action adds its flag, applied by the same click: `--close` (Comment and close; a pull request closes without merging; an issue may add `completed` or `not-planned`), `--duplicate-of <n>`, `--reopen`, and for pull requests `--request-reviewers <login,org/team>`, `--ready-for-review`, `--convert-to-draft` and `--update-branch`; these flags without `--suggest-file` show a one-click action without a comment (a close without comment); a recommended approval, merge, CI run or request for changes is a separate `suggest review` with `--event approve|request-changes`, `--merge` or `--run-ci`, which shows in the same timeline. Answer the owner's note with `--reply-to-note <note id>`. To point at another note (of this item or another one), put its link in your Markdown (`url` of `{cli} notes --repo <owner/repo> --number <n>`, which lists the item's notes; `note` prints the new note's `url`); links to issues, pull requests and comments (`#123`, `owner/repo#123`, GitHub URLs) show like on GitHub. When the workspace has a team bucket (Settings → Team notes), every note goes to that private Hugging Face bucket and every team member reads it: keep credentials, private links, Home addresses and conversations out, add `--head <sha>` with the pull request commit you inspected, and when `note` fails the note was not sent (report it; never write it elsewhere).",
         cli = app.paths.cli_command()
     )
 }

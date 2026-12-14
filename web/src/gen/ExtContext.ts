@@ -9,6 +9,7 @@ import type { ExtPage } from "./ExtPage";
 import type { ExtPreset } from "./ExtPreset";
 import type { ExtReadyPush } from "./ExtReadyPush";
 import type { ExtSuggestion } from "./ExtSuggestion";
+import type { ExtTeam } from "./ExtTeam";
 import type { ExtWorkspace } from "./ExtWorkspace";
 
 /**
@@ -47,4 +48,8 @@ login: string | null,
 /**
  * Presets for messages to bots.
  */
-presets: Array<ExtPreset>, };
+presets: Array<ExtPreset>, 
+/**
+ * The workspace's team bucket on Home (null: none): where Home writes every new note of this workspace.
+ */
+team: ExtTeam | null, };

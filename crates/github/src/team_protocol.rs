@@ -1,0 +1,644 @@
+//! Team notes protocol v1 (`protocol/team-notes/v1/README.md`): Home's own parser, validator, paths and canonical
+//! writer. Pure: no network, no database. The extension's TypeScript module (`extension/src/team/protocol.ts`) follows
+//! the same rules; both run the fixtures of `protocol/team-notes/v1/fixtures`. Home writes notes with it (`team.rs`)
+//! and refuses every record it reads that does not pass it.
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+pub const VERSION: u64 = 1;
+pub const MAX_BYTES: usize = 65_536;
+const MAX_SAFE: u64 = 9_007_199_254_740_991;
+
+/// The class of a refused record, shared with the TypeScript validator and the fixtures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorClass {
+    Size,
+    Json,
+    Version,
+    Envelope,
+    Data,
+    Path,
+}
+
+impl ErrorClass {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Json => "json",
+            Self::Version => "version",
+            Self::Envelope => "envelope",
+            Self::Data => "data",
+            Self::Path => "path",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProtocolError {
+    pub class: ErrorClass,
+    pub message: String,
+}
+
+impl std::fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "invalid team record ({}): {}", self.class.code(), self.message)
+    }
+}
+impl std::error::Error for ProtocolError {}
+
+type Checked<T = ()> = Result<T, ProtocolError>;
+fn fail<T>(class: ErrorClass, message: impl Into<String>) -> Checked<T> {
+    Err(ProtocolError { class, message: message.into() })
+}
+use ErrorClass::{Data, Envelope};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct By {
+    pub hf: String,
+    pub github: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub repo: String,
+    pub number: u64,
+    /// `pr` or `issue`.
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NoteData {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Line {
+    pub path: String,
+    pub line: u64,
+    pub side: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Public {
+    Comment {
+        body: String,
+        #[serde(default, rename = "replyTo", skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+    },
+    Review {
+        event: String,
+        body: String,
+        lines: Vec<Line>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Action {
+    Close {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
+    Reopen,
+    Reviewers {
+        users: Vec<String>,
+        teams: Vec<String>,
+    },
+    Ready,
+    Draft,
+    Update,
+    Merge {
+        method: String,
+    },
+    Ci,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SuggestData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<Public>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AckData {
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultData {
+    pub suggestion: String,
+    pub step: String,
+    pub url: String,
+}
+
+/// The type's data; which one is decided by the record's `type` (`validate` checked they agree).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RecordData {
+    Note(NoteData),
+    Suggest(SuggestData),
+    Ack(AckData),
+    Result(ResultData),
+}
+
+/// One record, in canonical key order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub v: u64,
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub at: String,
+    pub by: By,
+    pub item: Item,
+    pub data: RecordData,
+}
+
+/// Pure: whether a JSON text repeats a key in one object (serde_json keeps only one). Assumes valid JSON.
+pub fn has_duplicate_keys(text: &str) -> bool {
+    struct Frame {
+        object: bool,
+        keys: std::collections::HashSet<String>,
+        expect_key: bool,
+    }
+    let b = text.as_bytes();
+    let mut stack: Vec<Frame> = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'{' => stack.push(Frame { object: true, keys: Default::default(), expect_key: true }),
+            b'[' => stack.push(Frame { object: false, keys: Default::default(), expect_key: false }),
+            b'}' | b']' => {
+                stack.pop();
+            }
+            b',' => {
+                if let Some(top) = stack.last_mut().filter(|t| t.object) {
+                    top.expect_key = true;
+                }
+            }
+            b'"' => {
+                let mut j = i + 1;
+                while j < b.len() && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                if let Some(top) = stack.last_mut().filter(|t| t.object && t.expect_key) {
+                    let key: String = serde_json::from_str(&text[i..=j.min(b.len() - 1)]).unwrap_or_default();
+                    if !top.keys.insert(key) {
+                        return true;
+                    }
+                    top.expect_key = false;
+                }
+                i = j;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_uuid4(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(c) })
+        && b[14] == b'4'
+        && matches!(b[19], b'8' | b'9' | b'a' | b'b')
+}
+fn chars_in(s: &str, max: usize, ok: impl Fn(char) -> bool) -> bool {
+    !s.is_empty() && s.len() <= max && s.chars().all(ok)
+}
+fn is_hf(s: &str) -> bool {
+    chars_in(s, 96, |c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+fn is_login(s: &str) -> bool {
+    chars_in(s, 39, |c| c.is_ascii_alphanumeric() || c == '-') && s.as_bytes()[0] != b'-'
+}
+/// Pure: a GitHub login as `by.github` takes it.
+pub fn valid_login(s: &str) -> bool {
+    is_login(s)
+}
+fn is_owner(s: &str) -> bool {
+    chars_in(s, 39, |c| c.is_ascii_alphanumeric() || c == '-')
+}
+fn is_name(s: &str) -> bool {
+    chars_in(s, 100, |c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) && s != "." && s != ".."
+}
+fn is_team(s: &str) -> bool {
+    s.split_once('/').is_some_and(|(o, n)| is_owner(o) && chars_in(n, 100, |c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+}
+fn is_head(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+fn non_empty(v: Option<&Value>) -> bool {
+    v.and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty())
+}
+fn positive(v: Option<&Value>) -> Option<u64> {
+    v.and_then(Value::as_u64).filter(|n| (1..=MAX_SAFE).contains(n))
+}
+fn control(s: &str) -> bool {
+    s.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f)
+}
+
+/// Pure: a valid `at`: `YYYY-MM-DDTHH:MM:SS.sssZ`, a real UTC date.
+pub fn valid_at(at: &str) -> bool {
+    let b = at.as_bytes();
+    let digits = |r: std::ops::Range<usize>| r.clone().all(|i| b[i].is_ascii_digit());
+    if b.len() != 24 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'.' || b[23] != b'Z' || !(digits(0..4) && digits(5..7) && digits(8..10) && digits(11..13) && digits(14..16) && digits(17..19) && digits(20..23)) {
+        return false;
+    }
+    let n = |r: std::ops::Range<usize>| at[r].parse::<u32>().unwrap_or(u32::MAX);
+    chrono::NaiveDate::from_ymd_opt(n(0..4) as i32, n(5..7), n(8..10)).is_some() && chrono::NaiveTime::from_hms_milli_opt(n(11..13), n(14..16), n(17..19), n(20..23)).is_some()
+}
+
+fn keys(o: &Map<String, Value>, required: &[&str], optional: &[&str], class: ErrorClass, what: &str) -> Checked {
+    for k in required {
+        if !o.contains_key(*k) {
+            return fail(class, format!("{what}: missing {k}"));
+        }
+    }
+    for k in o.keys() {
+        if !required.contains(&k.as_str()) && !optional.contains(&k.as_str()) {
+            return fail(class, format!("{what}: unknown key {k}"));
+        }
+    }
+    Ok(())
+}
+
+fn uuid(v: Option<&Value>, what: &str) -> Checked {
+    if v.and_then(Value::as_str).is_some_and(is_uuid4) { Ok(()) } else { fail(Data, format!("{what} must be a lowercase UUID v4")) }
+}
+
+fn check_line(l: &Value) -> Checked {
+    let Some(l) = l.as_object() else { return fail(Data, "a review line must be an object") };
+    keys(l, &["path", "line", "side", "body"], &["startLine"], Data, "review line")?;
+    let p = l["path"].as_str().unwrap_or("");
+    if p.is_empty() || p.len() > 1000 || p.starts_with('/') || p.contains('\\') || control(p) || p.split('/').any(|s| s.is_empty() || s == "." || s == "..") {
+        return fail(Data, "a review line needs a relative path");
+    }
+    let Some(line) = positive(l.get("line")) else { return fail(Data, "a review line needs a positive line") };
+    if !matches!(l["side"].as_str(), Some("LEFT" | "RIGHT")) {
+        return fail(Data, "a review line side is LEFT or RIGHT");
+    }
+    if !non_empty(l.get("body")) {
+        return fail(Data, "a review line needs a body");
+    }
+    if l.contains_key("startLine") && positive(l.get("startLine")).is_none_or(|s| s > line) {
+        return fail(Data, "startLine must be positive and not after line");
+    }
+    Ok(())
+}
+
+/// What `public` is, for the action rules: `Some((is_review, event))`.
+fn check_public(p: &Value, pr: bool) -> Checked<(bool, String)> {
+    let Some(p) = p.as_object() else { return fail(Data, "public must be an object") };
+    match p.get("kind").and_then(Value::as_str) {
+        Some("comment") => {
+            keys(p, &["kind", "body"], &["replyTo"], Data, "public comment")?;
+            if !non_empty(p.get("body")) {
+                return fail(Data, "a public comment needs a body");
+            }
+            if let Some(r) = p.get("replyTo") {
+                let r = r.as_str().unwrap_or("");
+                let num = |rest: &str| !rest.is_empty() && rest.len() <= 16 && !rest.starts_with('0') && rest.bytes().all(|c| c.is_ascii_digit());
+                let ok = r.strip_prefix("issuecomment-").is_some_and(num) || (pr && r.strip_prefix("discussion_r").is_some_and(num));
+                if !ok {
+                    return fail(Data, "public.replyTo must be issuecomment-<n>, or discussion_r<n> on a pull request");
+                }
+            }
+            Ok((false, String::new()))
+        }
+        Some("review") => {
+            if !pr {
+                return fail(Data, "a review is only for pull requests");
+            }
+            keys(p, &["kind", "event", "body", "lines"], &[], Data, "public review")?;
+            let event = p["event"].as_str().unwrap_or("");
+            if !matches!(event, "COMMENT" | "APPROVE" | "REQUEST_CHANGES") {
+                return fail(Data, "public.event must be COMMENT, APPROVE or REQUEST_CHANGES");
+            }
+            let Some(body) = p["body"].as_str() else { return fail(Data, "public.body must be a string") };
+            let Some(lines) = p["lines"].as_array() else { return fail(Data, "public.lines must be an array") };
+            for l in lines {
+                check_line(l)?;
+            }
+            if body.trim().is_empty() && lines.is_empty() && event != "APPROVE" {
+                return fail(Data, "an empty review body needs lines or APPROVE");
+            }
+            Ok((true, event.to_string()))
+        }
+        _ => fail(Data, "public.kind must be comment or review"),
+    }
+}
+
+fn check_action(a: &Value, pr: bool, public: Option<&(bool, String)>) -> Checked {
+    let Some(a) = a.as_object() else { return fail(Data, "an action must be an object") };
+    let op = a.get("op").and_then(Value::as_str).unwrap_or("");
+    let pr_only = || if pr { Ok(()) } else { fail(Data, format!("{op} is only for pull requests")) };
+    match op {
+        "close" | "reopen" => {
+            keys(a, &["op"], if op == "close" && !pr { &["reason"] } else { &[] }, Data, op)?;
+            if a.contains_key("reason") && !matches!(a["reason"].as_str(), Some("completed" | "not-planned")) {
+                return fail(Data, "close.reason is completed or not-planned");
+            }
+            if public.is_some_and(|p| p.0) {
+                return fail(Data, format!("{op} goes alone or with a comment"));
+            }
+        }
+        "reviewers" => {
+            pr_only()?;
+            keys(a, &["op", "users", "teams"], &[], Data, op)?;
+            let (Some(users), Some(teams)) = (a["users"].as_array(), a["teams"].as_array()) else { return fail(Data, "reviewers needs users and teams arrays") };
+            if users.is_empty() && teams.is_empty() {
+                return fail(Data, "reviewers needs at least one user or team");
+            }
+            if !users.iter().all(|u| u.as_str().is_some_and(is_login)) || !teams.iter().all(|t| t.as_str().is_some_and(is_team)) {
+                return fail(Data, "reviewers takes GitHub logins and org/team slugs");
+            }
+            let distinct = |l: &Vec<Value>| l.iter().collect::<std::collections::HashSet<_>>().len() == l.len();
+            if !distinct(users) || !distinct(teams) {
+                return fail(Data, "reviewers lists each one once");
+            }
+        }
+        "ready" | "draft" | "update" | "ci" => {
+            pr_only()?;
+            keys(a, &["op"], &[], Data, op)?;
+            if public.is_some() {
+                return fail(Data, format!("{op} goes alone"));
+            }
+        }
+        "merge" => {
+            pr_only()?;
+            keys(a, &["op", "method"], &[], Data, op)?;
+            if !matches!(a["method"].as_str(), Some("squash" | "merge" | "rebase")) {
+                return fail(Data, "merge.method is squash, merge or rebase");
+            }
+            if public.is_some_and(|p| !(p.0 && p.1 == "APPROVE")) {
+                return fail(Data, "merge goes alone or after an APPROVE review");
+            }
+        }
+        _ => return fail(Data, "unknown action"),
+    }
+    Ok(())
+}
+
+fn check_data(kind: &str, data: &Value, agent: bool, repo: &str, number: u64, pr: bool) -> Checked {
+    let Some(d) = data.as_object() else { return fail(Data, "data must be an object") };
+    let head = |required: bool| -> Checked {
+        match (pr, d.get("head")) {
+            (false, Some(_)) => fail(Data, "head is only for pull requests"),
+            (true, None) if required => fail(Data, "a pull request suggestion needs head"),
+            (true, Some(h)) if !h.as_str().is_some_and(is_head) => fail(Data, "head must be 40 lowercase hex digits"),
+            _ => Ok(()),
+        }
+    };
+    match kind {
+        "note" => {
+            keys(d, &["text"], &["replyTo", "head"], Data, "note")?;
+            if !non_empty(d.get("text")) {
+                return fail(Data, "a note needs text");
+            }
+            if d.contains_key("replyTo") {
+                uuid(d.get("replyTo"), "replyTo")?;
+            }
+            head(false)
+        }
+        "suggest" => {
+            keys(d, &["actions"], &["teamContext", "noteId", "supersedes", "head", "public"], Data, "suggest")?;
+            if d.contains_key("teamContext") && !non_empty(d.get("teamContext")) {
+                return fail(Data, "teamContext must not be empty");
+            }
+            for k in ["noteId", "supersedes"] {
+                if d.contains_key(k) {
+                    uuid(d.get(k), k)?;
+                }
+            }
+            head(true)?;
+            let public = d.get("public").map(|p| check_public(p, pr)).transpose()?;
+            let Some(actions) = d["actions"].as_array() else { return fail(Data, "actions must be an array") };
+            if actions.len() > 1 {
+                return fail(Data, "at most one action");
+            }
+            if actions.is_empty() && public.is_none() {
+                return fail(Data, "a suggestion needs public text or an action");
+            }
+            for a in actions {
+                check_action(a, pr, public.as_ref())?;
+            }
+            Ok(())
+        }
+        "ack" => {
+            keys(d, &["ids"], &[], Data, "ack")?;
+            if agent {
+                return fail(Data, "only people acknowledge");
+            }
+            let Some(ids) = d["ids"].as_array().filter(|l| (1..=100).contains(&l.len())) else { return fail(Data, "ack.ids holds 1 to 100 ids") };
+            for id in ids {
+                uuid(Some(id), "ack.ids")?;
+            }
+            if ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
+                return fail(Data, "ack.ids are distinct");
+            }
+            Ok(())
+        }
+        "result" => {
+            keys(d, &["suggestion", "step", "url"], &[], Data, "result")?;
+            uuid(d.get("suggestion"), "result.suggestion")?;
+            if !matches!(d["step"].as_str(), Some("public" | "action:0")) {
+                return fail(Data, "result.step is public or action:0");
+            }
+            let url = d["url"].as_str().unwrap_or("").to_lowercase();
+            let base = format!("https://github.com/{}/", repo.to_lowercase());
+            let ok = url.strip_prefix(&base).is_some_and(|rest| {
+                let (path, fragment) = rest.split_once('#').map_or((rest, None), |(p, f)| (p, Some(f)));
+                let target = path.strip_prefix("pull/").or_else(|| path.strip_prefix("issues/"));
+                target == Some(number.to_string().as_str()) && fragment.is_none_or(|f| chars_in(f, 200, |c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-')))
+            });
+            if !ok {
+                return fail(Data, "result.url must link this item on github.com");
+            }
+            Ok(())
+        }
+        _ => fail(Envelope, "type must be note, suggest, ack or result"),
+    }
+}
+
+/// Validates a parsed record (no path check): version, envelope, then the type's data.
+pub fn validate(value: &Value) -> Checked {
+    let Some(o) = value.as_object() else { return fail(ErrorClass::Json, "a record is a JSON object") };
+    let Some(v) = o.get("v") else { return fail(Envelope, "missing v") };
+    if v.as_u64() != Some(VERSION) || !v.is_u64() {
+        return fail(ErrorClass::Version, format!("unsupported version {v}"));
+    }
+    keys(o, &["v", "id", "type", "at", "by", "item", "data"], &[], Envelope, "record")?;
+    if !o["id"].as_str().is_some_and(is_uuid4) {
+        return fail(Envelope, "id must be a lowercase UUID v4");
+    }
+    let kind = o["type"].as_str().unwrap_or("");
+    if !matches!(kind, "note" | "suggest" | "ack" | "result") {
+        return fail(Envelope, "type must be note, suggest, ack or result");
+    }
+    if !o["at"].as_str().is_some_and(valid_at) {
+        return fail(Envelope, "at must be UTC with three fractional digits");
+    }
+    let Some(by) = o["by"].as_object() else { return fail(Envelope, "by must be an object") };
+    keys(by, &["hf", "github"], &["agent"], Envelope, "by")?;
+    if !by["hf"].as_str().is_some_and(is_hf) {
+        return fail(Envelope, "by.hf must be a Hugging Face account name");
+    }
+    if !by["github"].as_str().is_some_and(is_login) {
+        return fail(Envelope, "by.github must be a GitHub login");
+    }
+    if let Some(a) = by.get("agent")
+        && !a.as_str().is_some_and(|a| !a.trim().is_empty() && a.chars().count() <= 100 && !control(a))
+    {
+        return fail(Envelope, "by.agent must be a short label");
+    }
+    let Some(item) = o["item"].as_object() else { return fail(Envelope, "item must be an object") };
+    keys(item, &["repo", "number", "kind"], &[], Envelope, "item")?;
+    let repo = item["repo"].as_str().unwrap_or("");
+    if !repo.split_once('/').is_some_and(|(owner, name)| is_owner(owner) && is_name(name)) {
+        return fail(Envelope, "item.repo must be owner/name on github.com");
+    }
+    let Some(number) = positive(item.get("number")) else { return fail(Envelope, "item.number must be a positive safe integer") };
+    let pr = match item["kind"].as_str() {
+        Some("pr") => true,
+        Some("issue") => false,
+        _ => return fail(Envelope, "item.kind must be pr or issue"),
+    };
+    check_data(kind, &o["data"], by.contains_key("agent"), repo, number, pr)
+}
+
+/// Pure: `at` without `-`, `:` and `.` (`20261214T090000000Z`).
+pub fn compact_at(at: &str) -> String {
+    at.chars().filter(|c| !matches!(c, '-' | ':' | '.')).collect()
+}
+
+/// Pure: the prefix of an item's records (with a final slash).
+pub fn item_prefix(repo: &str, number: u64) -> String {
+    format!("v1/items/{}/{number}/", repo.to_lowercase())
+}
+
+/// Pure: where a record goes in the bucket.
+pub fn path_of(r: &Record) -> String {
+    format!("{}{}.{}.{}.{}.json", item_prefix(&r.item.repo, r.item.number), compact_at(&r.at), r.by.hf, r.kind, r.id)
+}
+
+/// Parses and validates a record's bytes, and checks them against their path when given.
+pub fn parse(text: &str, path: Option<&str>) -> Checked<Record> {
+    if text.len() > MAX_BYTES {
+        return fail(ErrorClass::Size, "a record holds at most 64 KiB");
+    }
+    let Ok(value) = serde_json::from_str::<Value>(text) else { return fail(ErrorClass::Json, "not JSON") };
+    if has_duplicate_keys(text) {
+        return fail(ErrorClass::Json, "a key is repeated");
+    }
+    validate(&value)?;
+    let record: Record = serde_json::from_value(value).map_err(|e| ProtocolError { class: Data, message: format!("{e}") })?;
+    if let Some(p) = path
+        && path_of(&record) != p
+    {
+        return fail(ErrorClass::Path, "the path does not match the record");
+    }
+    Ok(record)
+}
+
+/// Pure: the record in canonical form (keys in protocol order, two spaces, LF, final newline).
+pub fn canonical(r: &Record) -> String {
+    let mut out = serde_json::to_string_pretty(r).expect("a record serializes");
+    out.push('\n');
+    out
+}
+
+/// A new note (fresh UUID v4, `at` from `now_ms`), validated like any record Home reads, so Home never uploads what
+/// readers refuse.
+pub fn new_note(by: By, item: Item, data: NoteData, now_ms: i64) -> Checked<Record> {
+    let at = chrono::DateTime::from_timestamp_millis(now_ms).map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()).unwrap_or_default();
+    let record = Record { v: VERSION, id: uuid::Uuid::new_v4().to_string(), kind: "note".into(), at, by, item, data: RecordData::Note(data) };
+    let text = canonical(&record);
+    if text.len() > MAX_BYTES {
+        return fail(ErrorClass::Size, "a note holds at most 64 KiB once written as a record");
+    }
+    validate(&serde_json::to_value(&record).expect("a record serializes"))?;
+    Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        name: String,
+        path: String,
+        text: String,
+        #[serde(default)]
+        error: Option<String>,
+    }
+
+    fn fixtures(text: &str) -> Vec<Fixture> {
+        serde_json::from_str(text).expect("fixtures")
+    }
+
+    #[test]
+    fn valid_fixtures_parse_and_stay_canonical() {
+        for f in fixtures(include_str!("../../../protocol/team-notes/v1/fixtures/valid.json")) {
+            let r = parse(&f.text, Some(&f.path)).unwrap_or_else(|e| panic!("{}: {e}", f.name));
+            assert_eq!(canonical(&r), f.text, "{}", f.name);
+            assert_eq!(path_of(&r), f.path, "{}", f.name);
+        }
+    }
+
+    #[test]
+    fn invalid_fixtures_are_refused_with_their_class() {
+        for f in fixtures(include_str!("../../../protocol/team-notes/v1/fixtures/invalid.json")) {
+            match parse(&f.text, Some(&f.path)) {
+                Ok(_) => panic!("{}: accepted", f.name),
+                Err(e) => assert_eq!(Some(e.class.code()), f.error.as_deref(), "{}: {}", f.name, e.message),
+            }
+        }
+    }
+
+    #[test]
+    fn new_notes_are_valid_and_placed_by_their_path() {
+        let by = By { hf: "alice".into(), github: "alice".into(), agent: Some("Reviewer (Launchpad)".into()) };
+        let item = Item { repo: "Example-Org/Repo".into(), number: 3, kind: "issue".into() };
+        let r = new_note(by.clone(), item.clone(), NoteData { text: "Hello".into(), reply_to: None, head: None }, 1_797_238_800_000).unwrap();
+        assert_eq!(r.at, "2026-12-14T09:00:00.000Z");
+        assert!(path_of(&r).starts_with("v1/items/example-org/repo/3/20261214T090000000Z.alice.note."));
+        assert_eq!(parse(&canonical(&r), Some(&path_of(&r))).unwrap(), r);
+        assert!(new_note(by.clone(), item.clone(), NoteData { text: " ".into(), reply_to: None, head: None }, 0).is_err());
+        assert!(new_note(by, item, NoteData { text: "x".into(), reply_to: None, head: Some("0".repeat(40)) }, 0).is_err(), "a head on an issue");
+    }
+
+    #[test]
+    fn duplicate_keys_are_found_at_any_depth_not_inside_strings() {
+        assert!(!has_duplicate_keys(r#"{"a": 1, "b": {"a": 2}}"#));
+        assert!(!has_duplicate_keys(r#"{"a": "\"a\": 1", "b": [{"c": 1}, {"c": 2}]}"#));
+        assert!(has_duplicate_keys(r#"{"a": 1, "b": {"c": 2, "c": 3}}"#));
+        assert!(has_duplicate_keys(r#"{"a": 1, "a": 2}"#));
+    }
+}

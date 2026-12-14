@@ -1,0 +1,67 @@
+[
+  {
+    "name": "note on a pull request by an agent",
+    "path": "v1/items/example-org/example-repo/42/20261214T090000000Z.bob-hf.note.00000000-0000-4000-8000-000000000001.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000001\",\n  \"type\": \"note\",\n  \"at\": \"2026-12-14T09:00:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\",\n    \"agent\": \"Reviewer (Launchpad)\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"text\": \"Reproduced offline. The new test passes at this head.\",\n    \"head\": \"0123456789abcdef0123456789abcdef01234567\"\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: approve and merge",
+    "path": "v1/items/example-org/example-repo/42/20261214T090100000Z.bob-hf.suggest.00000000-0000-4000-8000-000000000002.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000002\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T09:01:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\",\n    \"agent\": \"Reviewer (Launchpad)\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"noteId\": \"00000000-0000-4000-8000-000000000001\",\n    \"head\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"public\": {\n      \"kind\": \"review\",\n      \"event\": \"APPROVE\",\n      \"body\": \"Thanks for the regression test!\",\n      \"lines\": []\n    },\n    \"actions\": [\n      {\n        \"op\": \"merge\",\n        \"method\": \"squash\"\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "acknowledgment",
+    "path": "v1/items/example-org/example-repo/42/20261214T090200000Z.alice.ack.00000000-0000-4000-8000-000000000003.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000003\",\n  \"type\": \"ack\",\n  \"at\": \"2026-12-14T09:02:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"ids\": [\n      \"00000000-0000-4000-8000-000000000001\",\n      \"00000000-0000-4000-8000-000000000002\"\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "result of a posted review",
+    "path": "v1/items/example-org/example-repo/42/20261214T090300000Z.alice.result.00000000-0000-4000-8000-000000000004.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000004\",\n  \"type\": \"result\",\n  \"at\": \"2026-12-14T09:03:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"suggestion\": \"00000000-0000-4000-8000-000000000002\",\n    \"step\": \"public\",\n    \"url\": \"https://github.com/example-org/example-repo/pull/42#pullrequestreview-999\"\n  }\n}\n"
+  },
+  {
+    "name": "reply to a note",
+    "path": "v1/items/example-org/example-repo/42/20261214T090400000Z.alice.note.00000000-0000-4000-8000-000000000005.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000005\",\n  \"type\": \"note\",\n  \"at\": \"2026-12-14T09:04:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"text\": \"Agreed, but let's wait for CI on **Windows**.\\n\\n- [ ] check logs\",\n    \"replyTo\": \"00000000-0000-4000-8000-000000000001\"\n  }\n}\n"
+  },
+  {
+    "name": "note on an issue",
+    "path": "v1/items/example-org/example-repo/7/20261214T100000000Z.alice.note.00000000-0000-4000-8000-000000000006.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000006\",\n  \"type\": \"note\",\n  \"at\": \"2026-12-14T10:00:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 7,\n    \"kind\": \"issue\"\n  },\n  \"data\": {\n    \"text\": \"Duplicate of an older report, I think. Ünïcödé ✓\"\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: comment and close an issue",
+    "path": "v1/items/example-org/example-repo/7/20261214T100100000Z.bob-hf.suggest.00000000-0000-4000-8000-000000000007.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000007\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T10:01:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\",\n    \"agent\": \"Reviewer (Launchpad)\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 7,\n    \"kind\": \"issue\"\n  },\n  \"data\": {\n    \"teamContext\": \"Same stack trace as #3.\",\n    \"noteId\": \"00000000-0000-4000-8000-000000000006\",\n    \"public\": {\n      \"kind\": \"comment\",\n      \"body\": \"Closing as a duplicate of #3, thanks for the report!\",\n      \"replyTo\": \"issuecomment-123\"\n    },\n    \"actions\": [\n      {\n        \"op\": \"close\",\n        \"reason\": \"not-planned\"\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: review with a line range, revising another",
+    "path": "v1/items/example-org/example-repo/42/20261214T090500000Z.bob-hf.suggest.00000000-0000-4000-8000-000000000008.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000008\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T09:05:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\",\n    \"agent\": \"Reviewer (Launchpad)\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"supersedes\": \"00000000-0000-4000-8000-000000000002\",\n    \"head\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"public\": {\n      \"kind\": \"review\",\n      \"event\": \"REQUEST_CHANGES\",\n      \"body\": \"\",\n      \"lines\": [\n        {\n          \"path\": \"src/app.py\",\n          \"line\": 12,\n          \"side\": \"RIGHT\",\n          \"body\": \"```suggestion\\nreturn None\\n```\",\n          \"startLine\": 10\n        }\n      ]\n    },\n    \"actions\": []\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: request reviewers",
+    "path": "v1/items/example-org/example-repo/42/20261214T090600000Z.bob-hf.suggest.00000000-0000-4000-8000-000000000009.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000009\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T09:06:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"head\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"actions\": [\n      {\n        \"op\": \"reviewers\",\n        \"users\": [\n          \"alice\"\n        ],\n        \"teams\": [\n          \"example-org/maintainers\"\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: run CI",
+    "path": "v1/items/example-org/example-repo/42/20261214T090700000Z.bob-hf.suggest.00000000-0000-4000-8000-000000000010.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000010\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T09:07:00.000Z\",\n  \"by\": {\n    \"hf\": \"bob-hf\",\n    \"github\": \"Bob\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 42,\n    \"kind\": \"pr\"\n  },\n  \"data\": {\n    \"head\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"actions\": [\n      {\n        \"op\": \"ci\"\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "suggestion: comment and reopen",
+    "path": "v1/items/example-org/example-repo/7/20261214T100200000Z.alice.suggest.00000000-0000-4000-8000-000000000011.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000011\",\n  \"type\": \"suggest\",\n  \"at\": \"2026-12-14T10:02:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 7,\n    \"kind\": \"issue\"\n  },\n  \"data\": {\n    \"public\": {\n      \"kind\": \"comment\",\n      \"body\": \"Reopening: it happens again.\"\n    },\n    \"actions\": [\n      {\n        \"op\": \"reopen\"\n      }\n    ]\n  }\n}\n"
+  },
+  {
+    "name": "result of an action",
+    "path": "v1/items/example-org/example-repo/7/20261214T100300000Z.alice.result.00000000-0000-4000-8000-000000000012.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000012\",\n  \"type\": \"result\",\n  \"at\": \"2026-12-14T10:03:00.000Z\",\n  \"by\": {\n    \"hf\": \"alice\",\n    \"github\": \"alice\"\n  },\n  \"item\": {\n    \"repo\": \"example-org/example-repo\",\n    \"number\": 7,\n    \"kind\": \"issue\"\n  },\n  \"data\": {\n    \"suggestion\": \"00000000-0000-4000-8000-000000000007\",\n    \"step\": \"action:0\",\n    \"url\": \"https://github.com/example-org/example-repo/issues/7\"\n  }\n}\n"
+  },
+  {
+    "name": "mixed case names",
+    "path": "v1/items/example-org/example.repo/9001/20261214T090800000Z.Carol_X.note.00000000-0000-4000-8000-000000000013.json",
+    "text": "{\n  \"v\": 1,\n  \"id\": \"00000000-0000-4000-8000-000000000013\",\n  \"type\": \"note\",\n  \"at\": \"2026-12-14T09:08:00.000Z\",\n  \"by\": {\n    \"hf\": \"Carol_X\",\n    \"github\": \"carol-x\"\n  },\n  \"item\": {\n    \"repo\": \"Example-Org/Example.Repo\",\n    \"number\": 9001,\n    \"kind\": \"issue\"\n  },\n  \"data\": {\n    \"text\": \"Mixed case repository names are lowercase in paths.\"\n  }\n}\n"
+  }
+]

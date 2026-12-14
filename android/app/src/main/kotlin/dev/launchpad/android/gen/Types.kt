@@ -773,6 +773,7 @@ data class ExtContext(
     val defaults: ExtDefaults = ExtDefaults(),
     val login: String? = null,
     val presets: List<ExtPreset> = emptyList(),
+    val team: ExtTeam? = null,
 )
 
 @Serializable
@@ -950,6 +951,14 @@ data class ExtSuggestion(
     val created_at: Double = 0.0,
     val author: String = "",
     val body: String = "",
+)
+
+@Serializable
+data class ExtTeam(
+    val bucket: String = "",
+    val repos: List<String> = emptyList(),
+    val hf_account: String = "",
+    val error: String? = null,
 )
 
 @Serializable
@@ -3088,6 +3097,19 @@ data class TaskWorktree(
 data class TaskWrite(
     val result: String = "",
     val task: Task = Task(),
+)
+
+@Serializable
+data class TeamBucket(
+    val workspace_id: String = "",
+    val bucket: String = "",
+    val repos: List<String> = emptyList(),
+    val hf_account: String = "",
+    val github_login: String = "",
+    val connected_at: Double = 0.0,
+    val checked_at: Double = 0.0,
+    val error: String? = null,
+    val dry_run: Boolean = false,
 )
 
 @Serializable
