@@ -81,6 +81,27 @@ This installs Home as a systemd user service (`launchpad daemon`). Home runs no 
 
 The [getting started guide](docs/getting-started.md) covers runners, prebuilt packages, headless servers, the first run and your first agent.
 
+## Install the browser extension
+
+The Chrome extension (Chrome 116 or newer) brings Launchpad into github.com: your agents' work, private notes and [team notes](docs/team-notes.md) in each issue and pull request. It works with a Home, with only a team bucket, or with both.
+
+1. Get the extension:
+   - **From a source checkout** (needed for features newer than the latest release, such as team notes). Use Node 24 and pnpm through Corepack:
+     ```sh
+     git clone https://github.com/Wauplin/launchpad.git
+     cd launchpad/web && pnpm install --frozen-lockfile
+     cd ../extension && pnpm install --frozen-lockfile && pnpm build
+     ```
+     The extension is in `extension/dist`.
+   - **From a release**: download `launchpad-chrome-extension.zip` from the [GitHub releases](https://github.com/Wauplin/launchpad/releases) and unzip it into a folder of its own.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and choose the folder. Pin Launchpad to the toolbar.
+3. Click the toolbar button to open the side panel, then **Sign in with Hugging Face**.
+4. Choose what to connect:
+   - **Find my Home** (or **Use an address**) connects your Launchpad Home.
+   - **Connect a team bucket** connects an existing private Hugging Face bucket or creates a new one for your team's notes; with a Home connected, keep **Also use it for Home's agents** ticked so your agents' `launchpad note` notes go there too, even while Chrome is closed.
+
+Sign-in needs a Hugging Face OAuth app (scopes `openid profile read-repos write-repos manage-repos`; the last two only for team notes). Release builds include the repository's client ID; a source build takes one in `extension/.env.local` (`VITE_HF_CLIENT_ID`) or in the panel's **Settings**, see [Sign in with Hugging Face](extension/README.md#sign-in-with-hugging-face). The [extension README](extension/README.md) covers every feature, permission and safety rule; [team notes](docs/team-notes.md) covers the bucket setup and privacy model.
+
 ## Documentation
 
 - [Getting started](docs/getting-started.md): install Home, add a runner, onboarding tour, setup and first agent.
