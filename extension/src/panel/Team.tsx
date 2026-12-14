@@ -94,10 +94,22 @@ export function TeamSetup({ state, back }: { state: ConnectionState; back: () =>
   const [github, setGithub] = useState(state.github_login ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // With a Home: its agents write to the bucket only once Home holds it too (Home checks it with its own login).
+  const ws = state.home && state.phase === "online" ? state.workspace : null;
+  const wsName = state.workspaces.find((w) => w.id === ws)?.name ?? "this workspace";
+  const [forHome, setForHome] = useState(true);
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true); setError(null);
-    void request("team.connect", { bucket, repos: repos.split(/[\s,]+/), github, create }).then(back).catch((e) => setError(message(e))).finally(() => setBusy(false));
+    void (async () => {
+      await request("team.connect", { bucket, repos: repos.split(/[\s,]+/), github, create });
+      if (ws && forHome) {
+        try { await request("team.home.set", { workspace: ws }); } catch (e) {
+          throw new Error(`The bucket is connected in this browser, but Home did not take it for ${wsName}, so its agents' notes still stay on Home: ${message(e)} Fix it, then use Settings → Team notes → Use for Home's agents.`);
+        }
+      }
+      back();
+    })().catch((e) => setError(message(e))).finally(() => setBusy(false));
   };
   return <div className="x-app">
     <header className="x-top">
@@ -115,6 +127,7 @@ export function TeamSetup({ state, back }: { state: ConnectionState; back: () =>
       <label className="x-small x-faint">Your GitHub login<input className="x-field" style={{ marginTop: 4 }} required placeholder="octocat" value={github} onChange={(e) => setGithub(e.target.value)} spellCheck={false} autoComplete="off" /></label>
       <small className="x-faint">Hugging Face asks for read and write access together ({create ? "and the right to create a repository, " : ""}write access is not limited to this bucket: it covers what your account can write). Launchpad checks both on this bucket before keeping it; read access alone cannot finish setup. Notes go only to this bucket, and only for these repositories.</small>
       {create && <small className="x-faint">Launchpad creates the bucket as private and adds a short README.md and PROTOCOL.md to it.</small>}
+      {ws && <label className="x-small" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}><input type="checkbox" checked={forHome} onChange={(e) => setForHome(e.target.checked)} /><span>Also use it for Home's agents in {wsName}: every new note of that workspace then goes to this bucket, also while Chrome is closed. Home checks the bucket with its own Hugging Face login.</span></label>}
       {error && <p className="x-error" role="alert">{error}</p>}
       <button className="x-btn x-pri" type="submit" disabled={busy || !state.client_id}>{busy ? "Connecting…" : create ? "Create and connect" : "Connect"}</button>
       {!state.client_id && <small className="x-muted">Sign in with Hugging Face is not configured: set its client ID in Settings first.</small>}

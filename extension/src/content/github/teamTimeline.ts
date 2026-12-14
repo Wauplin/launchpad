@@ -158,7 +158,7 @@ function markDone(page: ItemPage, e: TeamEntry, step: "public" | "action:0") {
 }
 
 /** The note box above GitHub's comment form: the team composer, or a prompt to connect a team bucket. */
-export function renderNoteBox(page: ItemPage, ctx: ExtContext | null, ws: string | null, form: Element) {
+export function renderNoteBox(page: ItemPage, ctx: ExtContext | null, ws: string | null, form: Element): HTMLElement | null {
   const key = keyOf(page);
   const view = views.get(key) ?? null;
   const viaHome = !!team && !!ws && homeBucket(ctx) === team.bucket;
@@ -166,6 +166,8 @@ export function renderNoteBox(page: ItemPage, ctx: ExtContext | null, ws: string
   const last = status?.key === key ? status : null;
   const unread = view?.entries.filter((e) => e.unread) ?? [];
   const fingerprint = JSON.stringify([page.url, team?.bucket, team?.status, team?.repos, !!view, view?.fetched_at, view?.unsent, target, last, busy, viaHome, loadErrors.get(key), unread.length]);
+  // Neither a team bucket nor Home's context: nothing on the page (an extension that is not connected draws nothing).
+  if (!team && !ctx) { unmount(BOX); return null; }
   const w = mount(BOX, fingerprint, form, "beforebegin", "card");
   if (!w.fresh) return w.host;
   const card = h("div", { class: "lp-card lp-notebox" });

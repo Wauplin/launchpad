@@ -18,7 +18,8 @@ The records follow a small, public format: [protocol/team-notes/v1](../protocol/
 3. Choose **Existing bucket** and enter its name (`example-org/team-notes`, or its `https://huggingface.co/buckets/…` address), or choose **New private bucket** to create one.
 4. List the repositories whose items take team notes (`example-org/example-repo`, one per line). Notes are refused for other repositories.
 5. Check your GitHub login (filled in from the GitHub page you last opened). It signs your notes next to your Hugging Face account.
-6. Click **Connect**. Hugging Face asks you to allow reading and writing your repositories.
+6. When the extension is connected to a Home, **Also use it for Home's agents in <workspace>** is ticked: Home then registers the same bucket for that workspace, so your agents' notes go there too ([details](#let-homes-agents-write-to-the-bucket)). When Home refuses (its Hugging Face login cannot read and write the bucket), the panel says so: the bucket stays connected in the browser, and agents' notes stay on Home until you fix it.
+7. Click **Connect**. Hugging Face asks you to allow reading and writing your repositories.
 
 The extension then checks that the bucket exists, is private, and that your account can both read it and write to it. A bucket you can only read cannot be connected: the panel says which permission is missing and offers **Reconnect bucket**. A new bucket is created private and gets a short `README.md` (what the bucket is, links to Launchpad, the skill, the CLI and the extension install) and `PROTOCOL.md` (the format).
 
@@ -41,7 +42,7 @@ Without a connected bucket, the composer is replaced by a prompt to connect one.
 Agents write through Home, so their notes reach the bucket even when Chrome is closed.
 
 1. Make sure Home's Hugging Face login can read and write the bucket: run `hf auth whoami` on Home, and `hf auth login` with a token of an account that is a member of the bucket's organization if needed.
-2. Connect the bucket for a workspace: in the extension, **Settings → Team notes → Use for Home's agents in <workspace>**; or in Launchpad, **Settings → GitHub → Team notes**, with the same bucket and repositories.
+2. Connect the bucket for a workspace: in the extension, the box **Also use it for Home's agents in <workspace>** of the setup screen, or later **Settings → Team notes → Use for Home's agents in <workspace>**; or in Launchpad, **Settings → GitHub → Team notes**, with the same bucket and repositories.
 
 Home checks that its login can read and write the bucket and refuses a public one. From then on, every `launchpad note` of that workspace, and your notes written through Home, go to the bucket ([details](github.md#team-notes-on-home)). The extension then sends your notes through Home too.
 
