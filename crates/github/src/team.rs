@@ -140,7 +140,8 @@ pub async fn get(app: &App, workspace: &str) -> Result<Option<TeamBucket>> {
             Ok(c.query_row("SELECT json FROM team_bucket WHERE workspace=?1", [ws], |r| r.get(0)).optional()?)
         })
         .await?;
-    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
+    // A row Home cannot read is an error, never "no team bucket": notes would silently stay on Home.
+    json.map(|j| serde_json::from_str(&j).context("the workspace's team bucket record is unreadable: connect the bucket again in Settings → GitHub → Team notes")).transpose()
 }
 
 async fn save(app: &App, cfg: &TeamBucket) -> Result<()> {
