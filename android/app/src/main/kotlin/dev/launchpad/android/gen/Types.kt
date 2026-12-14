@@ -324,10 +324,6 @@ data class Channel(
     val purpose: String = "",
     val paused: Boolean = false,
     val blocked: Boolean = false,
-    val hop_limit: Double = 0.0,
-    val hourly_limit: Double = 0.0,
-    val allowance: Double = 0.0,
-    val reset_at: Double = 0.0,
     val archived: Boolean = false,
     val created_by: String = "",
     val created_at: Double = 0.0,
@@ -340,8 +336,6 @@ data class Channel(
     val last_text: String? = null,
     val unread: Double = 0.0,
     val attention: Double = 0.0,
-    val hour_count: Double = 0.0,
-    val last_hops: Double = 0.0,
 )
 
 @Serializable

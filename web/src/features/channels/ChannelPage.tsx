@@ -1,8 +1,7 @@
 // A bot channel or DM (one page for both, in the Chats frame): the header (name, state, purpose and members, Settings
 // and × back to Chats, archiving nothing), the messages (newest at
 // the bottom, opened tail-first, older pages as you scroll up), each with its deliveries as muted lines (who woke up
-// and why, who is busy, who was skipped and why), the loop-guard footer once bots answer each other (Allow 10 more
-// when a limit stopped a delivery) and your message box with @ suggestions of the member bots. Only a bot that asks
+// and why, who is busy, who was skipped and why), and your message box with @ suggestions of the member bots. Only a bot that asks
 // you (or mentions you) adds a Today row; the page marks the channel read once a used, focused window showed it. Its
 // settings (`ChannelSettingsPage`): name and purpose, members, Pause, Block (DMs), Archive and Delete.
 
@@ -32,7 +31,7 @@ import { useUserActive } from "@/lib/activity";
 import { api } from "@/lib/api";
 import { attachmentSrc } from "@/lib/attachments";
 import { daemonAsset } from "@/lib/connection";
-import { deliveryLines, loopFooter, loopSkip, type DeliveryLine } from "@/lib/channels";
+import { deliveryLines, type DeliveryLine } from "@/lib/channels";
 import { ago, time, when } from "@/lib/format";
 import { groupReplies, repliesLabel, replyRows, type ReplyLinks, type ReplyRow } from "@/lib/replyGroups";
 import { usePhone } from "@/lib/phone";
@@ -71,7 +70,6 @@ function ChannelPageOf({ id }: { id: string }) {
   const names = useMemo(() => new Map((channel?.members ?? []).map((m) => [m.bot_id, m.name])), [channel?.members]);
   const lines = useMemo(() => deliveryLines(channel?.kind ?? "channel", messages, deliveries, (b) => names.get(b) ?? "A bot"), [channel?.kind, messages, deliveries, names]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
-  const footer = channel ? loopFooter(channel, messages.at(-1), deliveries) : null;
 
   // Read once a focused window someone uses showed it for a moment, like a session's seen mark.
   const focused = useWindowFocused();
@@ -119,11 +117,6 @@ function ChannelPageOf({ id }: { id: string }) {
       {header}
       <div className="flex min-h-0 flex-1 flex-col">
         <MessageList channel={channel} messages={messages} lines={lines} byId={byId} more={more} loadingMore={loadingMore} onOlder={() => void loadOlder()} target={msg && Number(msg) > 0 ? Number(msg) : null} />
-        {footer && <div className={`flex flex-wrap items-center gap-2 border-t border-line-2 px-5 py-1.5 text-[12px] ${footer.stopped ? "bg-attn-soft text-attn" : "text-ink-3"}`} data-tour="channel.guard" title="The loop guard: a bot's message counts one hop more than the message that woke it; your own messages reset the hop and the hourly count">
-          <Icon name={footer.stopped ? "alert" : "refresh"} size={12} className="flex-none" />
-          <span className="min-w-0 flex-1">{footer.stopped ? `${footer.stopped} · ` : ""}{footer.text}</span>
-          {footer.stopped && <ActionButton name="channel.allow-more" params={{ id }} onDone={refresh} />}
-        </div>}
         {page.data!.scheduled.length > 0 && <ScheduledPosts posts={page.data!.scheduled} names={names} onDone={refresh} />}
         <ChannelComposer key={channel.id} channel={channel} onSent={refresh} />
       </div>
@@ -398,12 +391,12 @@ function Delivery({ l, channel }: { l: DeliveryLine; channel: string }) {
       return <div className={`${row} text-ink-3`}><Icon name="collapse" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot}: combined with {l.with != null ? `message ${l.with}` : "an earlier message"}{l.session ? <> · {chat}</> : null}</span></div>;
     case "digest": {
       const n = `${l.count} message${l.count === 1 ? "" : "s"}`;
-      if (l.state === "skipped") return <div className={`${row} ${loopSkip(l.reason) ? "text-attn" : "text-ink-3"}`} title={l.reason ?? undefined}><Icon name="x" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot} · daily digest ({n}) skipped: {l.reason ?? "no reason recorded"}</span></div>;
+      if (l.state === "skipped") return <div className={`${row} text-ink-3`} title={l.reason ?? undefined}><Icon name="x" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot} · daily digest ({n}) skipped: {l.reason ?? "no reason recorded"}</span></div>;
       if (l.state === "queued") return <div className={`${row} text-ink-3`} title={l.reason ?? undefined}><Icon name="clock" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{queuedLine(l.bot, l.reason, `daily digest (${n}) queued`)}</span></div>;
       return <div className={`${row} text-ink-3`} data-tour="channel.digest"><Icon name="book" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot} got the daily digest ({n}) · {chat}</span></div>;
     }
     case "skipped":
-      return <div className={`${row} ${l.loop ? "text-attn" : "text-ink-3"}`} title={l.reason}><Icon name={l.loop ? "alert" : "x"} size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot} skipped: {l.reason}</span></div>;
+      return <div className={`${row} text-ink-3`} title={l.reason}><Icon name="x" size={12} className="mt-0.5 flex-none" /><span className="min-w-0 break-words">{l.bot} skipped: {l.reason}</span></div>;
   }
 }
 

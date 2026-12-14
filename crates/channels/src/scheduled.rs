@@ -1,7 +1,7 @@
 //! Scheduled posts in bot channels and DMs (`launchpad channel post|dm --in|--at`), on Home. A bot's session
 //! schedules a post; Home stores it in `channel_scheduled` (it survives restarts and Home updates) with the hop count
 //! and turn of the turn that scheduled it, and once due posts it exactly like that post sent then (`channel::post_as`:
-//! same author, membership checks, mentions, deliveries and loop guard, one hop after the scheduling turn). The row is
+//! same author, membership checks, mentions and deliveries, one hop after the scheduling turn). The row is
 //! deleted in the message's own transaction, so a post goes out once at most and a cancelled one never.
 //!
 //! While the posting bot or the channel is paused it waits; a deleted channel or bot, an archived channel, a blocked

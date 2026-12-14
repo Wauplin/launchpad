@@ -12,7 +12,6 @@ import { world } from "../world";
 import type { ChannelMemberMode } from "@/gen/ChannelMemberMode";
 import type { ChannelRecord } from "../world/channels";
 
-const HOUR = 3_600_000;
 const recordOf = (id: string) => {
   const c = world.botChannels.find((x) => x.id === id);
   if (!c) throw new DemoError(404, `no channel ${id}`);
@@ -28,7 +27,6 @@ function view(c: ChannelRecord): Channel {
   const last = msgs.at(-1);
   const unseen = msgs.filter((m) => m.id > c.owner_read);
   const asks = unseen.filter((m) => m.author.kind !== "owner" && (m.ask_owner || m.mentions.includes("owner")));
-  const since = Math.max(clock.now() - HOUR, c.reset_at);
   return {
     ...c, members,
     title: c.kind === "dm" ? members.map((m) => m.name).sort().join(" ↔ ") : `#${c.name}`,
@@ -38,8 +36,6 @@ function view(c: ChannelRecord): Channel {
     // Muted: only explicit asks and @owner mentions count as unread (launchpad_channels::channel::view).
     unread: c.owner_muted ? asks.length : unseen.length,
     attention: asks.length,
-    hour_count: msgs.filter((m) => m.author.kind === "bot" && m.created_at >= since).length,
-    last_hops: last?.hops ?? 0,
   };
 }
 
@@ -56,7 +52,7 @@ route("GET", "/api/channels", ({ query }) => {
 });
 route("GET", "/api/channels/:id", ({ params, query }) => page(recordOf(params.id), query.get("before") ? Number(query.get("before")) : null, Number(query.get("limit") ?? 50)));
 
-/** Your message: hop 0, delivered to the bots it mentions and to members in mode all; it resets the hourly count. */
+/** Your message: hop 0, delivered to the bots it mentions and to members in mode all. */
 route("POST", "/api/channels/:id/messages", ({ params, body }) => {
   const c = recordOf(params.id);
   const text = String(body?.text ?? "").trim();
@@ -68,7 +64,6 @@ route("POST", "/api/channels/:id/messages", ({ params, body }) => {
   const now = clock.now();
   const m: ChannelMessage = { id, channel_id: c.id, author: { kind: "owner", id: "owner", name: "You" }, session_id: null, turn: null, text, mentions, reply_to: typeof body?.reply_to === "number" ? body.reply_to : null, hops: 0, ask_owner: false, created_at: now, files: [] };
   world.channelMessages.push(m);
-  c.reset_at = now;
   c.owner_read = id;
   let next = Math.max(0, ...world.channelDeliveries.map((d) => d.id));
   const deliveries: ChannelDelivery[] = c.members.filter((x) => (c.kind === "dm" || x.mode === "all" || mentions.includes(x.bot_id)) && x.mode !== "muted").map((x) => ({
@@ -96,19 +91,6 @@ route("POST", "/api/channels/:id/pause", flag("paused"));
 route("POST", "/api/channels/:id/block", flag("blocked"));
 route("POST", "/api/channels/:id/mute", flag("owner_muted", "muted"));
 route("POST", "/api/channels/:id/archive", flag("archived"));
-/** Allow 10 more: the newest message's loop-guard skips go now (here: they are marked sent). */
-route("POST", "/api/channels/:id/allow-more", ({ params }) => {
-  const c = recordOf(params.id);
-  c.allowance += 10;
-  const newest = messagesOf(c.id).at(-1);
-  for (const d of world.channelDeliveries) {
-    if (d.message_id !== newest?.id || d.state !== "skipped" || !/^(hop|hourly) limit/.test(d.reason ?? "") || c.allowance <= 0) continue;
-    c.allowance -= 1;
-    Object.assign(d, { state: "sent", reason: null, at: clock.now() });
-  }
-  changed(c);
-  return page(c, null, 50);
-});
 /** Send digests now: each member in mode digest gets the messages since its last read (or its last digest), not its
  * own; nothing new, nothing sent. */
 route("POST", "/api/channels/:id/digest", ({ params }) => {
@@ -170,7 +152,7 @@ export function createChannel(workspace: string, name: string, purpose: string, 
     if (!list.some((x) => x.bot_id === b.id)) list.push({ bot_id: b.id, mode: modeOf(typeof m === "string" ? null : (m as { mode?: unknown }).mode), last_read: 0 });
   }
   const now = clock.now();
-  const c: ChannelRecord = { id: `demo-chan-${name}-${now}`, workspace_id: workspace, kind: "channel", name, purpose: purpose.split(/\s+/).join(" ").trim().slice(0, 200), paused: false, blocked: false, hop_limit: 3, hourly_limit: 30, allowance: 0, reset_at: 0, archived: false, created_by: "owner", created_at: now, owner_read: 0, owner_muted: false, members: list };
+  const c: ChannelRecord = { id: `demo-chan-${name}-${now}`, workspace_id: workspace, kind: "channel", name, purpose: purpose.split(/\s+/).join(" ").trim().slice(0, 200), paused: false, blocked: false, archived: false, created_by: "owner", created_at: now, owner_read: 0, owner_muted: false, members: list };
   world.botChannels.push(c);
   changed(c);
   return view(c);

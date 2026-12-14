@@ -21,10 +21,6 @@ use launchpad_core::util::now_ms;
 pub const MAX_TEXT: usize = 8 * 1024;
 /// The mention and author id of the owner (`@owner`, `@you`).
 pub const OWNER: &str = "owner";
-/// What Allow more adds to a channel's allowance.
-pub const ALLOW_MORE: u32 = 10;
-pub const DEFAULT_HOP_LIMIT: u32 = 3;
-pub const DEFAULT_HOURLY_LIMIT: u32 = 30;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -88,13 +84,6 @@ pub struct Channel {
     pub paused: bool,
     /// A DM the owner blocked: its bots cannot post.
     pub blocked: bool,
-    pub hop_limit: u32,
-    pub hourly_limit: u32,
-    /// Deliveries the limits would skip that still go (Allow more).
-    pub allowance: u32,
-    /// The owner's last message: the hourly count starts there.
-    #[ts(type = "number")]
-    pub reset_at: i64,
     pub archived: bool,
     /// "owner", "bot:<id>" or "session:<id>".
     pub created_by: String,
@@ -118,10 +107,6 @@ pub struct Channel {
     /// Messages after `owner_read`, and those of them that mention the owner or ask the owner (an amber count).
     pub unread: u32,
     pub attention: u32,
-    /// Bot messages in the hourly window (since an hour ago, or the owner's last message when later), and the newest
-    /// message's hop: the loop-guard footer.
-    pub hour_count: u32,
-    pub last_hops: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq)]
@@ -281,10 +266,6 @@ pub(crate) struct Row {
     pub purpose: String,
     pub paused: bool,
     pub blocked: bool,
-    pub hop_limit: u32,
-    pub hourly_limit: u32,
-    pub allowance: u32,
-    pub reset_at: i64,
     pub archived: bool,
     pub created_by: String,
     pub created_at: i64,
@@ -292,7 +273,9 @@ pub(crate) struct Row {
     pub owner_muted: bool,
 }
 
-pub(crate) const ROW: &str = "id, workspace_id, kind, name, purpose, paused, blocked, hop_limit, hourly_limit, allowance, reset_at, archived, created_by, created_at, owner_read, owner_muted";
+/// The columns `row` reads. The table's `hop_limit`, `hourly_limit`, `allowance` and `reset_at` columns are left from
+/// the removed channel loop guard: unused, kept so older databases load unchanged.
+pub(crate) const ROW: &str = "id, workspace_id, kind, name, purpose, paused, blocked, archived, created_by, created_at, owner_read, owner_muted";
 
 pub(crate) fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -303,15 +286,11 @@ pub(crate) fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
         purpose: r.get(4)?,
         paused: r.get(5)?,
         blocked: r.get(6)?,
-        hop_limit: r.get(7)?,
-        hourly_limit: r.get(8)?,
-        allowance: r.get(9)?,
-        reset_at: r.get(10)?,
-        archived: r.get(11)?,
-        created_by: r.get(12)?,
-        created_at: r.get(13)?,
-        owner_read: r.get(14)?,
-        owner_muted: r.get(15)?,
+        archived: r.get(7)?,
+        created_by: r.get(8)?,
+        created_at: r.get(9)?,
+        owner_read: r.get(10)?,
+        owner_muted: r.get(11)?,
     })
 }
 
@@ -323,7 +302,7 @@ pub(crate) struct MemberRow {
 }
 
 /// What a channel needs of a bot.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct BotInfo {
     pub name: String,
     pub slug: String,
@@ -362,20 +341,6 @@ pub(crate) async fn members_of(app: &App, id: &str) -> Result<Vec<MemberRow>> {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
-        .await
-}
-
-/// The start of the hourly window: an hour ago, or the owner's last message when it is later (an owner message
-/// resets the count).
-pub fn window_start(now: i64, reset_at: i64) -> i64 {
-    (now - 3_600_000).max(reset_at)
-}
-
-/// Bot messages of the channel since `since`.
-pub(crate) async fn bot_messages_since(app: &App, id: &str, since: i64) -> Result<u32> {
-    let id = id.to_string();
-    app.state_db
-        .call(move |c| Ok(c.query_row("SELECT count(*) FROM channel_message WHERE channel_id = ?1 AND author_kind = 'bot' AND created_at >= ?2", params![id, since], |r| r.get(0))?))
         .await
 }
 
@@ -469,9 +434,9 @@ async fn view(app: &App, r: Row, bots: &HashMap<String, BotInfo>) -> Result<Chan
             Member { name: b.map_or("deleted bot".into(), |b| b.name.clone()), slug: b.map(|b| b.slug.clone()).unwrap_or_default(), bot_id: m.bot_id, mode: m.mode, last_read: m.last_read }
         })
         .collect();
-    let (id, read, since) = (r.id.clone(), r.owner_read, window_start(now_ms(), r.reset_at));
+    let (id, read) = (r.id.clone(), r.owner_read);
     type Last = (i64, i64, String, String, String);
-    let (last, unread, attention, hour, hops): (Option<Last>, u32, u32, u32, u32) = app
+    let (last, unread, attention): (Option<Last>, u32, u32) = app
         .state_db
         .call(move |c| {
             let last = c
@@ -483,9 +448,7 @@ async fn view(app: &App, r: Row, bots: &HashMap<String, BotInfo>) -> Result<Chan
                 params![id, read],
                 |r| r.get(0),
             )?;
-            let hour = c.query_row("SELECT count(*) FROM channel_message WHERE channel_id = ?1 AND author_kind = 'bot' AND created_at >= ?2", params![id, since], |r| r.get(0))?;
-            let hops = c.query_row("SELECT hops FROM channel_message WHERE channel_id = ?1 ORDER BY id DESC LIMIT 1", [&id], |r| r.get(0)).optional()?.unwrap_or(0);
-            Ok((last, unread, attention, hour, hops))
+            Ok((last, unread, attention))
         })
         .await?;
     Ok(Channel {
@@ -497,10 +460,6 @@ async fn view(app: &App, r: Row, bots: &HashMap<String, BotInfo>) -> Result<Chan
         purpose: r.purpose,
         paused: r.paused,
         blocked: r.blocked,
-        hop_limit: r.hop_limit,
-        hourly_limit: r.hourly_limit,
-        allowance: r.allowance,
-        reset_at: r.reset_at,
         archived: r.archived,
         created_by: r.created_by,
         created_at: r.created_at,
@@ -514,8 +473,6 @@ async fn view(app: &App, r: Row, bots: &HashMap<String, BotInfo>) -> Result<Chan
         // Muted: only the owner's explicit asks and @owner mentions count as unread.
         unread: if r.owner_muted { attention } else { unread },
         attention,
-        hour_count: hour,
-        last_hops: hops,
     })
 }
 
@@ -784,8 +741,8 @@ pub(crate) async fn post_as(app: &App, id: &str, poster: Poster, mut p: Post, fr
             )?;
             let id = tx.last_insert_rowid();
             if owner {
-                // The owner steps in: the hourly count starts again, and the owner has read up to here.
-                tx.execute("UPDATE channel SET reset_at = ?2, owner_read = max(owner_read, ?3) WHERE id = ?1", params![m.channel_id, m.created_at, id])?;
+                // The owner has read up to their own message.
+                tx.execute("UPDATE channel SET owner_read = max(owner_read, ?2) WHERE id = ?1", params![m.channel_id, id])?;
             }
             tx.commit()?;
             Ok(Some(id))
@@ -817,8 +774,8 @@ pub async fn dm(app: &App, a: &str, b: &str, by: &str) -> Result<Channel> {
         .call(move |c| {
             let tx = c.transaction()?;
             tx.execute(
-                "INSERT OR IGNORE INTO channel (id, workspace_id, kind, name, created_by, created_at, hop_limit, hourly_limit) VALUES (?1, ?2, 'dm', ?3, ?4, ?5, ?6, ?7)",
-                params![new_id, ws, key, by, now, DEFAULT_HOP_LIMIT, DEFAULT_HOURLY_LIMIT],
+                "INSERT OR IGNORE INTO channel (id, workspace_id, kind, name, created_by, created_at) VALUES (?1, ?2, 'dm', ?3, ?4, ?5)",
+                params![new_id, ws, key, by, now],
             )?;
             let id: String = tx.query_row("SELECT id FROM channel WHERE workspace_id = ?1 AND name = ?2", params![ws, key], |r| r.get(0))?;
             for bot in [&a, &b] {
@@ -907,8 +864,8 @@ pub async fn create(app: &App, n: NewChannel, by: &str) -> Result<Channel> {
         .call(move |c| {
             let tx = c.transaction()?;
             let n = tx.execute(
-                "INSERT OR IGNORE INTO channel (id, workspace_id, kind, name, purpose, created_by, created_at, hop_limit, hourly_limit) VALUES (?1, ?2, 'channel', ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![i, ws, nm, purpose, by, now, DEFAULT_HOP_LIMIT, DEFAULT_HOURLY_LIMIT],
+                "INSERT OR IGNORE INTO channel (id, workspace_id, kind, name, purpose, created_by, created_at) VALUES (?1, ?2, 'channel', ?3, ?4, ?5, ?6)",
+                params![i, ws, nm, purpose, by, now],
             )?;
             if n > 0 {
                 for (bot, mode) in &members {
@@ -1110,17 +1067,6 @@ pub async fn bot_deleted(app: &App, bot: &str) -> Result<()> {
     Ok(())
 }
 
-/// Adds `ALLOW_MORE` to the channel's allowance and delivers again the loop-guard skips of its newest message.
-pub async fn allow_more(app: &App, id: &str) -> Result<ChannelPage> {
-    ensure_home(app)?;
-    let ch = load(app, id).await?;
-    let cid = id.to_string();
-    app.state_db.call(move |c| Ok(c.execute("UPDATE channel SET allowance = allowance + ?2 WHERE id = ?1", params![cid, ALLOW_MORE])?)).await?;
-    crate::delivery::redeliver_latest(app, id).await?;
-    changed(app, id, &ch.workspace_id);
-    page(app, id, None, None).await
-}
-
 /// The workspace of a channel (for the agent boundary).
 pub async fn workspace_of(app: &App, id: &str) -> Option<String> {
     load(app, id).await.ok().map(|c| c.workspace_id)
@@ -1172,12 +1118,5 @@ mod tests {
         // Bytes, not characters.
         assert!(check_text(&"é".repeat(MAX_TEXT / 2 + 1)).is_err());
         assert!(check_text(" \n").is_err());
-    }
-
-    #[test]
-    fn the_hourly_window_starts_at_the_owners_last_message() {
-        let now = 10_000_000;
-        assert_eq!(window_start(now, 0), now - 3_600_000);
-        assert_eq!(window_start(now, now - 60_000), now - 60_000);
     }
 }

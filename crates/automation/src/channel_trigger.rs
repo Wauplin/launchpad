@@ -74,7 +74,7 @@ async fn delivered_to(app: &App, channel: &str, bot: &str, after: i64) -> Result
 }
 
 /// The hop of a run's message: one more than the longest chain among the messages it answers (the owner's are
-/// hop 0), so a ping-pong of two bots through channel routines meets the channel's own loop guard.
+/// hop 0). It is recorded, never a limit; the routine's hourly limit stops a ping-pong of channel routines.
 pub(crate) fn hops(messages: &[Message]) -> u32 {
     messages.iter().map(|m| m.hops).max().unwrap_or(0) + 1
 }
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(hops(&[msg(1, "owner", "owner", &[], 0, 0)]), 1);
         // A run's message is one more than the longest chain it answers.
         assert_eq!(hops(&[msg(1, "owner", "owner", &[], 0, 0), msg(2, "bot", "b2", &[], 2, 0)]), 3);
-        // A long chain keeps counting; only the channel's own loop guard and the routine's hourly limit stop it.
+        // A long chain keeps counting; only the routine's hourly limit stops it.
         assert_eq!(hops(&[msg(1, "bot", "x", &[], 9, 0)]), 10);
     }
 }

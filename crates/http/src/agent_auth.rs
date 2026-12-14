@@ -1011,7 +1011,7 @@ mod tests {
         }
         // Admin creates channels and changes members; posting and the rest are the owner's (bots post as bots).
         assert!(admin_allows(&Method::POST, "/api/channels") && admin_allows(&Method::PUT, "/api/channels/c1/members/b1") && admin_allows(&Method::GET, "/api/channels/c1"));
-        for (m, p) in [(Method::POST, "/api/channels/c1/messages"), (Method::POST, "/api/channels/dm"), (Method::POST, "/api/channels/c1/pause"), (Method::POST, "/api/channels/c1/read"), (Method::POST, "/api/channels/c1/allow-more"), (Method::POST, "/api/channels/c1/digest"), (Method::DELETE, "/api/channels/c1")] {
+        for (m, p) in [(Method::POST, "/api/channels/c1/messages"), (Method::POST, "/api/channels/dm"), (Method::POST, "/api/channels/c1/pause"), (Method::POST, "/api/channels/c1/read"), (Method::POST, "/api/channels/c1/digest"), (Method::DELETE, "/api/channels/c1")] {
             assert!(!admin_allows(&m, p), "{m} {p}");
         }
         // Admin renames a named channel and changes its purpose (`channel.rename`, recorded with Undo); read and
@@ -1028,7 +1028,7 @@ mod tests {
             assert!(!admin_allows(&m, p), "{m} {p}");
         }
         let why = |m: Method, p: &str| channel_refusal(&m, p).unwrap_or_default();
-        for p in ["/api/channels/c1/pause", "/api/channels/c1/block", "/api/channels/c1/mute", "/api/channels/c1/archive", "/api/channels/c1/read", "/api/channels/c1/allow-more"] {
+        for p in ["/api/channels/c1/pause", "/api/channels/c1/block", "/api/channels/c1/mute", "/api/channels/c1/archive", "/api/channels/c1/read"] {
             assert!(why(Method::POST, p).starts_with("only the owner") && !why(Method::POST, p).contains("rename"), "{p}");
         }
         assert!(why(Method::DELETE, "/api/channels/c1").starts_with("only the owner"));

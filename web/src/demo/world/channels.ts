@@ -1,8 +1,8 @@
 // Bot channels part of the demo world (Home's `channel`, `channel_member`, `channel_message` and `channel_delivery`
 // tables): #release-train, where the Release bot, the Maintainer and Docs (in mode digest) plan the weekly release
-// until the hop limit stops a delivery and Release asks you (a Today row); #triage, where the Maintainer asks you twice; the DM Maintainer ↔ Release, which you joined; and
+// until Release asks you (a Today row); #triage, where the Maintainer asks you twice; the DM Maintainer ↔ Release, which you joined; and
 // #spring-sale, archived after the sale (under Archived in the Chats list).
-// The routes (routes/channels.ts) compute the counts Home adds (unread, attention, hourly count, last message).
+// The routes (routes/channels.ts) compute the counts Home adds (unread, attention, last message).
 
 import type { Channel } from "@/gen/Channel";
 import type { ChannelDelivery } from "@/gen/ChannelDelivery";
@@ -13,7 +13,7 @@ import { BOT, DOCS_BOT, RELEASE_BOT } from "./bots";
 import { WS } from "./ids";
 
 /** A channel as stored: the computed fields of `Channel` come from the routes. */
-export type ChannelRecord = Pick<Channel, "id" | "workspace_id" | "kind" | "name" | "purpose" | "paused" | "blocked" | "hop_limit" | "hourly_limit" | "allowance" | "reset_at" | "archived" | "created_by" | "created_at" | "owner_read" | "owner_muted"> & {
+export type ChannelRecord = Pick<Channel, "id" | "workspace_id" | "kind" | "name" | "purpose" | "paused" | "blocked" | "archived" | "created_by" | "created_at" | "owner_read" | "owner_muted"> & {
   members: { bot_id: string; mode: ChannelMemberMode; last_read: number }[];
 };
 
@@ -23,15 +23,15 @@ export const DM_MAINTAINER_RELEASE = "demo-chan-dm-maintainer-release";
 export const SPRING_SALE = "demo-chan-spring-sale";
 
 export function channelsWorld() {
-  const base = { workspace_id: WS.acme, paused: false, blocked: false, hop_limit: 3, hourly_limit: 30, allowance: 0, archived: false, created_by: "owner", owner_muted: false };
+  const base = { workspace_id: WS.acme, paused: false, blocked: false, archived: false, created_by: "owner", owner_muted: false };
   const botChannels: ChannelRecord[] = [
-    { ...base, id: RELEASE_TRAIN, kind: "channel", name: "release-train", purpose: "Plan and ship the weekly release", reset_at: clock.ago(60 * 3), created_at: clock.ago(60 * 24 * 6), owner_read: 42,
+    { ...base, id: RELEASE_TRAIN, kind: "channel", name: "release-train", purpose: "Plan and ship the weekly release", created_at: clock.ago(60 * 24 * 6), owner_read: 42,
       members: [{ bot_id: RELEASE_BOT, mode: "all", last_read: 45 }, { bot_id: BOT, mode: "mentions", last_read: 43 }, { bot_id: DOCS_BOT, mode: "digest", last_read: 40 }] },
-    { ...base, id: TRIAGE, kind: "channel", name: "triage", purpose: "Sort new storefront issues", reset_at: clock.ago(60 * 24), created_at: clock.ago(60 * 24 * 5), owner_read: 20,
+    { ...base, id: TRIAGE, kind: "channel", name: "triage", purpose: "Sort new storefront issues", created_at: clock.ago(60 * 24 * 5), owner_read: 20,
       members: [{ bot_id: BOT, mode: "all", last_read: 22 }] },
-    { ...base, id: DM_MAINTAINER_RELEASE, kind: "dm", name: `dm:${BOT}:${RELEASE_BOT}`, purpose: "", reset_at: clock.ago(25), created_at: clock.ago(60 * 24 * 2), owner_read: 33, created_by: `bot:${RELEASE_BOT}`,
+    { ...base, id: DM_MAINTAINER_RELEASE, kind: "dm", name: `dm:${BOT}:${RELEASE_BOT}`, purpose: "", created_at: clock.ago(60 * 24 * 2), owner_read: 33, created_by: `bot:${RELEASE_BOT}`,
       members: [{ bot_id: BOT, mode: "all", last_read: 34 }, { bot_id: RELEASE_BOT, mode: "all", last_read: 34 }] },
-    { ...base, id: SPRING_SALE, kind: "channel", name: "spring-sale", purpose: "Prices and banners of the spring sale", archived: true, reset_at: clock.ago(60 * 24 * 40), created_at: clock.ago(60 * 24 * 50), owner_read: 11,
+    { ...base, id: SPRING_SALE, kind: "channel", name: "spring-sale", purpose: "Prices and banners of the spring sale", archived: true, created_at: clock.ago(60 * 24 * 50), owner_read: 11,
       members: [{ bot_id: BOT, mode: "mentions", last_read: 11 }, { bot_id: DOCS_BOT, mode: "all", last_read: 11 }] },
   ];
   const owner = { kind: "owner" as const, id: "owner", name: "You" };
@@ -77,7 +77,7 @@ export function channelsWorld() {
   // Docs works on another task: the changelog request waits in its queue, and the next message joins it.
   const first = d(43, RELEASE_TRAIN, DOCS_BOT, "queued", 54, { reason: "waits for the end of the bot's turn" });
   channelDeliveries.push(first, d(44, RELEASE_TRAIN, DOCS_BOT, "combined", 53, { joined: first.id }));
-  channelDeliveries.push(d(45, RELEASE_TRAIN, RELEASE_BOT, "skipped", 9, { reason: "hop limit: hop 4, the channel allows 3" }));
-  channelDeliveries.push(d(46, RELEASE_TRAIN, BOT, "skipped", 7, { reason: "hop limit: hop 5, the channel allows 3" }));
+  channelDeliveries.push(d(45, RELEASE_TRAIN, RELEASE_BOT, "sent", 9));
+  channelDeliveries.push(d(46, RELEASE_TRAIN, BOT, "sent", 7, { session_id: "demo-s-bot-maintainer" }));
   return { botChannels, channelMessages, channelDeliveries };
 }

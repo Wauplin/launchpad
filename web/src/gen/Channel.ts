@@ -18,15 +18,7 @@ paused: boolean,
 /**
  * A DM the owner blocked: its bots cannot post.
  */
-blocked: boolean, hop_limit: number, hourly_limit: number, 
-/**
- * Deliveries the limits would skip that still go (Allow more).
- */
-allowance: number, 
-/**
- * The owner's last message: the hourly count starts there.
- */
-reset_at: number, archived: boolean, 
+blocked: boolean, archived: boolean, 
 /**
  * "owner", "bot:<id>" or "session:<id>".
  */
@@ -48,9 +40,4 @@ last_by: string | null, last_text: string | null,
 /**
  * Messages after `owner_read`, and those of them that mention the owner or ask the owner (an amber count).
  */
-unread: number, attention: number, 
-/**
- * Bot messages in the hourly window (since an hour ago, or the owner's last message when later), and the newest
- * message's hop: the loop-guard footer.
- */
-hour_count: number, last_hops: number, };
+unread: number, attention: number, };

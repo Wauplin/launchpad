@@ -650,7 +650,7 @@ pub struct MessageFrom {
     #[ts(optional, as = "Option<bool>")]
     pub accepted: bool,
     /// Automatic messages in the chain that caused it (routine runs, agents' messages, cards accepted automatically),
-    /// itself included; 0 after an owner message or click. It limits no chain; bot channels apply their own hop limit.
+    /// itself included; 0 after an owner message or click. It limits no chain, in bot channels neither.
     #[ts(type = "number")]
     pub hops: u32,
     /// A bot's message: the sender's session (its thread), where an answer goes back in a conversation.
@@ -705,8 +705,7 @@ pub enum SenderKind {
     Routine,
     /// An incoming hook (removed): kept so stored events and queued messages from one still load.
     Hook,
-    /// A message in a bot channel or DM (`launchpad_channels::channel`), delivered under the channel's own frame; the
-    /// channel's loop guard decided its delivery.
+    /// A message in a bot channel or DM (`launchpad_channels::channel`), delivered under the channel's own frame.
     Channel,
     /// The wake-up an agent asked for (`launchpad sleep`): Launchpad's own message to it, with the agent's note.
     Wake,

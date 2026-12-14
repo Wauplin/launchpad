@@ -37,7 +37,6 @@ pub fn router() -> Router<Ctx> {
         .route("/api/channels/{id}/block", post(block))
         .route("/api/channels/{id}/mute", post(mute))
         .route("/api/channels/{id}/archive", post(archive))
-        .route("/api/channels/{id}/allow-more", post(allow_more))
         .route("/api/channels/{id}/digest", post(digest))
         .route("/api/channels/{id}/scheduled/{n}", axum::routing::delete(cancel_scheduled))
         .route("/api/channels/{id}/members/{bot}", get(member).put(set_member))
@@ -280,10 +279,6 @@ struct Archived {
 }
 async fn archive(State(s): State<Ctx>, Path(id): Path<String>, Json(a): Json<Archived>) -> ApiResult<Channel> {
     Ok(Json(channel::archive(&s.app, &id, a.archived).await.map_err(bad)?))
-}
-
-async fn allow_more(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<ChannelPage> {
-    Ok(Json(channel::allow_more(&s.app, &id).await.map_err(bad)?))
 }
 
 async fn digest(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<ChannelPage> {

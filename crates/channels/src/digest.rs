@@ -4,8 +4,7 @@
 //! `launchpad channel read` hint. Nothing new: nothing is sent and no row is written.
 //!
 //! It is automatic work: it goes through the bot message path like other channel deliveries (`queue`: it waits
-//! while the bot works or its quota is not confirmed), under the channel's loop guard with the hop of the newest
-//! message it lists (the owner's passes: it restarted the chain). The day's run is claimed first (`channel_digest_run`),
+//! while the bot works or its quota is not confirmed), with no hop or hourly limit. The day's run is claimed first (`channel_digest_run`),
 //! each digest is a `channel_delivery` row of kind `digest` (its range in `first_message`..`message_id`) written before it is sent, never retried. A run more
 //! than an hour late (Home was not running at `HOUR`:00) never catches up: its digests are recorded as skipped with
 //! the reason, and the next digest lists their messages again (a skipped digest does not move the bot's place).
@@ -23,7 +22,7 @@ use launchpad_core::senders::{HEADER_START, fence};
 use launchpad_core::util::now_ms;
 
 use crate::channel::{self, AuthorKind, BotInfo, ChannelMessage, MemberRow, Mode, Row};
-use crate::delivery::{self, Guard};
+use crate::delivery;
 use crate::queue::{self, ChannelPart, Outcome};
 
 /// The hour of the daily digest, in Home's time zone.
@@ -77,12 +76,6 @@ pub fn lines(list: &[&ChannelMessage], time: impl Fn(i64) -> String) -> (Vec<Str
     let left = list.len() - out.len();
     out.reverse();
     (out, left)
-}
-
-/// The hop a digest is guarded and sent with: its newest message's when a bot wrote it, else none (the owner's
-/// message restarted the chain, and the owner's messages pass every limit).
-pub fn guard_hops(newest: &ChannelMessage) -> Option<u32> {
-    (newest.author.kind != AuthorKind::Owner).then_some(newest.hops)
 }
 
 /// The delivered text of a digest.
@@ -222,26 +215,14 @@ async fn one(app: &App, ch: &Row, member: &MemberRow, members: &[MemberRow], bot
     let first = listed.first().map_or(newest.id, |m| m.id);
     let (lines, shown_left) = lines(&listed, zone_time(app));
     let left = shown_left + (total as usize).saturating_sub(listed.len());
-    // The loop guard, with the hop of the newest message it lists: an owner's message (hop 0) restarted the chain, so
-    // a digest that ends with one passes, like the owner's own delivery.
-    let hops = guard_hops(&newest);
+    // No hop or hourly limit applies (the owner manages chains).
     let reason = match skip {
         Some(r) => Some(r),
         None if ch.paused => Some("channel paused".into()),
         None => match bots.get(&member.bot_id) {
             None => Some("bot deleted".into()),
             Some(b) if automatic && b.paused => Some("bot paused".into()),
-            Some(_) => match hops {
-                None => None,
-                Some(h) => {
-                    let hour = channel::bot_messages_since(app, &ch.id, channel::window_start(now_ms(), ch.reset_at)).await.unwrap_or(0);
-                    match delivery::guard(false, h, hour, ch.hop_limit, ch.hourly_limit, ch.allowance) {
-                        Guard::Deliver => None,
-                        Guard::Allowance(r) => (!delivery::take_allowance(app, &ch.id).await).then_some(r),
-                        Guard::Skip(r) => Some(r),
-                    }
-                }
-            },
+            Some(_) => None,
         },
     };
     let count = lines.len() + left;
@@ -262,7 +243,7 @@ async fn one(app: &App, ch: &Row, member: &MemberRow, members: &[MemberRow], bot
     let fr = delivery::frame(ch, &newest, &member.bot_id, members, bots);
     let body = text(&fr, since, &lines, left);
     let title = delivery::channel_title(ch, members, bots);
-    let from = MessageFrom { kind: SenderKind::Channel, id: ch.id.clone(), name: title, by: Some("daily digest".into()), hops: hops.unwrap_or(0), ..Default::default() };
+    let from = MessageFrom { kind: SenderKind::Channel, id: ch.id.clone(), name: title, by: Some("daily digest".into()), hops: if newest.author.kind == AuthorKind::Owner { 0 } else { newest.hops }, ..Default::default() };
     let part = ChannelPart { channel: ch.id.clone(), first, last: newest.id, deliveries: vec![id], digest: true };
     match queue::deliver_channel(app, &member.bot_id, body, automatic, from, part, vec![], |_| String::new()).await {
         Ok(Outcome::Sent(s)) => delivery::update(app, vec![id], "sent", None, Some(s.id), None).await,
@@ -304,11 +285,6 @@ mod tests {
         let (l, left) = lines(&select(&all, "docs", 0), |_| "09:12".into());
         assert_eq!(l, ["- 2 · RELEASE · 09:12: b", "- 3 · the owner · 09:12: c"]);
         assert_eq!(left, 0);
-        // The newest listed message sets the hop: a bot's keeps its hop, the owner's restarts the chain.
-        let mut hop5 = msg(5, AuthorKind::Bot, "release", "e");
-        hop5.hops = 5;
-        assert_eq!(guard_hops(&hop5), Some(5));
-        assert_eq!(guard_hops(&msg(6, AuthorKind::Owner, "owner", "f")), None);
     }
 
     #[test]

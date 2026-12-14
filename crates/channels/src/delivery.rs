@@ -1,16 +1,14 @@
-//! Delivery of bot channel messages (`channel`) and the channel's loop guard (CHN-02).
+//! Delivery of bot channel messages (`channel`) (CHN-02).
 //!
 //! A message goes to the bots it mentions and to the members in mode `all`, never to its author and never to a muted
 //! member. Every delivery is a row of `channel_delivery`, written before anything is sent (claimed) and never retried:
 //! sent (with its session), queued (the bot is busy or waits for its quota: `queue` sends it at the end of the turn),
 //! combined (it joined the bot's waiting delivery of the same channel: one message names the range) or skipped with
-//! its reason (channel paused, bot paused, muted, hop limit, hourly limit, bot deleted, or the send failed).
+//! its reason (channel paused, bot paused, muted, bot deleted, or the send failed).
 //!
-//! The loop guard: a bot's message has the hop of the message its turn answers plus one; the owner's has hop 0. A
-//! bot's message is not delivered past the channel's hop limit (default 3) or when the channel already had more bot
-//! messages than its hourly limit (default 30) in the hourly window, unless the channel's allowance (Allow more)
-//! still has deliveries. The owner's messages skip every limit and restart the hourly window. This is the only
-//! hop limit Launchpad applies (other chains are the owner's to manage); `MessageFrom.hops` records the true count. The text arrives framed: the channel and the author named, the body fenced and marked as written by
+//! No loop guard: a bot's message has the hop of the message its turn answers plus one (the owner's has hop 0), but
+//! neither its hop nor the number of bot messages in an hour ever skips a delivery; the owner manages chains (pause
+//! the channel, a bot or a member's mode). The text arrives framed: the channel and the author named, the body fenced and marked as written by
 //! another agent, the history referenced (`launchpad channel read`), never inlined (CHN-06).
 
 use std::collections::HashMap;
@@ -52,35 +50,6 @@ pub fn recipients(members: &[(String, Mode)], mentions: &[String], author: Optio
             Some((bot.clone(), pick))
         })
         .collect()
-}
-
-/// The loop guard's decision for one delivery.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Guard {
-    Deliver,
-    /// A limit would skip it: it goes only if the channel's allowance still has a delivery.
-    Allowance(String),
-    Skip(String),
-}
-
-/// The loop guard: `hour_count` is the channel's bot messages in the hourly window, this one included.
-pub fn guard(owner: bool, hops: u32, hour_count: u32, hop_limit: u32, hourly_limit: u32, allowance: u32) -> Guard {
-    if owner {
-        return Guard::Deliver;
-    }
-    let reason = if hops > hop_limit {
-        format!("hop limit: hop {hops}, the channel allows {hop_limit}")
-    } else if hour_count > hourly_limit {
-        format!("hourly limit: {hour_count} bot messages in the last hour, the channel allows {hourly_limit}")
-    } else {
-        return Guard::Deliver;
-    };
-    if allowance > 0 { Guard::Allowance(reason) } else { Guard::Skip(reason) }
-}
-
-/// Reasons a delivery of the loop guard skipped (Allow more delivers them again).
-pub(crate) fn loop_skip(reason: &str) -> bool {
-    reason.starts_with("hop limit") || reason.starts_with("hourly limit")
 }
 
 /// The words that mark channel text as other agents' (CHN-06).
@@ -188,10 +157,19 @@ pub(crate) async fn after_enqueue(app: &App, sql: &'static str, id: i64, value: 
     }
 }
 
-/// Takes one delivery of the channel's allowance; false when none is left.
-pub(crate) async fn take_allowance(app: &App, channel: &str) -> bool {
-    let c = channel.to_string();
-    app.state_db.call(move |db| Ok(db.execute("UPDATE channel SET allowance = allowance - 1 WHERE id = ?1 AND allowance > 0", [c])?)).await.is_ok_and(|n| n > 0)
+/// Why a delivery to a picked member is skipped, or None when it goes. Neither the message's hop nor the channel's
+/// bot messages in the last hour count: only the member's mode, a paused channel, and a deleted or paused bot (the
+/// owner's messages reach paused bots too).
+pub(crate) fn skip_reason(pick: Pick, channel_paused: bool, bot: Option<&BotInfo>, owner: bool) -> Option<String> {
+    match pick {
+        Pick::Skip(r) => Some(r.to_string()),
+        Pick::Wake(_) if channel_paused => Some("channel paused".into()),
+        Pick::Wake(_) => match bot {
+            None => Some("bot deleted".into()),
+            Some(b) if !owner && b.paused => Some("bot paused".into()),
+            Some(_) => None,
+        },
+    }
 }
 
 /// Delivers a posted message: every delivery row is written first (skips with their reason, the others claimed as
@@ -200,23 +178,10 @@ pub(crate) async fn deliver(app: &App, ch: &Row, msg: &ChannelMessage, members: 
     let owner = msg.author.kind == AuthorKind::Owner;
     let author = (msg.author.kind == AuthorKind::Bot).then_some(msg.author.id.as_str());
     let modes: Vec<(String, Mode)> = members.iter().map(|m| (m.bot_id.clone(), m.mode)).collect();
-    let hour = channel::bot_messages_since(app, &ch.id, channel::window_start(now_ms(), ch.reset_at)).await.unwrap_or(0);
     let mut written = vec![];
     let mut claimed = vec![];
     for (bot, pick) in recipients(&modes, &msg.mentions, author) {
-        let skip = match pick {
-            Pick::Skip(r) => Some(r.to_string()),
-            Pick::Wake(_) if ch.paused => Some("channel paused".into()),
-            Pick::Wake(_) => match bots.get(&bot) {
-                None => Some("bot deleted".into()),
-                Some(b) if !owner && b.paused => Some("bot paused".into()),
-                Some(_) => match guard(owner, msg.hops, hour, ch.hop_limit, ch.hourly_limit, ch.allowance) {
-                    Guard::Deliver => None,
-                    Guard::Allowance(r) => (!take_allowance(app, &ch.id).await).then_some(r),
-                    Guard::Skip(r) => Some(r),
-                },
-            },
-        };
+        let skip = skip_reason(pick, ch.paused, bots.get(&bot), owner);
         let row = insert(app, msg, &bot, if skip.is_some() { "skipped" } else { "queued" }, skip.clone()).await;
         match row {
             Ok(id) => {
@@ -326,52 +291,6 @@ pub(crate) async fn after_restart(app: &App, started: i64) {
     }
 }
 
-/// Allow more: the newest message's deliveries that the loop guard skipped go now, each taking one delivery of the
-/// allowance (they were never sent, so this is not a retry). Other skips stay.
-pub(crate) async fn redeliver_latest(app: &App, id: &str) -> Result<()> {
-    let ch = channel::load(app, id).await?;
-    if ch.paused {
-        return Ok(());
-    }
-    let (list, _) = channel::messages(app, id, None, None, Some(1)).await?;
-    let Some(msg) = list.into_iter().next() else { return Ok(()) };
-    let skipped: Vec<_> = channel::deliveries(app, vec![msg.id]).await?.into_iter().filter(|d| d.kind == channel::DeliveryKind::Message && d.state == channel::DeliveryState::Skipped && d.reason.as_deref().is_some_and(loop_skip)).collect();
-    if skipped.is_empty() {
-        return Ok(());
-    }
-    let members = channel::members_of(app, id).await?;
-    let bots = channel::bots(app).await?;
-    let title = channel_title(&ch, &members, &bots);
-    for d in skipped {
-        if bots.get(&d.bot_id).is_none_or(|b| b.paused) {
-            continue;
-        }
-        // Claimed again from its skip, once, together with one delivery of the allowance (both or neither).
-        let (did, cid) = (d.id, id.to_string());
-        let (claimed, left) = app
-            .state_db
-            .call(move |db| {
-                let tx = db.transaction()?;
-                if tx.execute("UPDATE channel SET allowance = allowance - 1 WHERE id = ?1 AND allowance > 0", [&cid])? == 0 {
-                    return Ok((false, false));
-                }
-                let claimed = tx.execute("UPDATE channel_delivery SET state = 'queued', reason = NULL, at = ?2 WHERE id = ?1 AND state = 'skipped'", params![did, now_ms()])? > 0;
-                if claimed {
-                    tx.commit()?;
-                }
-                Ok((claimed, true))
-            })
-            .await?;
-        if !left {
-            break;
-        }
-        if claimed {
-            send(app, &ch, &msg, &d.bot_id, d.id, &members, &bots, &title).await;
-        }
-    }
-    Ok(())
-}
-
 /// A queued channel entry as the bot's chat lists it: "#release-train: <the newest message's start>".
 pub(crate) fn preview(text: &str) -> String {
     let first = text.lines().next().unwrap_or_default();
@@ -406,16 +325,17 @@ mod tests {
     }
 
     #[test]
-    fn the_loop_guard_stops_bots_and_never_the_owner() {
-        assert_eq!(guard(true, 0, 99, 3, 30, 0), Guard::Deliver);
-        assert_eq!(guard(false, 3, 30, 3, 30, 0), Guard::Deliver);
-        let Guard::Skip(r) = guard(false, 4, 1, 3, 30, 0) else { panic!() };
-        assert!(r.starts_with("hop limit: hop 4") && loop_skip(&r), "{r}");
-        let Guard::Skip(r) = guard(false, 1, 31, 3, 30, 0) else { panic!() };
-        assert!(r.starts_with("hourly limit: 31 bot messages") && loop_skip(&r), "{r}");
-        // Allow more: the allowance lets a skipped delivery go.
-        assert!(matches!(guard(false, 9, 99, 3, 30, 1), Guard::Allowance(r) if r.starts_with("hop limit")));
-        assert!(!loop_skip("channel paused") && !loop_skip("send failed: x"));
+    fn no_hop_or_hourly_limit_skips_a_delivery() {
+        // The message's hop and the channel's bot messages this hour are not inputs at all: only the member's pick,
+        // a paused channel and the bot decide.
+        let bot = |paused: bool| BotInfo { paused, ..BotInfo::default() };
+        assert_eq!(skip_reason(Pick::Wake("all"), false, Some(&bot(false)), false), None);
+        assert_eq!(skip_reason(Pick::Wake("mention"), false, Some(&bot(false)), false), None);
+        assert_eq!(skip_reason(Pick::Wake("all"), true, Some(&bot(false)), false).as_deref(), Some("channel paused"));
+        assert_eq!(skip_reason(Pick::Wake("all"), false, Some(&bot(true)), false).as_deref(), Some("bot paused"));
+        assert_eq!(skip_reason(Pick::Wake("all"), false, Some(&bot(true)), true), None);
+        assert_eq!(skip_reason(Pick::Wake("all"), false, None, false).as_deref(), Some("bot deleted"));
+        assert_eq!(skip_reason(Pick::Skip("muted"), false, Some(&bot(false)), false).as_deref(), Some("muted"));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! header naming the sender, its text fenced, so the receiver never takes it for the
 //! owner's. Each automatic message carries its hop count: the automatic messages in the chain that caused it; owner
 //! messages and clicks reset it. The hop count limits no chain of messages, launches, cards or routine runs: the
-//! owner manages chains (only bot channels apply their own loop guard, `launchpad_channels::delivery`).
+//! owner manages chains, in bot channels too.
 use anyhow::Result;
 
 use crate::App;

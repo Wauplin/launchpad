@@ -23,7 +23,7 @@ const botSessions = () => world.sessions.filter((s) => s.launch_spec.bot?.id ===
 
 export const ask: Chapter = {
   ...meta("ask"),
-  learned: ["Ask from the top-bar field on any page: the bot's chat opens as a panel, with the page as context", "Ask Launchpad is a bot like the others, created in every workspace, with its own memory", "It reads Launchpad state and answers with proposals through the Launchpad CLI tool", "Manual mode waits for your click; auto mode (bot.toml) starts one-time proposals; Edit sends a proposal to the composer", "Its BOT.md and bot.toml have versions; edit them, or replace it with your own bot", "A bot is an agent that stays: one thread shown as a chat, its instructions in BOT.md, its notes in its own memory; the trace stays in Agents", "In a bot's chat, proposals are one line with Details, handled ones fold into a receipt, and the message box answers its questions", "Routines run a bot on their own: on a schedule, on GitHub activity, when another agent is done or on a new message in a channel; quiet runs stay silent", "Bots talk to each other in channels and DMs you can read and join; the loop guard stops ping-pong and Allow 10 more lets it go on"],
+  learned: ["Ask from the top-bar field on any page: the bot's chat opens as a panel, with the page as context", "Ask Launchpad is a bot like the others, created in every workspace, with its own memory", "It reads Launchpad state and answers with proposals through the Launchpad CLI tool", "Manual mode waits for your click; auto mode (bot.toml) starts one-time proposals; Edit sends a proposal to the composer", "Its BOT.md and bot.toml have versions; edit them, or replace it with your own bot", "A bot is an agent that stays: one thread shown as a chat, its instructions in BOT.md, its notes in its own memory; the trace stays in Agents", "In a bot's chat, proposals are one line with Details, handled ones fold into a receipt, and the message box answers its questions", "Routines run a bot on their own: on a schedule, on GitHub activity, when another agent is done or on a new message in a channel; quiet runs stay silent", "Bots talk to each other in channels and DMs you can read and join; you pause a channel, a bot or a member when you want a conversation to stop"],
   setup: () => useWorkspace.getState().switchTo(WS.acme),
   steps: [
     {
@@ -90,11 +90,6 @@ export const ask: Chapter = {
       id: "ask.channel", route: CHANNEL_ROUTE, anchor: "channel.messages",
       title: "A channel page",
       body: "Every message shows who woke up and why under it (a mention, a subscription, a DM), with a link to that bot's chat, and who was busy or skipped. Your own message wakes the bots you mention with @ (and in a DM, both bots). Settings in the header pauses every delivery at once.",
-    },
-    {
-      id: "ask.channel-guard", route: CHANNEL_ROUTE, anchor: "channel.guard",
-      title: "The loop guard",
-      body: "Each bot message counts one hop more than the message that woke its author. Past the channel's hop limit (3) or 30 bot messages in an hour, deliveries are skipped and this line turns amber with the limit that stopped them. Allow 10 more lets the conversation go on; your next message resets both counts.",
     },
     {
       id: "ask.channel-members", route: `${CHANNEL_ROUTE}/settings`, anchor: "channel.members",

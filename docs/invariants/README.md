@@ -13,7 +13,7 @@ The rules that each area of Launchpad must keep. [AGENTS.md](../../AGENTS.md) ho
 | Bind address, origins, pairing, devices, extension and desktop authentication, SSE bus | [remote-access.md](remote-access.md) |
 | GitHub reads and writes, extension context, diff selections, Push to PR, attribution, ledger | [github.md](github.md) |
 | Bots, threads, routing, conversations, senders and hops, Chats, bot page, publishing | [bots.md](bots.md) |
-| Bot channels and DMs, delivery, loop guard, digests, files, scheduled posts | [channels.md](channels.md) |
+| Bot channels and DMs, delivery, digests, files, scheduled posts | [channels.md](channels.md) |
 | Phone notifications | [phone-notifications.md](phone-notifications.md) |
 | Ask Launchpad, Launchpad CLI access levels, workspace boundary for agents, proposals and cards | [proposals.md](proposals.md) |
 | Oracles, their pre-check, evaluation and routine gates | [oracles.md](oracles.md) |

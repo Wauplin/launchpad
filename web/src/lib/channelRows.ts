@@ -1,5 +1,5 @@
 // Pure helpers of bot channels (lib/channels.ts has the query): the lists' split and counts, a row's last line, the
-// delivery lines under a message, the loop-guard footer and the `@` word being typed. Tested in tests/channels.test.mjs.
+// delivery lines under a message and the `@` word being typed. Tested in tests/channels.test.mjs.
 
 import type { Channel } from "@/gen/Channel";
 import type { ChannelDelivery } from "@/gen/ChannelDelivery";
@@ -64,14 +64,11 @@ export function wakeReason(kind: Channel["kind"], m: Pick<ChannelMessage, "menti
   return kind === "dm" ? "DM" : "subscription";
 }
 
-/** A skip by the loop guard (`delivery::loop_skip`): Allow 10 more delivers these again. */
-export const loopSkip = (reason: string | null | undefined) => !!reason && (reason.startsWith("hop limit") || reason.startsWith("hourly limit"));
-
 /** One muted line under a message per delivery. */
 export type DeliveryLine =
   | { kind: "woke"; bot: string; botId: string; why: "mention" | "DM" | "subscription"; session: string | null }
   | { kind: "queued"; bot: string; botId: string; waiting: number; reason: string | null }
-  | { kind: "skipped"; bot: string; botId: string; reason: string; loop: boolean }
+  | { kind: "skipped"; bot: string; botId: string; reason: string }
   | { kind: "combined"; bot: string; botId: string; with: number | null; session: string | null }
   | { kind: "digest"; bot: string; botId: string; count: number; state: "sent" | "queued" | "skipped"; reason: string | null; session: string | null };
 
@@ -94,7 +91,7 @@ export function deliveryLines(kind: Channel["kind"], messages: ChannelMessage[],
       : d.state === "sent"
       ? { kind: "woke", bot, botId: d.bot_id, why: wakeReason(kind, m, d.bot_id), session: d.session_id }
       : d.state === "skipped"
-        ? { kind: "skipped", bot, botId: d.bot_id, reason: d.reason ?? "no reason recorded", loop: loopSkip(d.reason) }
+        ? { kind: "skipped", bot, botId: d.bot_id, reason: d.reason ?? "no reason recorded" }
         : d.state === "combined"
           ? { kind: "combined", bot, botId: d.bot_id, with: (d.joined != null ? byId.get(d.joined)?.message_id : undefined) ?? null, session: d.session_id }
           : d.session_id
@@ -103,17 +100,6 @@ export function deliveryLines(kind: Channel["kind"], messages: ChannelMessage[],
     out.set(m.id, [...(out.get(m.id) ?? []), line]);
   }
   return out;
-}
-
-/** The loop-guard footer: shown once bots answer each other (the newest message's hop is 2 or more) or a limit stopped
- * a delivery of the newest message. `stopped` names the limit. */
-export function loopFooter(c: Channel, newest: ChannelMessage | undefined, deliveries: ChannelDelivery[]): { text: string; stopped: string | null } | null {
-  const skip = newest ? deliveries.find((d) => d.message_id === newest.id && d.kind !== "digest" && d.state === "skipped" && loopSkip(d.reason)) : undefined;
-  if (!skip && c.last_hops < 2) return null;
-  const base = `Hop ${c.last_hops} of ${c.hop_limit} · ${c.hour_count} bot message${c.hour_count === 1 ? "" : "s"} this hour (limit ${c.hourly_limit})`;
-  const allowance = c.allowance > 0 ? ` · ${c.allowance} more allowed` : "";
-  const stopped = skip ? (skip.reason!.startsWith("hop limit") ? "The hop limit stopped a delivery" : "The hourly limit stopped a delivery") : null;
-  return { text: base + allowance, stopped };
 }
 
 /** The `@` word being typed just before the caret, for mention suggestions: its start and the part typed. */
