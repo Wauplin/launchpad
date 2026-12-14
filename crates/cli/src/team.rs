@@ -109,7 +109,7 @@ pub enum TeamCmd {
     /// Propose a GitHub comment, review or action to the team (only a person posts it, on GitHub).
     Suggest {
         #[command(subcommand)]
-        command: SuggestCmd,
+        command: Box<SuggestCmd>,
     },
     /// Tell the team you saw these notes or suggestions (people only; it assigns nothing).
     Ack {
@@ -1169,7 +1169,7 @@ pub async fn run(cmd: TeamCmd) -> Result<()> {
             write(&cfg, &repo, number, pr, RecordData::Note(NoteData { text, reply_to, head }), &w).await
         }
         TeamCmd::Suggest { command } => {
-            let (which, a) = match command {
+            let (which, a) = match *command {
                 SuggestCmd::Comment(a) => ("comment", a),
                 SuggestCmd::Review(a) => ("review", a),
                 SuggestCmd::Action(a) => ("action", a),
