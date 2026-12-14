@@ -686,13 +686,9 @@ pub(crate) async fn skip_run(app: &App, id: &str, cause: String, reason: String,
     .map(|_| ())
 }
 
-/// Why an event may not start a run of the routine now: the run's message would pass the loop guard (`hops`, the
-/// automatic messages in its chain, itself included: `senders::guard`), or the routine already started
-/// `EVENT_RUNS_PER_HOUR` runs in the last hour (event triggers only).
-pub(crate) fn limit_reason(r: &CronAgent, hops: u32, now: i64) -> Option<String> {
-    if let Err(e) = launchpad_core::senders::guard(hops) {
-        return Some(format!("{e:#}"));
-    }
+/// Why an event may not start a run of the routine now: the routine already started `EVENT_RUNS_PER_HOUR` runs in
+/// the last hour (event triggers only). The length of the chain that caused the event never holds a run back.
+pub(crate) fn limit_reason(r: &CronAgent, now: i64) -> Option<String> {
     if r.trigger == Trigger::Schedule {
         return None;
     }
@@ -894,7 +890,7 @@ pub(crate) enum Started {
 
 /// `on_event` for a gated run (`gate`: its check, fire state and cursor, committed only when the run is claimed).
 pub(crate) async fn on_event_with(app: &App, r: &CronAgent, cause: String, context: String, hops: u32, gate: Option<crate::gates::GateRun>) -> Result<Started> {
-    if let Some(why) = limit_reason(r, hops, now_ms()) {
+    if let Some(why) = limit_reason(r, now_ms()) {
         skip(app, &r.id, cause, why.clone()).await?;
         return Ok(Started::Skipped(why));
     }
@@ -1485,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn event_routines_stop_at_the_loop_guard_and_the_hourly_limit() {
+    fn event_routines_stop_only_at_the_hourly_limit() {
         let now = 100 * 3_600_000;
         let record = |trigger: Trigger, runs: Vec<(i64, RunOutcome)>| -> CronAgent {
             let mut r: CronAgent = serde_json::from_value(serde_json::json!({"id": "r1", "spec": {}, "title": "Review", "schedule": "", "conditions": [], "paused": false, "created_at": 0, "next_run_at": null, "last_check_at": null, "last_outcome": null, "runs": []})).unwrap();
@@ -1494,21 +1490,17 @@ mod tests {
             r
         };
         let done = Trigger::SessionDone { folder: None, include_bots: false };
-        // Within the hop limit and with few runs: it starts.
-        assert_eq!(limit_reason(&record(done.clone(), vec![]), 1, now), None);
-        assert_eq!(limit_reason(&record(done.clone(), vec![]), launchpad_core::senders::MAX_HOPS, now), None);
-        // A message caused by too many automatic messages before it.
-        let why = limit_reason(&record(done.clone(), vec![]), launchpad_core::senders::MAX_HOPS + 1, now).unwrap();
-        assert!(why.starts_with("loop guard: 4 hops"), "{why}");
+        // With few runs: it starts.
+        assert_eq!(limit_reason(&record(done.clone(), vec![]), now), None);
         // Six started runs in the last hour (skipped ones and older ones do not count).
         let mut runs: Vec<(i64, RunOutcome)> = (0..EVENT_RUNS_PER_HOUR as i64).map(|i| (now - i * 60_000, RunOutcome::Report)).collect();
-        assert!(limit_reason(&record(done.clone(), runs.clone()), 1, now).unwrap().starts_with("rate limit: 6 runs in the last hour"));
+        assert!(limit_reason(&record(done.clone(), runs.clone()), now).unwrap().starts_with("rate limit: 6 runs in the last hour"));
         runs[0].1 = RunOutcome::Skipped;
         runs.push((now - 3_600_000, RunOutcome::Report));
-        assert_eq!(limit_reason(&record(done, runs.clone()), 1, now), None);
+        assert_eq!(limit_reason(&record(done, runs.clone()), now), None);
         // Schedules keep the pace of their cron.
         let many: Vec<(i64, RunOutcome)> = (0..20).map(|i| (now - i * 60_000, RunOutcome::NoUpdate)).collect();
-        assert_eq!(limit_reason(&record(Trigger::Schedule, many), 1, now), None);
+        assert_eq!(limit_reason(&record(Trigger::Schedule, many), now), None);
     }
 
     #[test]

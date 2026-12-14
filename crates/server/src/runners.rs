@@ -771,7 +771,7 @@ pub(crate) async fn ask_connected(s: &Server, method: &str, path: &str) -> Vec<V
 }
 
 /// A launch on Home: sent once to a runner that takes it, or started on Burst. An agent's launch names it as the
-/// sender of the first message (Home's record of it, one hop into its chain, refused past the loop guard), without a
+/// sender of the first message (Home's record of it, one hop into its chain), without a
 /// header: the new agent's task is its own; the owner's launch names none, whatever the body says.
 async fn launch(s: &Server, body: Option<&str>, headers: Vec<(String, String)>, agent: Option<&str>) -> Response {
     let mut spec: launchpad_core::model::LaunchSpec = match serde_json::from_str(body.unwrap_or("{}")) {

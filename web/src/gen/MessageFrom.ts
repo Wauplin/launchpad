@@ -30,7 +30,7 @@ card?: string,
 accepted?: boolean, 
 /**
  * Automatic messages in the chain that caused it (routine runs, agents' messages, cards accepted automatically),
- * itself included; 0 after an owner message or click (`senders::MAX_HOPS`).
+ * itself included; 0 after an owner message or click. It limits no chain; bot channels apply their own hop limit.
  */
 hops: number, 
 /**

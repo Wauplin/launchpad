@@ -457,8 +457,8 @@ async fn store_wake(app: &App, session_id: &str, record: &ScheduledLaunch, waits
 async fn wake_record(app: &App, session: &Session, conditions: Vec<LaunchDelay>, deadline: Option<i64>, text: impl FnOnce(Option<i64>, &str) -> String) -> Result<(ScheduledLaunch, String, bool)> {
     let mut spec = session.launch_spec.clone();
     spec.harness = Some(session.harness);
-    // Its own message, not a step in a chain: the hop count of the turn that went to sleep, so sleeping never meets
-    // the loop guard on its own.
+    // Its own message, not a step in a chain: the hop count of the turn that went to sleep, so sleeping never lengthens
+    // a chain on its own.
     // It names the request the sleeping turn worked on, so the turn it starts can answer it (`senders::serving`).
     let turn = launchpad_core::senders::last_from(app, &session.id).await;
     let hops = turn.as_ref().map_or(0, |f| f.hops);
@@ -524,7 +524,7 @@ pub async fn replay_sleep(app: &App, session_id: &str, schedule: serde_json::Val
         }
     }
     let replaces = earlier_wakes(&scheduled, session_id).unwrap_or_default();
-    let hops = record.spec.from.as_ref().map_or(0, |f| f.hops).min(launchpad_core::senders::MAX_HOPS);
+    let hops = record.spec.from.as_ref().map_or(0, |f| f.hops);
     // The request it resumes is only an ID the answer looks up among the session's own messages.
     let resumes = record.spec.from.as_ref().and_then(|f| f.resumes.clone());
     let mut spec = session.launch_spec.clone();

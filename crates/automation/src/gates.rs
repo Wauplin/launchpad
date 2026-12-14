@@ -1,7 +1,7 @@
 //! Gates: a routine's optional `[gate]` (bot routine files and routine records alike). On each due tick of a
 //! schedule trigger, Home evaluates the gate's oracle first (`oracle_eval::evaluate`, caller = the routine, its own
 //! cursor `routine:<id>`). An outcome listed in `run_on` that the fire policy lets through starts the run as usual
-//! (quota, loop guard, thread cap and limits unchanged) with the evidence in its message; anything else is a quiet
+//! (quota, thread cap and limits unchanged) with the evidence in its message; anything else is a quiet
 //! check: a history entry that is not a run (no thread, session or quota reading), consecutive ones collapsed.
 //!
 //! Fire policy (`decide`, pure): `every` fires on every routed outcome; `change` fires when the outcome differs
@@ -10,7 +10,7 @@
 //! a fire, `remind` fires it again once that long has passed.
 //!
 //! Cursors commit with the run's claim (`crons::start`, one transaction with its history entry); a False that starts
-//! no run commits at once; a run held back (quota, thread cap, loop guard) commits nothing, so the next tick sees the same
+//! no run commits at once; a run held back (quota, thread cap) commits nothing, so the next tick sees the same
 //! items again.
 use std::collections::HashSet;
 use std::sync::Mutex;

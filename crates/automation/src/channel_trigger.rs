@@ -74,7 +74,7 @@ async fn delivered_to(app: &App, channel: &str, bot: &str, after: i64) -> Result
 }
 
 /// The hop of a run's message: one more than the longest chain among the messages it answers (the owner's are
-/// hop 0), so a ping-pong of two bots through channel routines meets the loop guard.
+/// hop 0), so a ping-pong of two bots through channel routines meets the channel's own loop guard.
 pub(crate) fn hops(messages: &[Message]) -> u32 {
     messages.iter().map(|m| m.hops).max().unwrap_or(0) + 1
 }
@@ -264,8 +264,8 @@ async fn check_one(app: &App, r: &CronAgent, bots: &[launchpad_core::bots::Bot],
             None => crate::crons::skip(app, &record.id, cause, "the messages are more than 1 hour old".into()).await,
         };
     }
-    // `on_event` checks the loop guard and the rate limit first too; here they come before a bot that cannot run.
-    if let Some(why) = crate::crons::limit_reason(&record, hops(&fresh), now) {
+    // `on_event` checks the rate limit first too; here it comes before a bot that cannot run.
+    if let Some(why) = crate::crons::limit_reason(&record, now) {
         return crate::crons::skip(app, &record.id, cause, why).await;
     }
     if let Err(e) = crate::crons::why_blocked(app, &record).await {
@@ -336,15 +336,12 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_ping_pong_through_routines_meets_the_loop_guard() {
+    fn a_channel_ping_pong_through_routines_counts_its_hops() {
         // The owner's message starts at hop 0: the run's message is hop 1.
         assert_eq!(hops(&[msg(1, "owner", "owner", &[], 0, 0)]), 1);
         // A run's message is one more than the longest chain it answers.
         assert_eq!(hops(&[msg(1, "owner", "owner", &[], 0, 0), msg(2, "bot", "b2", &[], 2, 0)]), 3);
-        // The owner (hop 0) wakes b1's routine: its run is hop 1, its post hop 2. That wakes b2's routine (hop 3), whose
-        // post (hop 4) would wake b1's again at hop 5: past the loop guard.
-        let guard = |post: u32| launchpad_core::senders::guard(hops(&[msg(1, "bot", "x", &[], post, 0)]));
-        assert!(guard(0).is_ok() && guard(2).is_ok());
-        assert!(guard(4).is_err());
+        // A long chain keeps counting; only the channel's own loop guard and the routine's hourly limit stop it.
+        assert_eq!(hops(&[msg(1, "bot", "x", &[], 9, 0)]), 10);
     }
 }

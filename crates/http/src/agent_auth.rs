@@ -121,7 +121,7 @@ fn bot_publish<'a>(method: &Method, path: &'a str) -> Option<(&'a str, &'a str)>
 
 /// `launchpad bot message <bot>` (`POST /api/bots/{id}/message`, the action `bot.message`): every agent with propose
 /// access messages the bots of its workspace directly, never through a card. Home stamps it as the agent's
-/// (`senders::agent`), keeps it in the workspace (`within_workspace`) and applies the loop guard.
+/// (`senders::agent`) and keeps it in the workspace (`within_workspace`).
 fn bot_message(method: &Method, path: &str) -> bool {
     *method == Method::POST && path.strip_prefix("/api/bots/").and_then(|r| r.strip_suffix("/message")).is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }

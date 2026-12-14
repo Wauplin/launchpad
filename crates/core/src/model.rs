@@ -650,7 +650,7 @@ pub struct MessageFrom {
     #[ts(optional, as = "Option<bool>")]
     pub accepted: bool,
     /// Automatic messages in the chain that caused it (routine runs, agents' messages, cards accepted automatically),
-    /// itself included; 0 after an owner message or click (`senders::MAX_HOPS`).
+    /// itself included; 0 after an owner message or click. It limits no chain; bot channels apply their own hop limit.
     #[ts(type = "number")]
     pub hops: u32,
     /// A bot's message: the sender's session (its thread), where an answer goes back in a conversation.

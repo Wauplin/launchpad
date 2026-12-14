@@ -2,14 +2,12 @@
 //! from a request body): another bot or agent, a card, a routine. A message from a bot or agent arrives under a fixed
 //! header naming the sender, its text fenced, so the receiver never takes it for the
 //! owner's. Each automatic message carries its hop count: the automatic messages in the chain that caused it; owner
-//! messages and clicks reset it, and a message past `MAX_HOPS` is not delivered ("loop guard").
-use anyhow::{Result, bail};
+//! messages and clicks reset it. The hop count limits no chain of messages, launches, cards or routine runs: the
+//! owner manages chains (only bot channels apply their own loop guard, `launchpad_channels::delivery`).
+use anyhow::Result;
 
 use crate::App;
 use crate::model::{EventBody, MessageFrom, SenderKind};
-
-/// Automatic messages a chain may hold: a message that would be the next one is not delivered.
-pub const MAX_HOPS: u32 = 3;
 
 /// The first line of the header, for each sender (the UI recognizes it to show the message without it).
 pub const HEADER_START: &str = "Message from ";
@@ -73,23 +71,6 @@ pub fn unwrap(text: &str) -> String {
     if after.trim().is_empty() { body } else { format!("{body}\n\n{}", after.trim()) }
 }
 
-/// Refuses a message that would make its chain longer than `MAX_HOPS`.
-pub fn guard(hops: u32) -> Result<()> {
-    if hops > MAX_HOPS {
-        bail!("loop guard: {hops} hops (at most {MAX_HOPS} automatic messages follow each other; a message from you starts again)");
-    }
-    Ok(())
-}
-
-/// `guard` for a message's sender: a channel message passed its channel's own loop guard (`launchpad_channels::delivery`:
-/// hop and hourly limits, the owner's allowance), so only its channel decides; its `hops` still counts the chain.
-pub fn guard_from(from: &MessageFrom) -> Result<()> {
-    if from.kind == SenderKind::Channel {
-        return Ok(());
-    }
-    guard(from.hops)
-}
-
 /// Home: the sender of the message that started the session's last turn (None for the owner's), from its stored
 /// events.
 pub async fn last_from(app: &App, session_id: &str) -> Option<MessageFrom> {
@@ -124,13 +105,12 @@ pub fn serving(turn: Option<&MessageFrom>) -> Option<String> {
 }
 
 /// Home: the sender of a message an agent session sends (its bot, else the session), from Home's record of it, one
-/// hop after the message its turn answers. Refused past the loop guard. A bot's message gets its own request ID and
+/// hop after the message its turn answers, however long its chain. A bot's message gets its own request ID and
 /// names the request its turn works on (`serving`), so an answer to it finds its way back explicitly.
 pub async fn agent(app: &App, session_id: &str) -> Result<MessageFrom> {
     let s = app.sessions.get(session_id).ok_or_else(|| anyhow::anyhow!("no session {session_id}"))?;
     let turn = last_from(app, session_id).await;
     let hops = turn.as_ref().map_or(0, |f| f.hops) + 1;
-    guard(hops)?;
     let mut from = sender_of(&s, hops);
     if from.kind == SenderKind::Bot {
         from.request = Some(uuid::Uuid::new_v4().to_string());
@@ -181,11 +161,9 @@ pub fn from_body(body: &str) -> Option<MessageFrom> {
     serde_json::from_value(v.get("context")?.get("from")?.clone()).ok()
 }
 
-/// Home, when it delivers a session input body: its text under its sender's header (`wrap`). Refused past the loop
-/// guard.
+/// Home, when it delivers a session input body: its text under its sender's header (`wrap`), however long its chain.
 pub fn delivered(body: &str) -> Result<String> {
     let Some(from) = from_body(body) else { return Ok(body.to_string()) };
-    guard_from(&from)?;
     let mut v = serde_json::from_str::<serde_json::Value>(body)?;
     let text = v["text"].as_str().unwrap_or_default().to_string();
     v["text"] = serde_json::Value::String(wrap(&from, &text));
@@ -223,9 +201,8 @@ mod tests {
         assert_eq!(wrap(&routine, "Routine “x”"), "Routine “x”");
         let hook = MessageFrom { kind: SenderKind::Hook, ..bot.clone() };
         assert_eq!(wrap(&hook, "The incoming hook"), "The incoming hook");
-        let channel = MessageFrom { kind: SenderKind::Channel, hops: MAX_HOPS + 2, ..bot };
+        let channel = MessageFrom { kind: SenderKind::Channel, hops: 5, ..bot };
         assert_eq!(wrap(&channel, "Message from #x"), "Message from #x");
-        assert!(guard_from(&channel).is_ok() && guard_from(&MessageFrom { kind: SenderKind::Bot, ..channel }).is_err());
     }
 
     #[test]
@@ -251,15 +228,14 @@ mod tests {
         assert_eq!(from_body(&stamped), Some(from.clone()));
         let out: serde_json::Value = serde_json::from_str(&delivered(&stamped).unwrap()).unwrap();
         assert_eq!(out["text"].as_str().unwrap(), wrap(&from, "hi"));
-        let looping = set_from(r#"{"text":"hi"}"#, Some(&MessageFrom { hops: MAX_HOPS + 1, ..from })).unwrap();
-        assert!(delivered(&looping).is_err());
     }
 
     #[test]
-    fn the_loop_guard_stops_after_max_hops() {
-        assert!(guard(0).is_ok());
-        assert!(guard(MAX_HOPS).is_ok());
-        let e = guard(MAX_HOPS + 1).unwrap_err().to_string();
-        assert!(e.starts_with("loop guard: 4 hops"), "{e}");
+    fn long_chains_of_automatic_messages_are_delivered() {
+        for hops in [4, 10, 100] {
+            let from = MessageFrom { kind: SenderKind::Bot, id: "b1".into(), name: "Scout".into(), hops, ..Default::default() };
+            let out: serde_json::Value = serde_json::from_str(&delivered(&set_from(r#"{"text":"hi"}"#, Some(&from)).unwrap()).unwrap()).unwrap();
+            assert_eq!(out["text"].as_str().unwrap(), wrap(&from, "hi"));
+        }
     }
 }

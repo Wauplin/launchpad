@@ -124,12 +124,7 @@ async fn answer(app: &App, s: &Session) -> Result<()> {
         return Ok(());
     }
     let hops = a.request.hops + 1;
-    let refused = senders::guard(hops).err().map(|e| format!("{e:#}"));
-    if !claim(app, &s.id, a.claim, refused.as_deref().unwrap_or("sending")).await? {
-        return Ok(());
-    }
-    if let Some(why) = refused {
-        tracing::info!("conversation answer of session {} not sent: {why}", s.id);
+    if !claim(app, &s.id, a.claim, "sending").await? {
         return Ok(());
     }
     let b = s.launch_spec.bot.as_ref().context("a bot session")?;

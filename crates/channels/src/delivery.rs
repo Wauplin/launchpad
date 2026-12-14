@@ -9,9 +9,8 @@
 //! The loop guard: a bot's message has the hop of the message its turn answers plus one; the owner's has hop 0. A
 //! bot's message is not delivered past the channel's hop limit (default 3) or when the channel already had more bot
 //! messages than its hourly limit (default 30) in the hourly window, unless the channel's allowance (Allow more)
-//! still has deliveries. The owner's messages skip every limit and restart the hourly window. The channel's guard
-//! replaces `senders::guard` for these messages (`SenderKind::Channel`), while `MessageFrom.hops` still records the
-//! true count. The text arrives framed: the channel and the author named, the body fenced and marked as written by
+//! still has deliveries. The owner's messages skip every limit and restart the hourly window. This is the only
+//! hop limit Launchpad applies (other chains are the owner's to manage); `MessageFrom.hops` records the true count. The text arrives framed: the channel and the author named, the body fenced and marked as written by
 //! another agent, the history referenced (`launchpad channel read`), never inlined (CHN-06).
 
 use std::collections::HashMap;

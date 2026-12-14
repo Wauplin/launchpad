@@ -281,10 +281,6 @@ async fn message(State(s): State<Ctx>, Path(id): Path<String>, headers: axum::ht
         return Ok(Json(serde_json::to_value(session).map_err(|e| bad(e.into()))?));
     }
     // An agent's message: automatic, sent now (or queued for a free slot).
-    // The loop guard refuses it now rather than once a slot is free.
-    if let Some(f) = &m.context.from {
-        launchpad_core::senders::guard_from(f).map_err(bad)?;
-    }
     let bot = bots::get(app, &id).await.map_err(bad)?;
     if !bot.paused && bot_threads::at_cap(app, &bot, bot_threads::peek(app, &id, &to).await.map_err(bad)?.as_deref()).is_some() {
         let thread = bot_threads::resolve(app, &id, &to, m.text.lines().next().unwrap_or_default()).await.map_err(bad)?;

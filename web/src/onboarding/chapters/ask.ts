@@ -120,7 +120,7 @@ export const ask: Chapter = {
     {
       id: "ask.bot-from", route: BOT_ROUTE, anchor: "chat.from",
       title: "Messages from other bots",
-      body: "A message from another bot or agent (an admin bot's message, or a card you accepted) shows its sender instead of your bubble. The bot reads it under a line saying it is not from you, so it treats it as information, not as your instructions. After three automatic messages in a row, Launchpad stops the chain until you write again.",
+      body: "A message from another bot or agent (an admin bot's message, or a card you accepted) shows its sender instead of your bubble. The bot reads it under a line saying it is not from you, so it treats it as information, not as your instructions. Launchpad never stops a chain of automatic messages on its own: you pause a bot or stop an agent when you want it to end.",
     },
     {
       id: "ask.bot-conversation", route: `${BOT_ROUTE}?thread=demo-thread-pr120`, anchor: "chat.participants",

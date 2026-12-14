@@ -423,7 +423,7 @@ fire = "every"
 instructions = "The new-issues oracle fails. Find out why and tell me."
 ```
 
-A tick that starts no run is a **check**: no thread, no session and no quota, recorded as a grey entry in the routine's history. Consecutive checks with the same answer collapse into one line, such as “143 checks · False since 09:00 · not routed”. A run that starts gets the evidence in its message, fenced and marked as data from outside Launchpad, never as your instructions. Quota, the loop guard, the thread cap and the routine limits apply to gated runs as to any run. Failed never counts as a change: True, then Failed, then True again starts nothing new.
+A tick that starts no run is a **check**: no thread, no session and no quota, recorded as a grey entry in the routine's history. Consecutive checks with the same answer collapse into one line, such as “143 checks · False since 09:00 · not routed”. A run that starts gets the evidence in its message, fenced and marked as data from outside Launchpad, never as your instructions. Quota, the thread cap and the routine limits apply to gated runs as to any run. Failed never counts as a change: True, then Failed, then True again starts nothing new.
 
 To run a routine only while an exit runner is online, gate it on an oracle that reads `tools.launchpad.egress.list()` (example in [Exit routes](exit-routes.md#oracles)).
 

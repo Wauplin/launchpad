@@ -716,7 +716,6 @@ async fn card_sender(app: &App, p: &Proposal, owner_click: bool, agent: Option<&
         (_, Some(a)) => launchpad_core::senders::hops_of(app, a).await + 1,
         (false, None) => launchpad_core::senders::hops_of(app, sid).await + 1,
     };
-    launchpad_core::senders::guard(hops)?;
     // An author whose record is gone is still not the owner: "an agent".
     let from = match app.sessions.get(sid) {
         Some(author) => launchpad_core::senders::sender_of(&author, hops),

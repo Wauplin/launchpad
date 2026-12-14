@@ -925,9 +925,6 @@ pub struct Message {
 pub async fn message_with(app: &App, id: &str, m: Message) -> Result<Session> {
     let Message { text, attachments, context, automatic, key, to, run_as } = m;
     ensure!(!text.trim().is_empty() || !attachments.is_empty() || !context.is_empty(), "the message is empty");
-    if let Some(f) = &context.from {
-        crate::senders::guard_from(f)?;
-    }
     let lock = MESSAGES.get(id);
     let held = lock.lock().await;
     let bot = get(app, id).await?;

@@ -217,16 +217,13 @@ pub(crate) fn check_due(at: i64, now: i64) -> Result<()> {
 /// Home; None for the owner) sent it then to `to` (`bot_threads::route` of the sender now: its own thread of the bot,
 /// or the bot's thread of its conversation): stored in `queued_message` (it survives restarts), it moves to its
 /// thread's queue once due and is sent there like any queued message (the end of a running turn, confirmed quota and
-/// a free slot for automatic ones; while the bot is paused it waits, until it is resumed; a deleted bot drops it). The loop guard is checked now
-/// and again at delivery, with the hop count of the turn that scheduled it.
+/// a free slot for automatic ones; while the bot is paused it waits, until it is resumed; a deleted bot drops it). It keeps the hop count of
+/// the turn that scheduled it.
 #[allow(clippy::too_many_arguments)]
 pub async fn schedule(app: &App, bot_id: &str, to: To, at: i64, text: String, attachments: Vec<FileAttachment>, context: MessageContext, automatic: bool) -> Result<ScheduledMessage> {
     let now = now_ms();
     check_due(at, now)?;
     ensure!(!text.trim().is_empty(), "the message is empty");
-    if let Some(f) = &context.from {
-        launchpad_core::senders::guard_from(f)?;
-    }
     // A paused bot may get one: it waits until the bot is resumed.
     launchpad_core::bots::get(app, bot_id).await?;
     let from = context.from.clone();
