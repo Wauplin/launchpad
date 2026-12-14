@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucketId, itemOfUrl, readme, repoList } from "../src/team/inputs.ts";
+import { bucketId, itemOfUrl, newBucketBody, readme, repoList } from "../src/team/inputs.ts";
 
 test("bucket ids accept namespace/name and the Hub's URLs only", () => {
   assert.equal(bucketId(" my-org/team-notes "), "my-org/team-notes");
@@ -23,4 +23,8 @@ test("item URLs name github.com pull requests and issues only", () => {
 test("the bucket README links the project, the skill, the CLI and the extension install", () => {
   const text = readme("example-org/team-notes");
   for (const link of ["https://github.com/Wauplin/launchpad", "skills/team-notes/SKILL.md", "docs/getting-started.md", "#install-the-browser-extension", "PROTOCOL.md"]) assert.ok(text.includes(link), link);
+});
+
+test("a new bucket is asked for as private, with the Hub's own field", () => {
+  assert.deepEqual(newBucketBody(), { visibility: "private", description: "Launchpad team notes" });
 });

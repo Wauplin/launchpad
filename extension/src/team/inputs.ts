@@ -22,6 +22,13 @@ export function repoList(input: string[]): string[] {
   return out;
 }
 
+/** Pure: the body of the request that creates the team bucket (`POST /api/buckets/{namespace}/{name}`). The Hub's
+ * field is `visibility`, as its own clients send it; the older `private` flag is not sent, since a server that ignored
+ * it would create a public bucket. The caller still checks that the new bucket is private before using it. */
+export function newBucketBody(): { visibility: "private"; description: string } {
+  return { visibility: "private", description: "Launchpad team notes" };
+}
+
 /** Pure: the bucket's README, written once when this browser creates the bucket. */
 export function readme(bucket: string): string {
   const repo = "https://github.com/Wauplin/launchpad";

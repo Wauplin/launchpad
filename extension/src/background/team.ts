@@ -15,7 +15,7 @@ import { CREATE_SCOPES, HUB, TEAM_SCOPES, accessToken, grantedScopes, signIn, si
 import { current, homeJson, update } from "./home";
 import { pushEvent } from "./ports";
 import { local, removeLocal, setLocal } from "./store";
-import { bucketId, itemOfUrl, readme, repoList } from "../team/inputs";
+import { bucketId, itemOfUrl, newBucketBody, readme, repoList } from "../team/inputs";
 
 /** A check of the bucket's access is fresh this long; a write after it checks again. */
 const CHECK_MS = 5 * 60_000;
@@ -119,7 +119,7 @@ export async function connect(args: { bucket: string; repos: string[]; github: s
   const me = await signIn(args.create ? CREATE_SCOPES : TEAM_SCOPES);
   if (args.create) {
     const [namespace, name] = bucket.split("/");
-    const created = await hub(`/api/buckets/${segments(namespace!)}/${segments(name!)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ private: true, description: "Launchpad team notes" }) });
+    const created = await hub(`/api/buckets/${segments(namespace!)}/${segments(name!)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newBucketBody()) });
     if (created.status === 409) throw new RequestError(`${bucket} already exists: connect it instead`);
     if (!created.ok) throw new RequestError(`Hugging Face refused to create ${bucket} (${created.status}): check that you may create buckets in ${namespace}`);
   }
