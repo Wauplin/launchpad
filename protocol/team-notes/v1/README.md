@@ -46,7 +46,7 @@ Every record has exactly these keys, in this order:
 
 Authors and dates are claims of the writer: the bucket does not prove who wrote a record. Clients show them as written and never grant a permission because of them.
 
-General rules: unknown keys, duplicate keys, wrong types, empty required strings and numbers above 2^53 − 1 make a record invalid. References are full IDs of records of the same item.
+General rules: unknown keys, duplicate keys, wrong types, empty required strings and numbers above 2^53 − 1 make a record invalid. Writers write whole numbers as plain digits; a reader takes a whole number written with a fraction or an exponent (`42.0`) as that number, like JSON in JavaScript, and refuses any other. The 64 KiB limit counts the bytes of the written record, and a writer checks it before uploading. References are full IDs of records of the same item.
 
 ### `note`
 

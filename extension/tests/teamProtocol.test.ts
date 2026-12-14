@@ -63,3 +63,21 @@ test("new records are valid, canonical and placed by their path", () => {
   assert.deepEqual(parseRecord(canonical(r), recordPath(r)), r);
   assert.throws(() => newRecord("note", { hf: "alice", github: "alice" }, { repo: "o/r", number: 3, kind: "issue" }, { text: "" }), ProtocolError);
 });
+
+test("a new record over 64 KiB once written is refused before any upload", () => {
+  const by = { hf: "alice", github: "alice" };
+  const item = { repo: "o/r", number: 1, kind: "issue" as const };
+  assert.ok(newRecord("note", by, item, { text: "x".repeat(60_000) }));
+  // Three bytes per character: under the limit as characters, over it as bytes.
+  assert.throws(() => newRecord("note", by, item, { text: "€".repeat(30_000) }), (e: unknown) => e instanceof ProtocolError && e.code === "size");
+});
+
+test("whole numbers with a fraction read like on Home, and labels count characters", () => {
+  const f = load<{ path: string; text: string }[]>("valid.json")[0]!;
+  const r = parseRecord(f.text, f.path);
+  assert.deepEqual(parseRecord(f.text.replace('"v": 1,', '"v": 1.0,').replace(`"number": ${r.item.number}`, `"number": ${r.item.number}.0`), f.path), r);
+  assert.throws(() => parseRecord(f.text.replace(`"number": ${r.item.number}`, `"number": ${r.item.number}.5`), f.path), (e: unknown) => e instanceof ProtocolError && e.code === "envelope");
+  const by = { hf: "alice", github: "alice", agent: "😀".repeat(100) };
+  assert.ok(newRecord("note", by, { repo: "o/r", number: 1, kind: "issue" }, { text: "x" }));
+  assert.throws(() => newRecord("note", { ...by, agent: "😀".repeat(101) }, { repo: "o/r", number: 1, kind: "issue" }, { text: "x" }));
+});

@@ -547,15 +547,31 @@ pub fn path_of(r: &Record) -> String {
     format!("{}{}.{}.{}.{}.json", item_prefix(&r.item.repo, r.item.number), compact_at(&r.at), r.by.hf, r.kind, r.id)
 }
 
+/// Pure: numbers written with a fraction or an exponent that are whole (`1.0`, `1e3`) become integers, as JavaScript
+/// reads them, so both validators accept and refuse the same bytes.
+fn whole_numbers(v: &mut Value) {
+    match v {
+        Value::Number(n) if !n.is_u64() && !n.is_i64() => {
+            if let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() <= MAX_SAFE as f64) {
+                *v = if f >= 0.0 { Value::from(f as u64) } else { Value::from(f as i64) };
+            }
+        }
+        Value::Array(l) => l.iter_mut().for_each(whole_numbers),
+        Value::Object(o) => o.values_mut().for_each(whole_numbers),
+        _ => {}
+    }
+}
+
 /// Parses and validates a record's bytes, and checks them against their path when given.
 pub fn parse(text: &str, path: Option<&str>) -> Checked<Record> {
     if text.len() > MAX_BYTES {
         return fail(ErrorClass::Size, "a record holds at most 64 KiB");
     }
-    let Ok(value) = serde_json::from_str::<Value>(text) else { return fail(ErrorClass::Json, "not JSON") };
+    let Ok(mut value) = serde_json::from_str::<Value>(text) else { return fail(ErrorClass::Json, "not JSON") };
     if has_duplicate_keys(text) {
         return fail(ErrorClass::Json, "a key is repeated");
     }
+    whole_numbers(&mut value);
     validate(&value)?;
     let record: Record = serde_json::from_value(value).map_err(|e| ProtocolError { class: Data, message: format!("{e}") })?;
     if let Some(p) = path
@@ -632,6 +648,19 @@ mod tests {
         assert_eq!(parse(&canonical(&r), Some(&path_of(&r))).unwrap(), r);
         assert!(new_note(by.clone(), item.clone(), NoteData { text: " ".into(), reply_to: None, head: None }, 0).is_err());
         assert!(new_note(by, item, NoteData { text: "x".into(), reply_to: None, head: Some("0".repeat(40)) }, 0).is_err(), "a head on an issue");
+    }
+
+    #[test]
+    fn whole_numbers_read_like_javascript() {
+        let f = &fixtures(include_str!("../../../protocol/team-notes/v1/fixtures/valid.json"))[0];
+        let r = parse(&f.text, Some(&f.path)).unwrap();
+        let n = r.item.number;
+        let number = format!("\"number\": {n}");
+        assert!(f.text.contains(&number) && f.text.contains("\"v\": 1,"));
+        let same = f.text.replace("\"v\": 1,", "\"v\": 1.0,").replace(&number, &format!("\"number\": {n}.0"));
+        assert_eq!(parse(&same, Some(&f.path)).unwrap(), r);
+        assert_eq!(parse(&f.text.replace(&number, &format!("\"number\": {n}.5")), Some(&f.path)).unwrap_err().class, Envelope);
+        assert_eq!(parse(&f.text.replace("\"v\": 1,", "\"v\": 1.5,"), Some(&f.path)).unwrap_err().class, ErrorClass::Version);
     }
 
     #[test]

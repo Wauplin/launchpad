@@ -96,7 +96,7 @@ function checkBy(by: unknown): By {
   keys(by, ["hf", "github"], ["agent"], "envelope", "by");
   if (typeof by.hf !== "string" || !HF.test(by.hf)) fail("envelope", "by.hf must be a Hugging Face account name");
   if (typeof by.github !== "string" || !GITHUB.test(by.github)) fail("envelope", "by.github must be a GitHub login");
-  if ("agent" in by && (!nonEmpty(by.agent) || by.agent.length > 100 || CONTROL.test(by.agent))) fail("envelope", "by.agent must be a short label");
+  if ("agent" in by && (!nonEmpty(by.agent) || [...by.agent].length > 100 || CONTROL.test(by.agent))) fail("envelope", "by.agent must be a short label");
   return by as By;
 }
 
@@ -228,7 +228,7 @@ function checkData(type: RecordType, data: unknown, by: By, item: Item, recordUr
       const url = typeof data.url === "string" ? data.url : "";
       const lower = url.toLowerCase();
       const rest = lower.startsWith(recordUrlBase) ? lower.slice(recordUrlBase.length) : null;
-      if (rest === null || !/^\/(pull|issues)\/\d+(#[a-z0-9_-]+)?$/.test(rest) || rest.split("/")[2]?.split("#")[0] !== String(item.number)) fail("data", "result.url must link this item on github.com");
+      if (rest === null || !/^\/(pull|issues)\/\d+(#[a-z0-9_-]{1,200})?$/.test(rest) || rest.split("/")[2]?.split("#")[0] !== String(item.number)) fail("data", "result.url must link this item on github.com");
       break;
     }
   }
@@ -305,8 +305,10 @@ export function canonical(r: TeamRecord): string {
 
 /** Pure: a fresh record (new UUID v4, `at` now): validated, so a caller never uploads what readers refuse. */
 export function newRecord<T extends RecordType>(type: T, by: By, item: Item, data: Extract<TeamRecord, { type: T }>["data"], now = new Date(), id = crypto.randomUUID()): Extract<TeamRecord, { type: T }> {
-  const r = { v: 1, id, type, at: now.toISOString(), by, item, data };
-  return validateRecord(JSON.parse(JSON.stringify(r))) as Extract<TeamRecord, { type: T }>;
+  const r = validateRecord(JSON.parse(JSON.stringify({ v: 1, id, type, at: now.toISOString(), by, item, data })));
+  // The limit counts the bytes written: a larger record would be uploaded and then refused by every reader.
+  if (new TextEncoder().encode(canonical(r)).length > MAX_BYTES) fail("size", "a record holds at most 64 KiB once written");
+  return r as Extract<TeamRecord, { type: T }>;
 }
 
 // Reduction.
