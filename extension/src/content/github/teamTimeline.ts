@@ -8,10 +8,12 @@
 // enters GitHub's DOM only on Insert, into GitHub's own box, and the person posts it with GitHub's button.
 
 import type { ExtContext } from "@/gen/ExtContext";
-import { request, sentSummary, type TeamAction, type TeamEntry, type TeamItemView, type TeamState } from "../../shared/messages";
+import type { ExtSuggestion } from "@/gen/ExtSuggestion";
+import { request, sentSummary, type TeamAction, type TeamEntry, type TeamItemView, type TeamPublic, type TeamState } from "../../shared/messages";
+import { actionWords, controlLabels, insertText, plan, resultLink, sameText, stateShows, type Step } from "../../team/assist";
 import { findAnchor } from "./anchors";
 import { elapsed, type ItemPage } from "./item";
-import { write } from "./insert";
+import { observeSubmit, write } from "./insert";
 import { markdown } from "./markdown";
 import { button, h, logo, more, mount, unmount } from "./widgets";
 
@@ -46,7 +48,7 @@ export function setTeam(next: TeamState | null, onChange: () => void) {
 export const teamOn = () => !!team;
 
 /** Reads the item's team notes through the worker (it keeps them 60 s; `fresh` reads the bucket again). */
-export function loadTeam(page: ItemPage, fresh = false) {
+export function loadTeam(page: { repo: string; number: number; url: string }, fresh = false) {
   if (!team || team.status === "reconnect") return;
   const key = keyOf(page);
   if (loading.has(key)) return;
@@ -69,29 +71,16 @@ export function teamEntries(page: ItemPage): TeamEntry[] {
 }
 
 /** What changes a team entry's drawing (the timeline's re-render key). */
-export function teamFingerprint(e: TeamEntry) {
-  return [e.id, e.unread, e.pending, e.revised_by, e.results.length, replying.get(e.id)];
+export function teamFingerprint(e: TeamEntry, page: ItemPage) {
+  const hd = heads.get(keyOf(page));
+  return [e.id, e.unread, e.pending, e.revised_by, e.results.length, replying.get(e.id), notes.get(e.id)?.text, hd?.sha, hd?.at, headLoading.has(keyOf(page))];
 }
 
 const allowed = (page: ItemPage) => !!team && team.repos.includes(page.repo.toLowerCase());
 const homeBucket = (ctx: ExtContext | null) => ctx?.team?.bucket ?? null;
 
-/** Pure: an action of a suggestion in words. */
-export function actionWords(a: TeamAction, issue: boolean): string {
-  switch (a.op) {
-    case "close": return issue ? (a.reason === "not-planned" ? "close as not planned" : a.reason === "completed" ? "close as completed" : "close") : "close without merging";
-    case "reopen": return "reopen";
-    case "reviewers": return `request reviews from ${[...a.users, ...a.teams].join(", ")}`;
-    case "ready": return "mark ready for review";
-    case "draft": return "convert to draft";
-    case "update": return "update the branch";
-    case "merge": return `merge (${a.method})`;
-    case "ci": return "approve the waiting CI runs";
-  }
-}
-
 /** One team entry: an avatar letter, a header (author · Team · what · age), the note or the suggestion. */
-export function teamEntry(root: ShadowRoot, page: ItemPage, e: TeamEntry, link: (id: string, label: string) => HTMLElement, onReply: (id: string) => void): HTMLElement {
+export function teamEntry(root: ShadowRoot, page: ItemPage, e: TeamEntry, link: (id: string, label: string) => HTMLElement, onReply: (id: string) => void, home: ExtSuggestion | null = null): HTMLElement {
   const view = views.get(keyOf(page));
   const byId = (id: string | null) => (id ? view?.entries.find((x) => x.id === id) ?? null : null);
   const what = e.type === "note" ? (e.reply_to ? "reply" : "note") : e.public ? `suggests a ${e.public.kind}` : "suggests an action";
@@ -108,12 +97,123 @@ export function teamEntry(root: ShadowRoot, page: ItemPage, e: TeamEntry, link: 
   if (e.text) body.append(e.type === "note" ? markdown(e.text, { here: { repo: page.repo, number: page.number } }) : h("div", { class: "lp-muted" }, markdown(e.text, { here: { repo: page.repo, number: page.number } })));
   const card = h("div", { class: "lp-tl-box" }, head);
   if (body.childNodes.length) card.append(body);
-  if (e.type === "suggest") card.append(suggestionBlock(page, e, byId, link));
+  if (e.type === "suggest") card.append(suggestionBlock(root, page, e, byId, link, home));
   const avatar = h("div", { class: "lp-tl-avatar", attrs: { "aria-hidden": "true" } }, (e.by.github[0] ?? "?").toUpperCase());
   return h("div", { class: "lp-tl" }, avatar, card);
 }
 
-function suggestionBlock(page: ItemPage, e: TeamEntry, byId: (id: string | null) => TeamEntry | null, link: (id: string, label: string) => HTMLElement): HTMLElement {
+/** Pull request heads read this tab (null: GitHub did not answer), kept 60 s; a head check is about now. */
+const heads = new Map<string, { sha: string | null; at: number }>();
+const headLoading = new Set<string>();
+function headOf(page: ItemPage): string | null | undefined {
+  if (page.kind === "issue") return undefined;
+  const key = keyOf(page);
+  const h0 = heads.get(key);
+  if ((!h0 || Date.now() - h0.at > 60_000) && !headLoading.has(key)) {
+    headLoading.add(key);
+    void request("team.head", { url: page.url }).catch(() => null)
+      .then((sha) => { heads.set(key, { sha: sha ?? null, at: Date.now() }); })
+      .finally(() => { headLoading.delete(key); rerender(); });
+  }
+  return h0 ? h0.sha : undefined;
+}
+
+/** Per suggestion: what the person is doing on GitHub (a form being watched) and the last answer. */
+const assisting = new Map<string, { stop: () => void; step: Step }>();
+const notes = new Map<string, { text: string; error: boolean }>();
+const say = (id: string, text: string, error = false) => { notes.set(id, { text, error }); rerender(); };
+
+/** GitHub's comments by `login` shown on the page since `after`, newest first: their permalink and rendered text. */
+function postedBy(login: string, after: number, prefixes: string[]): { link: string; text: string }[] {
+  const found: { link: string; text: string; at: number }[] = [];
+  const seen = new Set<string>();
+  for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href*='#']"))) {
+    const hash = (a.getAttribute("href") ?? "").split("#")[1] ?? "";
+    if (!prefixes.some((p) => hash.startsWith(p)) || seen.has(hash)) continue;
+    const box = a.closest(".timeline-comment, .review-comment, .js-comment, .TimelineItem, [data-testid*='comment' i], [id^='issuecomment-'], [id^='pullrequestreview-'], [id^='discussion_r']");
+    if (!box) continue;
+    // The author's name, or the last part of its profile link (an avatar link has no text).
+    const by = box.querySelector(".author, a[data-hovercard-type='user'], [data-testid='avatar-link']");
+    const who = (by?.textContent?.trim() || (by?.getAttribute("href") ?? "").split("/").filter(Boolean).at(-1) || "").replace(/^@/, "");
+    if (who.toLowerCase() !== login.toLowerCase()) continue;
+    const when = Date.parse(box.querySelector("relative-time[datetime], time[datetime]")?.getAttribute("datetime") ?? "");
+    if (Number.isFinite(when) && when < after - 120_000) continue;
+    seen.add(hash);
+    const base = location.pathname.replace(/\/files$/, "").replace(/\/$/, "");
+    found.push({ link: `https://github.com${base}#${hash}`, text: box.querySelector(".comment-body, .markdown-body")?.textContent ?? box.textContent ?? "", at: Number.isFinite(when) ? when : 0 });
+  }
+  return found.sort((x, y) => y.at - x.at);
+}
+
+/** The item's state label as GitHub shows it (Open, Closed, Merged, Draft). */
+const stateText = () => document.querySelector("[data-testid='header-state'], .gh-header-meta .State, span.State, .State")?.textContent?.trim() ?? null;
+
+/** Records a step's result: the worker uploads a `result` record signed by this person (kept to retry when it fails). */
+function record(page: ItemPage, e: TeamEntry, step: Step, link: string) {
+  void request("team.result", { url: page.url, kind: kindOf(page), suggestion: e.id, step, link, login: pageLogin() })
+    .then((v) => { views.set(keyOf(page), v); say(e.id, "Result shared with the team."); })
+    .catch((x) => { say(e.id, `Result not synced: ${fail(x)}. Retry it from the note box above GitHub's comment form (it sends the same record).`, true); loadTeam(page, true); });
+}
+
+/** After GitHub's form was submitted: looks for the posted comment (this login, after the suggestion, its text) for up
+ * to a minute, then records it; when the page does not show it, the person pastes its link. */
+function verifyPosted(page: ItemPage, e: TeamEntry, body: string, prefixes: string[]) {
+  const login = pageLogin();
+  if (!login) { say(e.id, "Signed out of GitHub: sign in, then use Record result.", true); return; }
+  say(e.id, "Checking GitHub for the posted text…");
+  const started = Date.now();
+  const tick = () => {
+    const hit = postedBy(login, e.at, prefixes).find((c) => sameText(c.text, body));
+    if (hit) { record(page, e, "public", hit.link); return; }
+    if (Date.now() - started > 60_000) { say(e.id, "The posted text is not on this page yet: reload it, or use Record result… with the link of your comment.", true); return; }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 1500);
+}
+
+/** GitHub's own controls for an action, scrolled to and focused: never clicked. */
+function showControl(a: TeamAction): boolean {
+  const re = controlLabels(a);
+  const el = Array.from(document.querySelectorAll<HTMLElement>("button, summary, [role='button'], a.btn, input[type='submit']"))
+    .find((b) => re.test((b.textContent || (b as HTMLInputElement).value || b.getAttribute("aria-label") || "").trim()) && b.offsetParent !== null);
+  if (!el) return false;
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
+  return true;
+}
+
+/** Insert a suggested comment into GitHub's field (a review thread's reply box, else the conversation's comment box). */
+function insertComment(page: ItemPage, e: TeamEntry, p: Extract<TeamPublic, { kind: "comment" }>) {
+  const params = { repo: page.repo, number: page.number, comment: p.replyTo ?? "" };
+  let box: Element | null = null;
+  if (p.replyTo?.startsWith("discussion_r")) {
+    box = findAnchor("thread-reply", params)?.el ?? null;
+    if (!(box instanceof HTMLTextAreaElement)) {
+      const opener = findAnchor("thread-reply-opener", params)?.el;
+      if (opener instanceof HTMLElement) { opener.scrollIntoView({ block: "center" }); opener.focus(); say(e.id, "Open the thread's reply box (GitHub's Reply button, now focused), then Insert again."); return; }
+    }
+  } else box = findAnchor("comment-box", params)?.el ?? null;
+  if (!(box instanceof HTMLTextAreaElement)) { say(e.id, "GitHub's comment box is not on the page.", true); return; }
+  if (box.value.trim() && !window.confirm("GitHub's box already has text. Add the suggested comment below it?")) return;
+  box.scrollIntoView({ block: "center" });
+  write(box, insertText(page.repo, page.number, p), "append");
+  assisting.get(e.id)?.stop();
+  const stop = observeSubmit(box, (posted) => { assisting.delete(e.id); verifyPosted(page, e, p.body.trim() ? p.body : posted, ["issuecomment-", "discussion_r"]); });
+  assisting.set(e.id, { stop, step: "public" });
+  say(e.id, "Inserted: edit it if you like and post it with GitHub's button. The extension then checks it on GitHub and shares the result.");
+}
+
+/** The paste fallback: the link of what the person did, checked to be this item's. */
+function recordByLink(page: ItemPage, e: TeamEntry, step: Step) {
+  const base = `https://github.com/${page.repo}/${page.kind === "issue" ? "issues" : "pull"}/${page.number}`;
+  const raw = window.prompt(step === "public" ? "Link of the comment or review you posted on GitHub (Copy link on it):" : `Link of ${page.repo}#${page.number} after you did it on GitHub:`, step === "public" ? "" : base);
+  if (!raw) return;
+  const link = resultLink(raw, page.repo, page.number);
+  if (!link) { say(e.id, `Not a link of ${page.repo}#${page.number}.`, true); return; }
+  record(page, e, step, link);
+}
+
+function suggestionBlock(root: ShadowRoot, page: ItemPage, e: TeamEntry, byId: (id: string | null) => TeamEntry | null, link: (id: string, label: string) => HTMLElement, home: ExtSuggestion | null): HTMLElement {
   const issue = page.kind === "issue";
   const wrap = h("div", { class: "lp-sugg" });
   const p = e.public;
@@ -121,51 +221,92 @@ function suggestionBlock(page: ItemPage, e: TeamEntry, byId: (id: string | null)
   wrap.append(h("div", { class: "lp-row" }, logo(), h("span", { class: "lp-title", text: title }), h("span", { class: "lp-muted lp-grow", text: e.head ? ` · for commit ${e.head.slice(0, 7)}` : "" })));
   if (p) wrap.append(h("div", { class: "lp-sugg-text" }, p.body.trim() ? markdown(p.body, { here: { repo: page.repo, number: page.number } }) : h("span", { class: "lp-muted", text: "No summary." })));
   if (p?.kind === "review") for (const l of p.lines) wrap.append(h("div", { class: "lp-sugg-text" }, h("strong", { text: `${l.path}:${l.startLine && l.startLine !== l.line ? `${l.startLine}–` : ""}${l.line}${l.side === "LEFT" ? " (removed)" : ""}` }), markdown(l.body)));
-  if (e.actions.length) wrap.append(h("div", { class: "lp-sugg-text lp-muted", text: `${p ? "Then" : "Do"}: ${e.actions.map((a) => actionWords(a, issue)).join(", ")}. Use GitHub's own controls for it.` }));
+  if (e.actions.length) wrap.append(h("div", { class: "lp-sugg-text lp-muted", text: `${p ? "Then" : "Do"}: ${e.actions.map((a) => actionWords(a, issue)).join(", ")}. With GitHub's own controls.` }));
   for (const r of e.results) wrap.append(h("div", { class: "lp-row lp-muted" }, h("span", { class: "lp-grow", text: `Done on GitHub by ${r.by} · ${r.step === "public" ? "the text" : "the action"} · ${ago(r.at)}` }), h("a", { class: "lp-plain", text: "View", attrs: { href: r.url } })));
   if (e.revised_by.length) {
     const line = h("div", { class: "lp-refs lp-muted" }, "Revised in ");
     e.revised_by.forEach((id, i) => { const r = byId(id); line.append(i ? ", " : "", link(id, r ? `${author(r.by)}'s newer suggestion` : "a newer suggestion")); });
     wrap.append(line);
   }
-  if (e.pending) return wrap;
+  // Posted by hand from Home's Insert: Home writes no result, so the team entry offers its steps to record one.
+  if (home && home.status !== "posted_by_hand") {
+    // This person's own Home holds it: Home posts it (or did) and writes the result; nothing to do here but sync.
+    wrap.append(h("div", { class: "lp-muted", text: `Handled from your Launchpad Home (${home.status.replace(/_/g, " ")}).` }));
+    if (home.team_unsynced) wrap.append(h("div", { class: "lp-row lp-error" }, h("span", { class: "lp-grow", text: "Result not synced to the team bucket." }), button("Sync result", () => void request("suggestion.team-sync", { id: home.id }).then(() => { notes.delete(e.id); loadTeam(page, true); }).catch((x) => say(e.id, `Result not synced: ${fail(x)}`, true)), { small: true, title: "Sends the same result record again" })));
+    const n = notes.get(e.id);
+    if (n) wrap.append(h("div", { class: n.error ? "lp-error" : "lp-muted", text: n.text, attrs: { role: "status" } }));
+    return wrap;
+  }
+  if (e.pending || e.revised_by.length) return wrap;
+  const pl = plan(e, issue, e.head && !issue ? headOf(page) : null);
+  if (!pl.steps.length) return wrap;
+  const now = heads.get(keyOf(page))?.sha;
+  if (pl.state === "stale") {
+    wrap.append(h("div", { class: "lp-error", text: `The pull request moved since this suggestion (written for ${e.head!.slice(0, 7)}, now ${now?.slice(0, 7) ?? "?"}): it is out of date, so its steps are off. Ask for a new one.` }));
+    return wrap;
+  }
+  if (pl.state === "unchecked" && e.head) wrap.append(h("div", { class: "lp-muted", text: headLoading.has(keyOf(page)) ? "Checking the pull request's head…" : `The pull request's head could not be read: check that its last commit is ${e.head.slice(0, 7)} before you act.` }));
   const actions = h("div", { class: "lp-actions" });
-  if (p?.kind === "comment") {
-    actions.append(button("Insert into comment box", () => {
-      const box = findAnchor("comment-box", { repo: page.repo, number: page.number })?.el;
-      if (!(box instanceof HTMLTextAreaElement)) { window.alert("GitHub's comment box is not on the page"); return; }
-      if (box.value.trim() && !window.confirm("GitHub's box already has text. Add the suggested comment below it?")) return;
-      write(box, p.body, "append");
-    }, { small: true, title: "Puts the text into GitHub's box; you edit it and post it with GitHub's button" }));
-  } else if (p?.kind === "review") {
-    actions.append(button("Copy review summary", () => void navigator.clipboard.writeText(p.body).catch(() => undefined), { small: true, title: "Paste it into GitHub's Review changes form; line comments go on their lines in Files changed" }));
+  const step = pl.steps[0]!;
+  if (step.step === "public" && p?.kind === "comment") {
+    actions.append(button(p.replyTo?.startsWith("discussion_r") ? "Insert into thread reply" : "Insert into comment box", () => insertComment(page, e, p), { small: true, title: "Puts the text into GitHub's box; you edit it and post it with GitHub's button" }));
+  } else if (step.step === "public" && p?.kind === "review") {
+    if (page.kind !== "pr_files") actions.append(button("Open Files changed", () => { location.href = `https://github.com/${page.repo}/pull/${page.number}/files`; }, { small: true, title: "Its line comments show on their lines there, to insert one by one" }));
+    actions.append(button("Copy summary", () => void navigator.clipboard.writeText(p.body).then(() => say(e.id, `Copied: paste it into GitHub's Review changes form and choose ${p.event === "APPROVE" ? "Approve" : p.event === "REQUEST_CHANGES" ? "Request changes" : "Comment"}.`)).catch(() => undefined), { small: true }));
+    actions.append(button("I submitted it", () => {
+      const login = pageLogin();
+      const hit = login ? postedBy(login, e.at, ["pullrequestreview-"]).find((c) => !p.body.trim() || sameText(c.text, p.body)) : null;
+      if (hit) record(page, e, "public", hit.link);
+      else say(e.id, "Your review is not on this page: open the Conversation tab after submitting it, or use Record result… with its link.", true);
+    }, { small: true, title: "Checks that your review is on GitHub, then shares the result" }));
+  } else if (step.step === "action:0") {
+    const a = e.actions[0]!;
+    actions.append(button("Show GitHub's control", () => { if (!showControl(a)) say(e.id, `GitHub's control to ${actionWords(a, issue)} is not on this page (maybe a permission or a merge box further down).`, true); }, { small: true, title: "Scrolls to GitHub's own button and focuses it; you click it" }));
+    actions.append(button("I did it", () => {
+      const shows = stateShows(a, stateText());
+      if (shows === false) { say(e.id, "The page does not show it yet: reload after GitHub's change.", true); return; }
+      if (shows === null && !window.confirm(`Record that you did "${actionWords(a, issue)}" on GitHub? The page cannot show it.`)) return;
+      record(page, e, "action:0", `https://github.com/${page.repo}/${issue ? "issues" : "pull"}/${page.number}`);
+    }, { small: true, title: "Checks the page, then shares the result with the team" }));
   }
-  const step: "public" | "action:0" = p && !e.results.some((r) => r.step === "public") ? "public" : "action:0";
-  if (!(step === "action:0" && (!e.actions.length || e.results.some((r) => r.step === "action:0")))) {
-    actions.append(button("Mark done…", () => markDone(page, e, step), { small: true, title: "After you did it on GitHub: share the link with the team" }));
-  }
-  if (actions.childNodes.length) wrap.append(actions);
+  wrap.append(h("div", { class: "lp-muted", text: `Next: ${step.what}.` }));
+  actions.append(more(root, "Team suggestion", () => [{ label: "Record result…", hint: "Paste the link of what you did on GitHub", onSelect: () => recordByLink(page, e, step.step) }]));
+  wrap.append(actions);
+  const n = notes.get(e.id);
+  if (n) wrap.append(h("div", { class: n.error ? "lp-error" : "lp-muted", text: n.text, attrs: { role: "status" } }));
   return wrap;
 }
 
-/** Records a confirmed GitHub action of a suggestion: the person pastes the permalink GitHub gave them. */
-function markDone(page: ItemPage, e: TeamEntry, step: "public" | "action:0") {
-  const link = window.prompt(step === "public" ? "Link of the comment or review you posted on GitHub (Copy link on it):" : `Link of ${page.repo}#${page.number} after you did it on GitHub:`, step === "public" ? "" : `https://github.com/${page.repo}/${page.kind === "issue" ? "issues" : "pull"}/${page.number}`);
-  if (!link) return;
-  void request("team.result", { url: page.url, kind: kindOf(page), suggestion: e.id, step, link, login: pageLogin() })
-    .then((v) => { views.set(keyOf(page), v); rerender(); })
-    .catch((x) => window.alert(fail(x)));
+/** Team suggested reviews of a pull request still to post, in Home's shape for Files changed (ids `team:<record id>`,
+ * no attribution, nothing recorded on Home): not revised, not posted yet, not out of date, and not one this person's
+ * Home holds (Home draws its own). */
+export function teamReviews(page: ItemPage, homeIds: Set<string>): ExtSuggestion[] {
+  const out: ExtSuggestion[] = [];
+  for (const e of teamEntries(page)) {
+    const p = e.public;
+    if (e.type !== "suggest" || p?.kind !== "review" || e.pending || e.revised_by.length || homeIds.has(e.id) || e.results.some((r) => r.step === "public")) continue;
+    if (plan(e, false, e.head ? headOf(page) : null).state === "stale") continue;
+    out.push({
+      team_id: e.id, team_unsynced: false, merge: null, run_ci: false, close: false, actions: [], headline: "Suggested review", id: `team:${e.id}`, kind: "review", number: page.number, head: e.head, comments: p.lines.length, status: "draft", session_id: null,
+      bot: `${author(e.by)} (Team)`, reply_to: null, text: p.body, attribution: "", event: p.event, created_at: e.at, author: author(e.by), body: p.body,
+      lines: p.lines.map((l) => ({ part: `line:${l.path}:${l.line}:${l.side}`, path: l.path, line: l.line, start_line: l.startLine ?? null, side: l.side, body: l.body, state: null })),
+    });
+  }
+  return out;
 }
+export const isTeamId = (id: string) => id.startsWith("team:");
 
 /** The note box above GitHub's comment form: the team composer, or a prompt to connect a team bucket. */
 export function renderNoteBox(page: ItemPage, ctx: ExtContext | null, ws: string | null, form: Element): HTMLElement | null {
   const key = keyOf(page);
   const view = views.get(key) ?? null;
-  const viaHome = !!team && !!ws && homeBucket(ctx) === team.bucket;
+  // Home's setup of this bucket that is not finished refuses writes: this person's notes then go straight to the bucket.
+  const homePending = !!team && homeBucket(ctx) === team.bucket && !!ctx?.team?.pending;
+  const viaHome = !!team && !!ws && homeBucket(ctx) === team.bucket && !homePending;
   const target = replying.get(key) ?? null;
   const last = status?.key === key ? status : null;
   const unread = view?.entries.filter((e) => e.unread) ?? [];
-  const fingerprint = JSON.stringify([page.url, team?.bucket, team?.status, team?.repos, !!view, view?.fetched_at, view?.unsent, target, last, busy, viaHome, loadErrors.get(key), unread.length]);
+  const fingerprint = JSON.stringify([page.url, homePending, team?.bucket, team?.status, team?.repos, !!view, view?.fetched_at, view?.unsent, target, last, busy, viaHome, loadErrors.get(key), unread.length]);
   // Neither a team bucket nor Home's context: nothing on the page (an extension that is not connected draws nothing).
   if (!team && !ctx) { unmount(BOX); return null; }
   const w = mount(BOX, fingerprint, form, "beforebegin", "card");
@@ -178,6 +319,7 @@ export function renderNoteBox(page: ItemPage, ctx: ExtContext | null, ws: string
   }
   const header = h("div", { class: "lp-row" }, logo(), h("span", { class: "lp-title", text: "Team note" }), h("span", { class: "lp-muted lp-grow", text: ` · ${team.bucket} · Visible to the whole team` }));
   card.append(header);
+  if (homePending) card.append(h("div", { class: "lp-error", text: "Home's setup of this bucket is not finished: Home refuses its agents' team notes and suggestions until it is (Launchpad panel → Settings → Team notes)." }));
   if (!allowed(page)) { card.append(h("div", { class: "lp-muted", text: `${page.repo} is not in the team bucket's repositories: add it in the Launchpad panel → Settings → Team notes.` })); return w.host; }
   if (team.status === "reconnect") { card.append(h("div", { class: "lp-error", text: `Reconnect bucket in the Launchpad panel: ${team.error ?? "a permission is missing"}. Notes cannot be sent meanwhile.` })); return w.host; }
   const err = loadErrors.get(key);

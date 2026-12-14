@@ -167,8 +167,13 @@ export function renderTimeline(page: ItemPage, ctx: ExtContext | null, refresh: 
   if (ctx) readSoon(page, ctx, ws); else stopReading();
   const form = findAnchor("comment-form", { repo: page.repo, number: page.number });
   const box = form ? renderNoteBox(page, ctx, ws, form.el) : null;
-  const team: TeamEntry[] = teamEntries(page);
-  const entries: TimelineEntry[] = [...(ctx ? entriesOf(ctx, page.number) : []), ...team].sort((a, b) => a.at - b.at);
+  const home = ctx ? entriesOf(ctx, page.number) : [];
+  // A Home Suggestion shared with the team is one entry: the Home one while it waits on Home (its Post writes the
+  // result), else the team record, marked as handled from Home.
+  const shownHome = new Set(home.map((e) => e.suggestion?.team_id).filter((x): x is string => !!x));
+  const fromHome = new Map((ctx?.suggestions ?? []).filter((s) => s.team_id).map((s) => [s.team_id!, s]));
+  const team: TeamEntry[] = teamEntries(page).filter((e) => !shownHome.has(e.id));
+  const entries: TimelineEntry[] = [...home, ...team].sort((a, b) => a.at - b.at);
   const ids = new Set<string>();
   if (!sameItem(shownItem, page)) { noteEls.clear(); target = null; }
   shownItem = { repo: page.repo, number: page.number };
@@ -191,12 +196,12 @@ export function renderTimeline(page: ItemPage, ctx: ExtContext | null, refresh: 
     for (const g of groups) {
       const id = `${PREFIX}${keyOfEntry(g.entries[0]!)}`;
       ids.add(id);
-      const key = JSON.stringify([page.url, g.entries.map((e) => e.source === "team" ? teamFingerprint(e) : [e.key, e.note?.body.length, fresh.has(e.key), e.note?.suggestion?.status, e.suggestion?.status, e.suggestion?.body, e.suggestion?.lines, e.suggestion?.event, e.suggestion?.head, e.suggestion?.merge, e.suggestion?.run_ci, e.suggestion?.close, e.suggestion?.actions, [...(ticks.get(e.suggestion?.id ?? "") ?? [])], pending.has(e.suggestion?.id ?? ""), Object.entries(editing.get(e.suggestion?.id ?? "")?.lines ?? {}).filter(([, v]) => v === null).map(([k]) => k), editing.has(e.suggestion?.id ?? ""), saving.has(e.suggestion?.id ?? ""), errors.get(e.key), unfolded.has(e.key), refs.get(e.key)?.map((r) => r.id)]), ctx?.notes.map((n) => n.id), team.map((t) => t.id), ctx?.ready_pushes.map((r) => [r.id, r.state, r.head, r.session_id, pushing(fromCard(r)), pushedNow(fromCard(r))])]);
+      const key = JSON.stringify([page.url, g.entries.map((e) => e.source === "team" ? [teamFingerprint(e, page), fromHome.get(e.id)?.status, fromHome.get(e.id)?.team_unsynced] : [e.key, e.note?.body.length, fresh.has(e.key), e.note?.suggestion?.status, e.suggestion?.status, e.suggestion?.body, e.suggestion?.lines, e.suggestion?.event, e.suggestion?.head, e.suggestion?.merge, e.suggestion?.run_ci, e.suggestion?.close, e.suggestion?.actions, [...(ticks.get(e.suggestion?.id ?? "") ?? [])], pending.has(e.suggestion?.id ?? ""), Object.entries(editing.get(e.suggestion?.id ?? "")?.lines ?? {}).filter(([, v]) => v === null).map(([k]) => k), editing.has(e.suggestion?.id ?? ""), saving.has(e.suggestion?.id ?? ""), errors.get(e.key), unfolded.has(e.key), refs.get(e.key)?.map((r) => r.id)]), ctx?.notes.map((n) => n.id), team.map((t) => t.id), ctx?.ready_pushes.map((r) => [r.id, r.state, r.head, r.session_id, pushing(fromCard(r)), pushedNow(fromCard(r))])]);
       const w = mount(id, key, g.anchor, g.place, "card");
       if (!w.fresh) continue;
       for (const e of g.entries) {
         if (e.source === "team") {
-          const el = teamEntry(w.root, page, e, (to, label) => noteButton(label, page, to, "lp-tag"), (to) => replyTo(page, to));
+          const el = teamEntry(w.root, page, e, (to, label) => noteButton(label, page, to, "lp-tag"), (to) => replyTo(page, to), fromHome.get(e.id) ?? null);
           if (e.id === target) el.classList.add("lp-target");
           noteEls.set(e.id, el);
           w.root.append(el);
@@ -231,6 +236,7 @@ function entry(root: ShadowRoot, page: ItemPage, ctx: ExtContext, ws: string | n
   const what = n ? "private note" : `suggests ${suggestionLabel(e.suggestion!).toLowerCase()}`;
   const head = h("div", { class: "lp-tl-head" }, h("span", { class: "lp-grow" }, h("strong", { text: author }), h("span", { class: "lp-muted", text: ` · ${what} · ${ago(e.at)}` })));
   if (n && fresh.has(n.id)) head.append(h("span", { class: "lp-new", text: "New", title: "You had not read this note yet" }));
+  if (e.suggestion?.team_id) head.append(h("span", { class: "lp-tag", text: "Team", title: "Shared with the team bucket too: your team sees this suggestion, and posting it records the result there" }));
   if (n?.reply_to) {
     const to = ctx.notes.find((x) => x.id === n.reply_to);
     if (to) head.append(noteButton(`answers ${to.by_owner ? "your note" : `${to.author}'s note`}`, page, to.id, "lp-tag"));

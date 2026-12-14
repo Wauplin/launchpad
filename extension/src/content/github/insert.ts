@@ -146,7 +146,7 @@ export const partState = (id: string, part: string): "in" | "posted" | null => {
 export async function fillPart(box: HTMLTextAreaElement, suggestion: string | null, part: string, text: string, attribution: string, mode?: "replace" | "append") {
   if (box.value.trim() && !mode) throw new NeedsChoice("GitHub's box already has text.");
   box.scrollIntoView({ block: "center" });
-  write(box, `${text.trimEnd()}\n\n${attribution}`, mode ?? "replace");
+  write(box, attribution ? `${text.trimEnd()}\n\n${attribution}` : text.trimEnd(), mode ?? "replace");
   if (!suggestion) return;
   const key = `${suggestion}|${part}`;
   filledParts.get(key)?.stop();
@@ -155,6 +155,14 @@ export async function fillPart(box: HTMLTextAreaElement, suggestion: string | nu
   filledParts.set(key, entry);
   onChange();
   await request("suggestion.ledger", { action: "inserted", id: suggestion, part, text });
+}
+
+/** Observes GitHub's form of `box` like Insert does and calls `onPosted` with the text once the person submits it (team
+ * suggestions: nothing goes to Home). Returns the function that stops observing. */
+export function observeSubmit(box: HTMLTextAreaElement, onPosted: (text: string) => void): () => void {
+  const entry: Inserted = { box, at: Date.now(), posted: false, stop: () => undefined };
+  entry.stop = watchSubmit(box, entry, async (text) => onPosted(text));
+  return entry.stop;
 }
 
 /** The form's submit, GitHub's own submit buttons and Ctrl/Cmd+Enter in the box: observed only (capture phase, so the

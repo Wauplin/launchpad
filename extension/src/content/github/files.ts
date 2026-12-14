@@ -13,6 +13,7 @@ import type { SessionEvent } from "@/gen/SessionEvent";
 import { request, type BotBrief } from "../../shared/messages";
 import { findAnchor, findAnchors, findLine, hashPaths, pathOfHash, type Params } from "./anchors";
 import { fillPart, NeedsChoice, partState, watchShown } from "./insert";
+import { isTeamId, teamReviews } from "./teamTimeline";
 import { agentPath, elapsed, open, running, statusText, suggestionPath, workspaceBots } from "./item";
 import { markdown } from "./markdown";
 import { suggestionRenderer } from "./suggestionDiff";
@@ -94,6 +95,8 @@ function attempt(id: string, fill: (mode?: "replace" | "append") => Promise<void
 }
 
 let refreshPage: () => void = () => undefined;
+/** Team line comments dismissed in this tab (a team record is no one's to hide for the team). */
+const dismissed = new Set<string>();
 /** The pull request the state above belongs to: its questions, pending fills and choices name lines by path only. */
 let statePr = "";
 
@@ -106,7 +109,11 @@ export function renderFiles(page: FilesPage, ctx: ExtContext | null, refresh: ()
     statePr = pr;
     for (const m of [asked, pending, choices, errors]) m.clear();
   }
-  const reviews = (ctx?.suggestions ?? []).filter((s) => s.kind === "review" && s.number === page.number && (s.status === "draft" || s.status === "inserted"));
+  const home = (ctx?.suggestions ?? []).filter((s) => s.kind === "review" && s.number === page.number && (s.status === "draft" || s.status === "inserted"));
+  // The team bucket's suggested reviews too (without Home as well): filled like Home's, recorded nowhere until the
+  // person records the result from the conversation.
+  const shared = new Set((ctx?.suggestions ?? []).map((s) => s.team_id).filter((x): x is string => !!x));
+  const reviews = [...home, ...teamReviews(page, shared)].filter((s) => !isTeamId(s.id) || s.lines.some((l) => !dismissed.has(`${s.id}|${l.part}`)) || s.text.trim());
   // GitHub's line anchors hash the path: known paths are hashed once (newer layouts carry no path attribute).
   const paths = [...reviews.flatMap((s) => s.lines.map((l) => l.path)), ...Array.from(asked.values(), (a) => a.lines.path)];
   void hashPaths(paths).catch(() => undefined);
@@ -329,6 +336,7 @@ function renderGhosts(page: FilesPage, ctx: ExtContext | null, reviews: ExtSugge
   const ids = new Set<string>();
   for (const s of reviews) {
     s.lines.forEach((l, i) => {
+      if (dismissed.has(`${s.id}|${l.part}`)) return;
       const id = `ghost-${s.id}-${i}`;
       const row = findLine({ repo: page.repo, number: page.number, path: l.path, side: l.side as Side, line: l.line });
       if (!row) return;
@@ -338,15 +346,16 @@ function renderGhosts(page: FilesPage, ctx: ExtContext | null, reviews: ExtSugge
       const key = [s.id, l.part, l.state, mine, waiting, errors.get(id), choices.has(id)].join("|");
       const w = underLine(row, id, key, "card");
       if (!w.fresh) return;
-      ghost(w.root, page, ctx!, s, l, id, mine, waiting);
-      watchShown(w.host, s.id, l.part);
+      ghost(w.root, page, ctx, s, l, id, mine, waiting);
+      if (!isTeamId(s.id)) watchShown(w.host, s.id, l.part);
     });
   }
   for (const el of document.querySelectorAll<HTMLElement>('[data-launchpad^="ghost-"]')) if (!ids.has(el.dataset.launchpad ?? "")) el.closest("tr[data-launchpad-row]")?.remove() ?? el.remove();
 }
 
-function ghost(root: ShadowRoot, page: FilesPage, ctx: ExtContext, s: ExtSuggestion, l: ExtLine, id: string, mine: "in" | "posted" | null, waiting: boolean) {
-  const ws = ctx.folder?.workspace_id ?? ctx.workspace?.id ?? null;
+function ghost(root: ShadowRoot, page: FilesPage, ctx: ExtContext | null, s: ExtSuggestion, l: ExtLine, id: string, mine: "in" | "posted" | null, waiting: boolean) {
+  const ws = ctx ? ctx.folder?.workspace_id ?? ctx.workspace?.id ?? null : null;
+  const team = isTeamId(s.id);
   const done = mine === "posted" || l.state === "posted_by_hand" || l.state === "confirmed";
   const state = done ? "Added to your review" : mine === "in" || l.state === "inserted" ? "Inserted in GitHub's form" : null;
   const where = l.start_line ? `Lines ${l.start_line}–${l.line}` : `Line ${l.line}`;
@@ -356,7 +365,7 @@ function ghost(root: ShadowRoot, page: FilesPage, ctx: ExtContext, s: ExtSuggest
   const actions = h("div", { class: "lp-actions" });
   const params: Params = { repo: page.repo, number: page.number, path: l.path, side: l.side as Side, line: l.line };
   const add = () => {
-    fillLine(params, (b, mode) => fillPart(b, s.id, l.part, l.body, s.attribution, mode), id);
+    fillLine(params, (b, mode) => fillPart(b, team ? null : s.id, l.part, l.body, s.attribution, mode), id);
   };
   if (waiting) actions.append(h("span", { class: "lp-muted lp-grow", text: `Open GitHub's comment form on line ${l.line} (its +): Launchpad fills it then.` }));
   else if (!done) {
@@ -364,7 +373,9 @@ function ghost(root: ShadowRoot, page: FilesPage, ctx: ExtContext, s: ExtSuggest
     actions.append(button(label, add, { primary: !mine, small: true, title: "Fills GitHub's comment form of this line: you add it to your review with GitHub's button" }));
   }
   if (l.start_line && !done) actions.append(h("span", { class: "lp-muted", text: `Select lines ${l.start_line}–${l.line} with GitHub's + for a range` }));
-  actions.append(more(root, "Suggested line comment", (): MenuEntry[] => [
+  actions.append(more(root, "Suggested line comment", (): MenuEntry[] => team ? [
+    { label: "Dismiss", hint: "Hidden in this tab only: the team's record stays", onSelect: () => { dismissed.add(`${s.id}|${l.part}`); refreshPage(); } },
+  ] : [
     { label: "Dismiss", hint: "Hidden here and left out when Launchpad posts the review", onSelect: () => void request("suggestion.ledger", { action: "dismiss-comment", id: s.id, part: l.part }).then(refreshPage).catch((e) => { errors.set(id, message(e)); refreshPage(); }) },
     { label: "Open in Today", hint: "The whole suggested review, with Post and Discard", onSelect: () => open(suggestionPath(s.id), ws) },
     ...(s.session_id ? [{ label: "Open the agent", hint: "Its chat and trace", onSelect: () => open(agentPath({ session_id: s.session_id! }), ws) }] : []),
@@ -382,13 +393,13 @@ function ghost(root: ShadowRoot, page: FilesPage, ctx: ExtContext, s: ExtSuggest
 function renderReviewBanner(page: FilesPage, ctx: ExtContext | null, reviews: ExtSuggestion[]) {
   const s = reviews.at(-1);
   const first = findAnchors("diff-files", { repo: page.repo, number: page.number })?.els[0];
-  if (!s || !ctx || !first) return unmount("review-banner");
+  if (!s || (!ctx && !isTeamId(s.id)) || !first) return unmount("review-banner");
   const anchor = first.closest("copilot-diff-entry") ?? first;
   const added = s.lines.filter((l) => partState(s.id, l.part) === "posted" || l.state === "posted_by_hand" || l.state === "confirmed").length;
   const key = [s.id, s.status, s.lines.length, added].join("|");
   const w = mount("review-banner", key, anchor, "beforebegin", "banner");
   if (!w.fresh) return;
-  const ws = ctx.folder?.workspace_id ?? ctx.workspace?.id ?? null;
+  const ws = ctx ? ctx.folder?.workspace_id ?? ctx.workspace?.id ?? null : null;
   const event = s.event === "APPROVE" ? "Approve" : s.event === "REQUEST_CHANGES" ? "Request changes" : "Comment";
   const facts = [
     s.head ? `reviewed at ${short(s.head)}` : null,
@@ -403,7 +414,9 @@ function renderReviewBanner(page: FilesPage, ctx: ExtContext | null, reviews: Ex
     target?.scrollIntoView({ block: "center" });
   };
   if (s.lines.length) row.append(button("Next comment", next, { small: true, title: "Scrolls to the next suggested line comment" }));
-  row.append(more(w.root, "Suggested review", (): MenuEntry[] => [
+  row.append(more(w.root, "Suggested review", (): MenuEntry[] => isTeamId(s.id) ? [
+    { note: "A team suggestion: add its line comments, insert its summary in GitHub's Review changes dialog and submit with GitHub's button; then record the result from the Conversation tab (I submitted it)." },
+  ] : [
     { label: "Open in Today", hint: "Post it as it is, or discard it, from Launchpad", onSelect: () => open(suggestionPath(s.id), ws) },
     ...(s.session_id ? [{ label: "Open the agent", hint: "Its chat and trace", onSelect: () => open(agentPath({ session_id: s.session_id! }), ws) }] : []),
     { note: "Its summary goes into GitHub's Review changes dialog: open it, then Insert summary." },
@@ -416,7 +429,7 @@ function renderReviewBanner(page: FilesPage, ctx: ExtContext | null, reviews: Ex
 function renderSummary(page: FilesPage, ctx: ExtContext | null, reviews: ExtSuggestion[]) {
   const s = reviews.filter((x) => x.text.trim()).at(-1);
   const found = s ? findAnchor("review-dialog", { repo: page.repo, number: page.number }) : null;
-  if (!s || !ctx || !found || !(found.el instanceof HTMLTextAreaElement)) return unmount("review-summary");
+  if (!s || (!ctx && !isTeamId(s.id)) || !found || !(found.el instanceof HTMLTextAreaElement)) return unmount("review-summary");
   const box = found.el;
   const mine = partState(s.id, "body");
   // The textarea can share a flex row with GitHub’s editor controls. Keep our banner
@@ -428,10 +441,10 @@ function renderSummary(page: FilesPage, ctx: ExtContext | null, reviews: ExtSugg
   const title = mine === "posted" ? "Recorded: submitted by you" : mine === "in" || s.status === "inserted" ? "Summary inserted: edit it, choose the event, submit with GitHub's button" : `${s.bot ?? "An agent"} wrote a summary · suggests ${event}`;
   const row = h("div", { class: "lp-row" }, logo(), h("span", { class: "lp-grow", text: title }));
   if (mine !== "posted") row.append(button(mine || s.status === "inserted" ? "Insert again" : "Insert summary", () => {
-    void attempt("review-summary", (mode) => fillPart(box, s.id, "body", s.text, s.attribution, mode));
+    void attempt("review-summary", (mode) => fillPart(box, isTeamId(s.id) ? null : s.id, "body", s.text, s.attribution, mode));
   }, { primary: !mine && s.status !== "inserted", small: true, title: "Fills GitHub's summary field; you choose the event and submit with GitHub's button" }));
   const preview = h("div", { class: "lp-preview", text: s.text });
   const err = errors.get("review-summary");
   w.root.append(h("div", { class: "lp-banner" }, row, h("div", { class: "lp-muted", text: `Suggested event: ${event}. Choose it yourself below; Launchpad selects nothing.`, attrs: { style: "margin-top:4px" } }), preview, choiceRow("review-summary"), err ? h("div", { class: "lp-error", text: err }) : null));
-  watchShown(w.host, s.id, "body");
+  if (!isTeamId(s.id)) watchShown(w.host, s.id, "body");
 }

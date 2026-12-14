@@ -133,12 +133,12 @@ Notes link to each other with a note's link (⋯ → **Copy link**, or `url` of 
 
 A team bucket is a private Hugging Face bucket that a team shares: every new note about an issue or pull request of its repositories goes there, and every member sees it. Set it up from the panel (**Connect a team bucket**: an existing private bucket or a new one, the allowed repositories and your GitHub login); the extension checks that you can read and write it before it connects. The full guide, with Home's part and the privacy model, is [docs/team-notes.md](../docs/team-notes.md).
 
-- Team notes show in GitHub's timeline with a **Team** chip, next to Home's private notes. **Reply** answers one, **Copy link** links it, and a suggested comment has **Insert into comment box**, **Copy review summary** and **Mark done…** (records the permalink of what you posted).
+- Team notes show in GitHub's timeline with a **Team** chip, next to Home's private notes. **Reply** answers one and **Copy link** links it. A suggestion is checked against the pull request's head (out of date: no step), then assisted: **Insert into comment box** or **Insert into thread reply**, a review's line comments on Files changed with **Add to my review** and its summary with **Insert summary**, an action with **Show GitHub's control** (focused, never clicked). After you act with GitHub's own button, the extension checks it on the page and shares a result (**Record result…** takes a pasted link). See [Act on a team suggestion](../docs/team-notes.md#act-on-a-team-suggestion).
 - The composer above GitHub's comment box says **Team note · <bucket> · Visible to the whole team**. There is no audience choice: once a bucket is connected, every new note goes there. Without a bucket, a prompt to connect one shows instead of the composer; on a repository outside the list, a short message does.
 - When Home's workspace uses the same bucket, the composer writes through Home (`note.write`), so the agents that wrote about the item get your note too. Otherwise the extension uploads it itself.
 - A note that could not be uploaded stays under **Not sent** with the error: **Retry** uploads the same record (same id and time), **Discard** drops it. Nothing goes anywhere else.
 - **Mark N seen** records that you read the new notes. The panel's **Team** tab lists the latest notes of the allowed repositories, unread first.
-- Notes refresh every 60 s while the tab is visible.
+- Notes refresh every 60 s while the tab is visible. Reads are cached in IndexedDB per account, bucket and repository: a warm visit within 60 s makes no bucket request.
 
 ### An agent's work on the page
 
@@ -228,7 +228,7 @@ For each suggestion, Home records what happened to it, part by part (the review'
 
 - Code: `src/background/` (service worker: connection, `GET /api/events` stream, page context cache, badge, message router), `src/content/github/` (the GitHub layer; every insertion point is an anchor in `anchors.ts`), `src/panel/` (side panel), `src/shared/messages.ts` (the message protocol).
 - Team notes: `src/team/protocol.ts` (the standalone protocol module: parse, validate, canonical form, reduce), `src/team/inputs.ts` (setup inputs and the bucket README), `src/background/team.ts` (bucket access, outbox), `src/content/github/teamTimeline.ts` (timeline entries and composer), `src/panel/Team.tsx`.
-- Checks: `pnpm typecheck`, `pnpm test:suggestions` (pure checks of posting and editing suggestions), `pnpm test:team` (the protocol fixtures of `protocol/team-notes/v1` and the setup inputs) and `pnpm build`. CI runs all four.
+- Checks: `pnpm typecheck`, `pnpm test:suggestions` (pure checks of posting and editing suggestions), `pnpm test:team` (the protocol fixtures of `protocol/team-notes/v1`, the setup inputs, the assisted-action helpers and the warm cache) and `pnpm build`. CI runs all four.
 - See [Architecture](../docs/architecture.md#chrome-extension) for how it talks to Home.
 
 Sessions linked to a GitHub item automatically join a workspace topic named `repository#number` (for example, `huggingface_hub#5352`). Agents can link their own session with `launchpad link --repo owner/repo --number 5352 --session-id <id>` and optionally `--comment-url <url>`. Creating a suggested comment or review also links its session. Repository references without an item number do not create topics. Agents cannot rename or delete topics or link other sessions.

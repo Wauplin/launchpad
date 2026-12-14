@@ -152,7 +152,7 @@ export type TeamRecentEntry = { repo: string; number: number; id: string; type: 
 export type TeamRecent = { entries: TeamRecentEntry[]; unread: number; /** Every page of the listing was read. */ complete: boolean; fetched_at: number };
 
 /** Home's team bucket of a workspace (`GET /api/team`), when it has one. */
-export type HomeTeam = { bucket: string; repos: string[]; hf_account: string; github_login: string; error?: string | null };
+export type HomeTeam = { bucket: string; repos: string[]; hf_account: string; github_login: string; error?: string | null; /** Setup started on Home but its check failed: Home refuses the workspace's team writes. */ pending?: boolean };
 
 /** A Launchpad Space found by discovery. */
 export type FoundHome = {
@@ -300,6 +300,8 @@ export type Requests = {
   "suggestion.edit": Req<{ id: string } & SuggestionEdit, unknown>;
   /** Discards a suggestion (`suggestion.discard`). */
   "suggestion.discard": Req<{ id: string }, void>;
+  /** Home: send a posted Suggestion's result records to the team bucket again (`suggestion.team-sync`). */
+  "suggestion.team-sync": Req<{ id: string }, void>;
   /** Stops a session's turn (`session.stop`). */
   "session.stop": Req<{ id: string }, void>;
   /** A feedback-ledger record of a suggestion (`suggestion.shown`, `.inserted`, `.posted-by-hand`, `.dismiss-comment`). */
@@ -341,6 +343,9 @@ export type Requests = {
   "team.result": Req<{ url: string; kind: "pr" | "issue"; suggestion: string; step: "public" | "action:0"; link: string; login: string | null }, TeamItemView>;
   /** Sends an unsent record again, with the same bytes. */
   "team.retry": Req<{ path: string }, void>;
+  /** The pull request's head commit now, read from GitHub's public API without any token (null: GitHub did not say,
+   * such as for a private repository): a suggestion for another head is stale. */
+  "team.head": Req<{ url: string }, string | null>;
   "team.discard": Req<{ path: string }, void>;
   /** The GitHub layer reports the login github.com shows (for the setup's prefill). */
   "github.login": Req<{ login: string }, void>;

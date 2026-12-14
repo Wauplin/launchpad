@@ -7,7 +7,7 @@
     "typecheck": "tsc -b",
     "test:suggestions": "node --experimental-transform-types --test tests/suggestionAction.test.ts tests/validation.test.ts tests/suggestionEdit.test.ts tests/readyPush.test.ts tests/lineDiff.test.ts",
     "build": "tsc -b && vite build && vite build -c vite.content.config.ts",
-    "test:team": "node --experimental-transform-types --test tests/teamProtocol.test.ts tests/teamInputs.test.ts"
+    "test:team": "node --experimental-transform-types --test tests/teamProtocol.test.ts tests/teamInputs.test.ts tests/teamAssist.test.ts tests/teamCache.test.ts"
   },
   "dependencies": {
     "@huggingface/hub": "2.18.1",

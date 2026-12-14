@@ -16,10 +16,14 @@ import { current, homeJson, update } from "./home";
 import { pushEvent } from "./ports";
 import { local, removeLocal, setLocal } from "./store";
 import { bucketId, itemOfUrl, newBucketBody, readme, repoList } from "../team/inputs";
+import { Cache, partition } from "../team/cache";
+import { idbStore } from "./idb";
 
 /** A check of the bucket's access is fresh this long; a write after it checks again. */
 const CHECK_MS = 5 * 60_000;
 const ITEM_TTL_MS = 60_000;
+const BODY_TTL_MS = 7 * 86_400_000;
+const cache = new Cache(idbStore());
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 // State.
@@ -41,9 +45,15 @@ async function publishState() {
 /** Rebuilds the team state when the worker starts (the access check runs at the first use). */
 export async function loadTeam() {
   problem = { status: "checking", missing: [], error: null, checked_at: null };
+  const team = await config();
+  // A check younger than five minutes (kept across worker restarts) is reused: no request at start.
+  const kept = team ? await cache.peek<Problem>(accessKey(team), CHECK_MS) : null;
+  if (kept) problem = kept;
   await publishState();
-  if (await config()) void check().catch(() => undefined);
+  if (team && !kept) void check().catch(() => undefined);
 }
+
+const accessKey = (team: TeamInfo) => `${team.hf}|${team.bucket}|v1|access`;
 
 function changed(items: string[]) {
   pushEvent({ bus: 0, seq: 0, topic: TEAM_TOPIC, type: "changed", payload: { items } });
@@ -90,6 +100,8 @@ async function check(): Promise<Problem> {
   } catch (e) {
     problem = { status: "reconnect", missing: [], checked_at: Date.now(), error: e instanceof Error ? e.message : String(e) };
   }
+  if (problem.status === "ok") await cache.put(accessKey(team), problem);
+  else await cache.clear(`${team.hf}|${team.bucket}|`);
   await publishState();
   return problem;
 }
@@ -98,7 +110,10 @@ async function check(): Promise<Problem> {
 async function ready(): Promise<TeamInfo> {
   const team = await config();
   if (!team) throw new RequestError("No team bucket is connected: connect one in the Launchpad panel");
-  if (problem.status !== "ok" || !problem.checked_at || Date.now() - problem.checked_at > CHECK_MS) await check();
+  if (problem.status !== "ok" || !problem.checked_at || Date.now() - problem.checked_at > CHECK_MS) {
+    const kept = await cache.peek<Problem>(accessKey(team), CHECK_MS);
+    if (kept?.status === "ok") problem = kept; else await check();
+  }
   if (problem.status !== "ok") throw new RequestError(`Team bucket ${team.bucket}: ${problem.error ?? "reconnect it"}. Reconnect bucket in the Launchpad panel.`, 403);
   return team;
 }
@@ -191,18 +206,12 @@ export async function setHomeTeam(workspace: string): Promise<HomeTeam> {
 // Reading.
 
 type Listed = { path: string; uploadedAt: string | null; hash: string | null };
-/** Object bodies by path (records never change; a changed hash reads again). */
-const bodies = new Map<string, { hash: string | null; text: string }>();
-const items = new Map<string, { at: number; view: TeamItemView; generation: number }>();
-const inflight = new Map<string, Promise<TeamItemView>>();
-let recent: { at: number; value: TeamRecent; generation: number } | null = null;
-
 function clearCaches() {
-  bodies.clear();
-  items.clear();
-  inflight.clear();
-  recent = null;
+  void cache.clear();
 }
+
+const itemKey = (team: TeamInfo, repo: string, number: number) => `${partition(team.hf, team.bucket, repo)}#${number}`;
+const recentKey = (team: TeamInfo) => `${team.hf}|${team.bucket}|v1|recent`;
 
 /** Every object under `prefix`, following every page of the listing (never inferring absence from a partial page). */
 async function list(bucket: string, prefix: string, maxPages = 50): Promise<{ files: Listed[]; complete: boolean }> {
@@ -211,7 +220,7 @@ async function list(bucket: string, prefix: string, maxPages = 50): Promise<{ fi
   for (let page = 0; url && page < maxPages; page++) {
     const response: Response = await fetch(url, { headers: { Authorization: `Bearer ${await bearer()}` }, cache: "no-store" });
     if (response.status === 404) return { files, complete: true };
-    if (response.status === 401 || response.status === 403) { void check(); throw new RequestError(`The team bucket refused to list (${response.status}): Reconnect bucket in the Launchpad panel`, response.status); }
+    if (response.status === 401 || response.status === 403) { void cache.clear(); void check(); throw new RequestError(`The team bucket refused to list (${response.status}): Reconnect bucket in the Launchpad panel`, response.status); }
     if (!response.ok) throw new RequestError(`The team bucket did not answer (${response.status})`, response.status);
     const data = await response.json() as { type: string; path: string; uploadedAt?: string; mtime?: string; xetHash?: string }[];
     for (const e of data) if (e.type === "file") files.push({ path: e.path, uploadedAt: e.uploadedAt ?? e.mtime ?? null, hash: e.xetHash ?? null });
@@ -222,14 +231,14 @@ async function list(bucket: string, prefix: string, maxPages = 50): Promise<{ fi
 }
 
 async function body(bucket: string, f: Listed): Promise<string> {
-  const known = bodies.get(f.path);
-  if (known && known.hash === f.hash) return known.text;
+  const key = `body|${bucket}|${f.path}`;
+  const known = await cache.peek<{ hash: string | null; text: string }>(key, BODY_TTL_MS);
+  if (known && f.hash && known.hash === f.hash) return known.text;
   // The Hub answers with a redirect to its CDN: the browser drops Authorization on a cross-origin redirect.
   const response = await fetch(`${HUB}/buckets/${segments(bucket)}/resolve/${segments(f.path)}`, { headers: { Authorization: `Bearer ${await bearer()}` }, cache: "no-store" });
   if (!response.ok) throw new RequestError(`Could not read ${f.path} (${response.status})`, response.status);
   const text = await response.text();
-  if (bodies.size > 3000) bodies.delete(bodies.keys().next().value!);
-  bodies.set(f.path, { hash: f.hash, text });
+  if (f.hash) await cache.put(key, { hash: f.hash, text });
   return text;
 }
 
@@ -305,23 +314,20 @@ export async function item(url: string, fresh = false): Promise<TeamItemView | n
   const it = itemOfUrl(url);
   if (!team || !it || !team.repos.includes(it.repo.toLowerCase())) return null;
   await ready();
-  const key = `${it.repo.toLowerCase()}#${it.number}`;
-  const cached = items.get(key);
-  if (!fresh && cached && cached.generation === generation && Date.now() - cached.at < ITEM_TTL_MS) return { ...cached.view, unsent: await unsentOf(it.repo, it.number) };
-  const running = inflight.get(key);
-  if (running) return running;
   const mine = generation;
-  const p = readItem(team, it.repo, it.number).then((view) => { if (mine === generation) items.set(key, { at: Date.now(), view, generation: mine }); return view; }).finally(() => inflight.delete(key));
-  inflight.set(key, p);
-  return p;
+  const view = await cache.get(itemKey(team, it.repo, it.number), ITEM_TTL_MS, fresh, () => readItem(team, it.repo, it.number), () => mine === generation);
+  return { ...view, unsent: await unsentOf(it.repo, it.number) };
 }
 
 /** The newest notes and suggestions of the allowed repositories (one listing of `v1/items/`, bounded), with whether
  * this person saw them (their acknowledgments in the bucket). */
 export async function recentNotes(fresh = false): Promise<TeamRecent> {
   const team = await ready();
-  if (!fresh && recent && recent.generation === generation && Date.now() - recent.at < ITEM_TTL_MS) return recent.value;
   const mine = generation;
+  return cache.get(recentKey(team), ITEM_TTL_MS, fresh, () => readRecent(team), () => mine === generation);
+}
+
+async function readRecent(team: TeamInfo): Promise<TeamRecent> {
   const { files, complete } = await list(team.bucket, "v1/items/", 20);
   const parsed = files.map((f) => ({ f, p: parsePath(f.path) })).filter((x): x is { f: Listed; p: NonNullable<ReturnType<typeof parsePath>> } => !!x.p && team.repos.includes(`${x.p.owner}/${x.p.repo}`));
   const time = (f: Listed) => (f.uploadedAt ? Date.parse(f.uploadedAt) : 0);
@@ -340,9 +346,7 @@ export async function recentNotes(fresh = false): Promise<TeamRecent> {
     } catch { /* invalid records show on their item's page with a warning */ }
   });
   entries.sort((a, b) => b.at - a.at);
-  const value: TeamRecent = { entries, unread: entries.filter((e) => e.unread).length, complete, fetched_at: Date.now() };
-  if (mine === generation) recent = { at: Date.now(), value, generation: mine };
-  return value;
+  return { entries, unread: entries.filter((e) => e.unread).length, complete, fetched_at: Date.now() };
 }
 
 // Writing.
@@ -381,8 +385,8 @@ async function deliver(team: TeamInfo, path: string) {
     throw new RequestError(`Not sent to ${team.bucket}: ${error}`);
   }
   await setLocal({ "team.outbox": ((await local("team.outbox")) ?? []).filter((u) => u.path !== path) });
-  items.delete(`${entry.repo.toLowerCase()}#${entry.number}`);
-  recent = null;
+  await cache.drop(itemKey(team, entry.repo, entry.number));
+  await cache.drop(recentKey(team));
   await publishState();
   changed([`${entry.repo.toLowerCase()}#${entry.number}`]);
 }
@@ -418,6 +422,21 @@ export async function result(args: { url: string; kind: "pr" | "issue"; suggesti
   const { by, item: it } = writer(team, args.url, args.login, sender, args.kind);
   await send(team, newRecord("result", by, it, { suggestion: String(args.suggestion), step: args.step === "action:0" ? "action:0" : "public", url: String(args.link).trim() }));
   return fresh(args.url);
+}
+
+/** The head commit of a pull request of the allowed repositories, from GitHub's public REST API: no token and no
+ * cookie are sent (null when GitHub does not answer it, such as for a private repository). Never cached: a head check
+ * is about now. */
+export async function head(url: string): Promise<string | null> {
+  const team = await config();
+  const it = itemOfUrl(url);
+  if (!team || !it || it.kind !== "pr" || !team.repos.includes(it.repo.toLowerCase())) return null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${it.repo}/pulls/${it.number}`, { headers: { Accept: "application/vnd.github+json" }, credentials: "omit", cache: "no-store" });
+    if (!r.ok) return null;
+    const sha = (await r.json() as { head?: { sha?: unknown } }).head?.sha;
+    return typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  } catch { return null; }
 }
 
 export async function retry(path: string) {

@@ -49,7 +49,7 @@ function render() {
   renderRepoStrip(page, context, refresh);
   if (connected()) renderLists(page, context, render, refresh); else clearLists();
   const forPage = (p: { repo: string; number: number }) => (context && context.page.number === p.number && context.page.repo?.toLowerCase() === p.repo.toLowerCase() ? context : null);
-  if (isFiles(page) && connected()) renderFiles(page, forPage(page), refresh);
+  if (isFiles(page) && (connected() || teamOn())) renderFiles(page, forPage(page), refresh);
   else clearFiles();
   if (isItem(page)) {
     const ctx = forPage(page);
@@ -102,7 +102,7 @@ function navigated() {
   if (!page.repo) { generation++; unmountAll(); return; }
   render();
   observePage(render);
-  if (isItem(page)) loadTeam(page);
+  if (isItem(page) || isFiles(page)) loadTeam(page);
   const login = pageLogin();
   if (login) void request("github.login", { login }).catch(() => undefined);
   // Before the first state (a fresh tab) Home's context loads anyway; without Home, only team notes.
@@ -163,7 +163,7 @@ export function start() {
       const hadTeam = teamOn();
       const teamWas = JSON.stringify(s.team && [s.team.bucket, s.team.status, s.team.repos]);
       setTeam(s.team, render);
-      if (s.team && (!hadTeam || teamWas !== lastTeam) && isItem(page)) loadTeam(page);
+      if (s.team && (!hadTeam || teamWas !== lastTeam) && (isItem(page) || isFiles(page))) loadTeam(page);
       lastTeam = teamWas;
       if (!s.team && hadTeam) { clearTeam(); render(); }
       if (s.phase === "online" && was !== "online") { listsStale(); notificationsStale(); if (page.kind === "notifications") render(); else void load(); }

@@ -94,18 +94,19 @@ export function TeamSetup({ state, back }: { state: ConnectionState; back: () =>
   const [github, setGithub] = useState(state.github_login ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // With a Home: its agents write to the bucket only once Home holds it too (Home checks it with its own login).
+  // With a Home: Home takes the bucket for the page's workspace too (no choice: a team flow never keeps agents' notes
+  // private). Home checks it with its own login; when that fails, Home keeps the setup pending and refuses its agents'
+  // notes and suggestions until it is fixed.
   const ws = state.home && state.phase === "online" ? state.workspace : null;
   const wsName = state.workspaces.find((w) => w.id === ws)?.name ?? "this workspace";
-  const [forHome, setForHome] = useState(true);
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true); setError(null);
     void (async () => {
       await request("team.connect", { bucket, repos: repos.split(/[\s,]+/), github, create });
-      if (ws && forHome) {
+      if (ws) {
         try { await request("team.home.set", { workspace: ws }); } catch (e) {
-          throw new Error(`The bucket is connected in this browser, but Home did not take it for ${wsName}, so its agents' notes still stay on Home: ${message(e)} Fix it, then use Settings → Team notes → Use for Home's agents.`);
+          throw new Error(`The bucket is connected in this browser, but Home could not use it for ${wsName}: ${message(e)} Until it can, Home refuses its agents' notes and suggestions there (none are kept private instead). Fix it, then use Settings → Team notes → Use for Home's agents.`);
         }
       }
       back();
@@ -127,7 +128,7 @@ export function TeamSetup({ state, back }: { state: ConnectionState; back: () =>
       <label className="x-small x-faint">Your GitHub login<input className="x-field" style={{ marginTop: 4 }} required placeholder="octocat" value={github} onChange={(e) => setGithub(e.target.value)} spellCheck={false} autoComplete="off" /></label>
       <small className="x-faint">Hugging Face asks for read and write access together ({create ? "and the right to create a repository, " : ""}write access is not limited to this bucket: it covers what your account can write). Launchpad checks both on this bucket before keeping it; read access alone cannot finish setup. Notes go only to this bucket, and only for these repositories.</small>
       {create && <small className="x-faint">Launchpad creates the bucket as private and adds a short README.md and PROTOCOL.md to it.</small>}
-      {ws && <label className="x-small" style={{ display: "flex", gap: 6, alignItems: "flex-start" }}><input type="checkbox" checked={forHome} onChange={(e) => setForHome(e.target.checked)} /><span>Also use it for Home's agents in {wsName}: every new note of that workspace then goes to this bucket, also while Chrome is closed. Home checks the bucket with its own Hugging Face login.</span></label>}
+      {ws && <small className="x-faint">Home's agents in {wsName} use it too: their notes and suggestions about these repositories go to this bucket, also while Chrome is closed. Home checks the bucket with its own Hugging Face login.</small>}
       {error && <p className="x-error" role="alert">{error}</p>}
       <button className="x-btn x-pri" type="submit" disabled={busy || !state.client_id}>{busy ? "Connecting…" : create ? "Create and connect" : "Connect"}</button>
       {!state.client_id && <small className="x-muted">Sign in with Hugging Face is not configured: set its client ID in Settings first.</small>}
@@ -170,8 +171,8 @@ export function TeamSettings({ state, setup }: { state: ConnectionState; setup: 
           {saved && <span className="x-small x-muted" role="status" style={{ alignSelf: "center" }}>{saved}</span>}
         </div>
         {online && ws && <>
-          <small className="x-muted">{home === undefined ? "Checking Home…" : home ? home.bucket === team.bucket ? `Home's agents in ${wsName} write their notes to this bucket too, as ${home.hf_account}, also while Chrome is closed.` : `Home's agents in ${wsName} write to another bucket: ${home.bucket}.` : `Home's agents in ${wsName} still keep their notes on Home only.`}</small>
-          {home !== undefined && home?.bucket !== team.bucket && <div className="x-btns"><button className="x-btn x-sm" disabled={!!busy} onClick={() => run("home", async () => setHome(await request("team.home.set", { workspace: ws })))}>{busy === "home" ? "Checking with Home…" : `Use for Home's agents in ${wsName}`}</button></div>}
+          <small className="x-muted">{home === undefined ? "Checking Home…" : home?.pending ? `Home's setup of ${home.bucket} for ${wsName} is not finished (${home.error ?? "its check failed"}): Home refuses its agents' notes and suggestions there until it is.` : home ? home.bucket === team.bucket ? `Home's agents in ${wsName} write their notes to this bucket too, as ${home.hf_account}, also while Chrome is closed.` : `Home's agents in ${wsName} write to another bucket: ${home.bucket}.` : `Home's agents in ${wsName} still keep their notes on Home only.`}</small>
+          {home !== undefined && (home?.bucket !== team.bucket || home.pending) && <div className="x-btns"><button className="x-btn x-sm" disabled={!!busy} onClick={() => run("home", async () => setHome(await request("team.home.set", { workspace: ws })))}>{busy === "home" ? "Checking with Home…" : home?.pending ? "Check again" : `Use for Home's agents in ${wsName}`}</button></div>}
         </>}
         {confirm
           ? <div className="x-btns"><button className="x-btn x-sm x-danger" disabled={!!busy} onClick={() => run("disconnect", async () => { await request("team.disconnect"); setConfirm(false); })}>{team.unsent ? `Disconnect and drop ${team.unsent} unsent` : "Disconnect bucket"}</button><button className="x-btn x-sm" onClick={() => setConfirm(false)}>Cancel</button></div>

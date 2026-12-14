@@ -184,6 +184,10 @@ export async function discardSuggestion(a: { id: string }) {
   await homeJson(`/api/suggestions/${id(a.id, "suggestion")}`, { method: "DELETE" });
 }
 
+export async function teamSync(a: { id: string }) {
+  await homeJson(`/api/suggestions/${id(a.id, "suggestion")}/team-sync`, { method: "POST" });
+}
+
 const LEDGER: readonly LedgerAction[] = ["shown", "inserted", "posted-by-hand", "dismiss-comment"];
 export function ledger(a: { action: LedgerAction; id: string; part?: string; text?: string }) {
   if (!LEDGER.includes(a.action)) throw new RequestError("Not a ledger action");

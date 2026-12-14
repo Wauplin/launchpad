@@ -3,14 +3,14 @@
 // with its own route and checks (there is no generic Home call), never its credentials or device routes.
 
 import { PAGE_ONLY, RequestError, type Answer, type Args, type Kind, type Message, type Result } from "../shared/messages";
-import { botMessage, bots, botThreads, deleteNote, discardSuggestion, editSuggestion, events, launch, ledger, postSuggestion, profiles, readNotes, sessions, stop, takeQuote, todayItems, unreadNotes, writeNote } from "./agents";
+import { botMessage, bots, botThreads, deleteNote, discardSuggestion, editSuggestion, events, launch, ledger, postSuggestion, profiles, readNotes, sessions, stop, takeQuote, teamSync, todayItems, unreadNotes, writeNote } from "./agents";
 import { clone, localPr, publish, pushToPr, reviewChoice } from "./lists";
 import { anchorHealth, follow, pageContext, pageRows, peekContext, reportAnchors } from "./context";
 import { startEvents, stopEvents } from "./events";
 import { clientId, discover, signIn } from "./hf";
 import { connectSpace, current, disconnect, pollPairing, setWorkspace, signedIn, startPairing, update } from "./home";
 import { removeLocal, setLocal } from "./store";
-import { acknowledge, connect as teamConnect, disconnect as teamDisconnect, discard as teamDiscard, homeTeam, item as teamItem, publish as teamPublish, reconnect as teamReconnect, recentNotes, result as teamResult, retry as teamRetry, sawLogin, setHomeTeam, setRepos } from "./team";
+import { acknowledge, connect as teamConnect, disconnect as teamDisconnect, discard as teamDiscard, homeTeam, item as teamItem, publish as teamPublish, reconnect as teamReconnect, recentNotes, result as teamResult, retry as teamRetry, head as teamHead, sawLogin, setHomeTeam, setRepos } from "./team";
 
 /** A path of Home's web app to open in a tab: absolute, no scheme or host, no dot segments. */
 function appPath(path: unknown): string {
@@ -74,6 +74,7 @@ const handlers: { [K in Kind]: Handler<K> } = {
   "suggestion.post": (args) => postSuggestion(args),
   "suggestion.edit": (args) => editSuggestion(args),
   "suggestion.discard": (args) => discardSuggestion(args),
+  "suggestion.team-sync": (args) => teamSync(args),
   "suggestion.ledger": (args) => ledger(args),
   "review-choice": (args) => reviewChoice(args),
   "folder.clone": (args) => clone(args),
@@ -92,6 +93,7 @@ const handlers: { [K in Kind]: Handler<K> } = {
   "team.ack": (args, sender) => acknowledge(args, sender),
   "team.result": (args, sender) => teamResult(args, sender),
   "team.retry": ({ path }) => teamRetry(String(path)),
+  "team.head": ({ url }) => teamHead(String(url)),
   "team.discard": ({ path }) => teamDiscard(String(path)),
   "github.login": ({ login }) => sawLogin(String(login)),
 };
