@@ -98,6 +98,7 @@ export const SuggestionCard = memo(function SuggestionCard({ suggestion: s }: { 
       {s.status === "posted" && <Badge tone="ok" icon="check">{local ? "Saved to Local PR notes" : onlyActions ? "Done" : "Posted"}</Badge>}
       {s.status === "inserted" && <Badge tone="teal" icon="comment">Inserted on GitHub</Badge>}
       {s.status === "posted_by_hand" && <Badge tone="ok" icon="check">Posted by you on GitHub</Badge>}
+      {s.team && <Badge tone="teal" icon="link">Shared with the team</Badge>}
     </div>
     {editing && s.status === "draft" ? <div className="grid gap-2">
       <textarea aria-label="Suggested text" className="field-input min-h-40" value={body} disabled={busy} onChange={(e) => { const v = e.target.value; edit.set((o) => ({ ...o, body: v })); }} />
@@ -107,6 +108,7 @@ export const SuggestionCard = memo(function SuggestionCard({ suggestion: s }: { 
     {!!comments.length && <div className="mt-3"><LineComments comments={comments} disabled={busy} onRemove={editing && s.status === "draft" ? (i) => edit.set((o) => ({ ...o, comments: (o.comments ?? s.comments).filter((_, j) => j !== i) })) : undefined} /></div>}
     {s.status === "draft" && !local && <ActionTicks options={options} actions={actions} alone={onlyActions} disabled={busy} onChange={(next) => edit.set((o) => ({ ...o, actions: next }))} />}
     {s.followup_error && <p className="mt-3 flex items-center gap-1.5 text-[12px] text-attn"><Icon name="alert" size={12} />{s.followup_error}</p>}
+    {s.team?.results.some((r) => r.error) && <p className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px] text-attn"><Icon name="alert" size={12} />Result not synced to {s.team.bucket}: the team does not see yet that it was posted.<ActionButton name="suggestion.team-sync" params={{ id: s.id }} onDone={() => { toast("Result synced"); settled(); }} onError={failed} /></p>}
     {["posting", "uncertain"].includes(s.status) && <p className="mt-3 flex items-center gap-1.5 text-[12px] text-attn"><Icon name="alert" size={12} />Publication was attempted. Check GitHub before discarding or creating another suggestion. Automatic retries are disabled.</p>}
     {!!error && <ErrorState className="mt-2" error={error} />}
     <div className="mt-3 flex flex-wrap items-center gap-2">

@@ -39,6 +39,11 @@ pub struct TeamBucket {
     /// A local folder stands for the bucket (`LAUNCHPAD_TEAM_NOTES_DIR`).
     #[serde(default)]
     pub dry_run: bool,
+    /// The owner started the setup but Home's checks failed (`error` says why): every new note and suggestion of the
+    /// workspace is refused as not sent until a connect succeeds or the owner disconnects. Never a return to Home
+    /// notes.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 /// `team.connect`.
@@ -114,6 +119,17 @@ impl TeamBucket {
     }
 }
 
+/// Pure: the refusal of a workspace whose team setup did not finish (`pending`).
+pub fn check_ready(cfg: &TeamBucket) -> Result<()> {
+    ensure!(
+        !cfg.pending,
+        "not sent: the team bucket {} of this workspace is not set up yet ({}). Fix it and connect it again (Settings → GitHub → Team notes, or the extension), or disconnect it to keep new notes on Home",
+        cfg.bucket,
+        cfg.error.as_deref().unwrap_or("Home's checks failed")
+    );
+    Ok(())
+}
+
 /// Pure: the label of an agent's records: its bot's name, else "Launchpad agent", naming the tool (at most 100
 /// characters, no control characters). Session titles never go there: they may hold private text.
 pub fn agent_label(bot: Option<&str>) -> String {
@@ -181,22 +197,39 @@ pub async fn connect(app: &App, q: &Connect) -> Result<TeamBucket> {
     ensure!(valid_bucket(&bucket), "a bucket is namespace/name (letters, digits, `_`, `.`, `-`)");
     let repos = normalize_repos(&q.repos)?;
     let dry = dry_dir();
-    let hf_account = match &dry {
-        Some(dir) => {
-            std::fs::create_dir_all(dir.join(&bucket)).with_context(|| format!("create the dry-run bucket folder in {}", dir.display()))?;
-            "owner".to_string()
-        }
-        None => check_access(app, &bucket).await?,
-    };
-    let github_login = match app.github.login().await {
-        Ok(l) => l,
-        Err(_) if dry.is_some() => "owner".into(),
-        Err(e) => bail!("Home could not read its GitHub login ({e:#}): sign in with `gh auth login` on Home"),
-    };
-    ensure!(protocol::valid_login(&github_login), "Home's GitHub login {github_login} cannot sign records");
+    let before = get(app, &q.workspace).await?;
+    let checked: Result<(String, String)> = async {
+        let hf_account = match &dry {
+            Some(dir) => {
+                std::fs::create_dir_all(dir.join(&bucket)).with_context(|| format!("create the dry-run bucket folder in {}", dir.display()))?;
+                "owner".to_string()
+            }
+            None => check_access(app, &bucket).await?,
+        };
+        let github_login = match app.github.login().await {
+            Ok(l) => l,
+            Err(_) if dry.is_some() => "owner".into(),
+            Err(e) => bail!("Home could not read its GitHub login ({e:#}): sign in with `gh auth login` on Home"),
+        };
+        ensure!(protocol::valid_login(&github_login), "Home's GitHub login {github_login} cannot sign records");
+        Ok((hf_account, github_login))
+    }
+    .await;
     let now = now_ms();
-    let connected_at = get(app, &q.workspace).await?.filter(|c| c.bucket == bucket).map_or(now, |c| c.connected_at);
-    let cfg = TeamBucket { workspace_id: q.workspace.clone(), bucket, repos, hf_account, github_login, connected_at, checked_at: now, error: None, dry_run: dry.is_some() };
+    let (hf_account, github_login) = match checked {
+        Ok(x) => x,
+        Err(e) => {
+            // The owner started the setup: from now on the workspace's notes go to the bucket or fail, never to Home.
+            // A working team bucket stays as it was (its notes keep going there).
+            if before.as_ref().is_none_or(|b| b.pending) {
+                let cfg = TeamBucket { workspace_id: q.workspace.clone(), bucket, repos, hf_account: String::new(), github_login: String::new(), connected_at: now, checked_at: now, error: Some(format!("{e:#}")), dry_run: dry.is_some(), pending: true };
+                save(app, &cfg).await?;
+            }
+            return Err(e);
+        }
+    };
+    let connected_at = before.filter(|c| c.bucket == bucket && !c.pending).map_or(now, |c| c.connected_at);
+    let cfg = TeamBucket { workspace_id: q.workspace.clone(), bucket, repos, hf_account, github_login, connected_at, checked_at: now, error: None, dry_run: dry.is_some(), pending: false };
     save(app, &cfg).await?;
     Ok(cfg)
 }
@@ -221,18 +254,22 @@ async fn note_error(app: &App, cfg: &TeamBucket, error: Option<String>) {
     }
 }
 
-/// Writes one record's bytes: a new object of the bucket (or of the dry-run folder, never overwriting a file).
-async fn upload(app: &App, cfg: &TeamBucket, path: &str, bytes: Vec<u8>) -> Result<()> {
+/// Writes one record's bytes: a new object of the bucket (or of the dry-run folder, never overwriting another file;
+/// the same bytes again are a retry that already went through).
+async fn upload(app: &App, bucket: &str, path: &str, bytes: Vec<u8>) -> Result<()> {
     match dry_dir() {
         Some(dir) => {
-            let file = dir.join(&cfg.bucket).join(path);
+            let file = dir.join(bucket).join(path);
+            if std::fs::read(&file).is_ok_and(|b| b == bytes) {
+                return Ok(());
+            }
             std::fs::create_dir_all(file.parent().context("record path")?)?;
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&file).with_context(|| format!("write {}", file.display()))?;
             f.write_all(&bytes)?;
             Ok(())
         }
-        None => launchpad_core::hf::bucket_put(&app.env, &cfg.bucket, path, bytes).await,
+        None => launchpad_core::hf::bucket_put(&app.env, bucket, path, bytes).await,
     }
 }
 
@@ -258,6 +295,7 @@ pub fn check_allowed(cfg: &TeamBucket, repo: &str) -> Result<()> {
 /// Publishes a note as a record of the workspace's team bucket and keeps its receipt. Any failure is an error that
 /// says the note was not sent: nothing is kept elsewhere.
 pub async fn publish_note(app: &App, cfg: &TeamBucket, n: NewNote<'_>) -> Result<Receipt> {
+    check_ready(cfg)?;
     check_allowed(cfg, n.repo)?;
     let item = crate::items::issue(app, n.repo, n.number).await.map_err(|e| anyhow::anyhow!("not sent: could not read {}#{} on GitHub to tell an issue from a pull request ({e:#})", n.repo, n.number))?;
     let pr = item["pull_request"].is_object();
@@ -271,7 +309,7 @@ pub async fn publish_note(app: &App, cfg: &TeamBucket, n: NewNote<'_>) -> Result
     let item = Item { repo: n.repo.to_string(), number: n.number, kind: if pr { "pr" } else { "issue" }.into() };
     let record = protocol::new_note(by, item, NoteData { text: n.text.clone(), reply_to: n.reply_to.clone(), head }, now_ms()).map_err(|e| anyhow::anyhow!("not sent: {e}"))?;
     let path = protocol::path_of(&record);
-    if let Err(e) = upload(app, cfg, &path, protocol::canonical(&record).into_bytes()).await {
+    if let Err(e) = upload(app, &cfg.bucket, &path, protocol::canonical(&record).into_bytes()).await {
         let msg = format!("not sent: the upload to team bucket {} failed ({e:#}); nothing was kept elsewhere", cfg.bucket);
         note_error(app, cfg, Some(msg.clone())).await;
         bail!(msg);
@@ -294,6 +332,225 @@ pub async fn publish_note(app: &App, cfg: &TeamBucket, n: NewNote<'_>) -> Result
     };
     save_receipt(app, &receipt).await?;
     Ok(receipt)
+}
+
+/// Where a Home Suggestion went in the workspace's team bucket (`share_suggestion`): the extension shows the Home
+/// Suggestion (with its one-click Post) and hides the bucket record of the same ID.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq)]
+pub struct TeamShare {
+    /// The `suggest` record's ID.
+    pub id: String,
+    pub bucket: String,
+    pub path: String,
+    /// The item's kind in the record: `pr` or `issue`.
+    pub kind: String,
+    /// The `op` of the record's one action (close, merge…), if any: Post records it as done only when it ran it.
+    pub action: Option<String>,
+    /// The `result` records of Post: sent, or waiting with their error (`suggestion.team-sync` sends the same bytes).
+    #[serde(default)]
+    pub results: Vec<TeamResult>,
+}
+
+/// A `result` record Home wrote, or has yet to send, for one step of a shared Suggestion.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, PartialEq)]
+pub struct TeamResult {
+    /// `public` or `action:0`.
+    pub step: String,
+    pub url: String,
+    pub path: String,
+    /// The record's bytes, so a retry sends exactly them.
+    #[ts(skip)]
+    #[serde(default)]
+    pub text: String,
+    /// Why it is not in the bucket yet (None: sent).
+    pub error: Option<String>,
+}
+
+/// Pure: the protocol's action of a Home Suggestion's follow-ups (at most one: the protocol's grammar), with team
+/// slugs as `org/team` of the repository's owner. An error says what the bucket cannot hold.
+pub fn record_action(kind: &crate::suggestions::SuggestionKind, merge: Option<&str>, run_ci: bool, actions: &[crate::suggestions::ItemAction], owner: &str) -> Result<Option<protocol::Action>> {
+    use crate::suggestions::{CloseReason, ItemAction, SuggestionKind};
+    use protocol::Action;
+    let mut out: Vec<Action> = vec![];
+    if let Some(m) = merge {
+        out.push(Action::Merge { method: m.to_string() });
+    }
+    if run_ci {
+        ensure!(*kind != SuggestionKind::Review, "a team suggestion cannot carry a review and a CI approval together (protocol v1): leave out --run-ci (approve CI with `launchpad ci approve`), or suggest the review alone");
+        out.push(Action::Ci);
+    }
+    for a in actions {
+        out.push(match a {
+            ItemAction::Close { reason, .. } => Action::Close {
+                reason: match reason {
+                    Some(CloseReason::Completed) => Some("completed".into()),
+                    Some(CloseReason::NotPlanned) => Some("not-planned".into()),
+                    // The protocol has no duplicate reason: the comment's `Duplicate of #N` line tells GitHub.
+                    Some(CloseReason::Duplicate) | None => None,
+                },
+            },
+            ItemAction::Reopen => Action::Reopen,
+            ItemAction::RequestReviewers { reviewers, team_reviewers } => Action::Reviewers { users: reviewers.clone(), teams: team_reviewers.iter().map(|t| if t.contains('/') { t.clone() } else { format!("{owner}/{t}") }).collect() },
+            ItemAction::ReadyForReview => Action::Ready,
+            ItemAction::ConvertToDraft => Action::Draft,
+            ItemAction::UpdateBranch => Action::Update,
+        });
+    }
+    ensure!(out.len() <= 1, "a team suggestion carries at most one action (protocol v1), and this one has {}: suggest them separately (one `launchpad suggest action` each)", out.len());
+    Ok(out.pop())
+}
+
+/// Pure: the protocol's `op` of an action.
+pub fn op(a: &protocol::Action) -> String {
+    serde_json::to_value(a).ok().and_then(|v| v["op"].as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// Pure: a Home Suggestion as the `suggest` record's data: only what may reach GitHub (`public`) and its one action;
+/// never the agent's prompt, session or private notes. `head` is the reviewed commit (required on pull requests).
+pub fn suggest_data(s: &crate::suggestions::Suggestion, pr: bool, head: Option<String>, note_id: Option<String>) -> Result<protocol::SuggestData> {
+    use crate::suggestions::{ReplyKind, SuggestionKind, SuggestionTarget};
+    let SuggestionTarget::GitHub { repo, reply_to, .. } = &s.target else { bail!("only GitHub items have team suggestions") };
+    let owner = repo.split('/').next().unwrap_or_default();
+    let public = match s.kind {
+        SuggestionKind::Comment => Some(protocol::Public::Comment {
+            body: s.body.clone(),
+            reply_to: reply_to.as_ref().map(|r| match r.kind {
+                ReplyKind::IssueComment => format!("issuecomment-{}", r.id),
+                ReplyKind::ReviewComment => format!("discussion_r{}", r.id),
+            }),
+        }),
+        SuggestionKind::Review => Some(protocol::Public::Review {
+            event: s.event.clone(),
+            body: s.body.clone(),
+            lines: s.comments.iter().map(|c| protocol::Line { path: c.path.clone(), line: c.line, side: c.side.clone(), body: c.body.clone(), start_line: c.start_line }).collect(),
+        }),
+        SuggestionKind::Action => None,
+    };
+    let action = record_action(&s.kind, s.merge.as_deref(), s.run_ci, &s.actions, owner)?;
+    Ok(protocol::SuggestData { team_context: None, note_id, supersedes: None, head: if pr { head } else { None }, public, actions: action.into_iter().collect() })
+}
+
+/// The team bucket of the workspace a session belongs to (None: no session, no workspace or no team bucket).
+pub async fn of_session(app: &App, session_id: Option<&str>) -> Result<Option<TeamBucket>> {
+    let Some(sid) = session_id else { return Ok(None) };
+    let Some(ws) = launchpad_core::kb::workspace_of_session(app, sid).await else { return Ok(None) };
+    get(app, &ws).await
+}
+
+/// The agent label of a session's records (its bot's name, else "Launchpad agent").
+pub fn session_label(app: &App, session_id: &str) -> String {
+    agent_label(app.sessions.get(session_id).and_then(|s| s.launch_spec.bot.map(|b| b.name)).as_deref())
+}
+
+/// Shares an agent's Suggestion as a `suggest` record of the workspace's team bucket, before Home keeps it: refused
+/// like a note (an unfinished setup, a repository outside the list, an action the protocol cannot hold), and a failed
+/// upload is an error that says it was not sent (the caller keeps no Home Suggestion then).
+pub async fn share_suggestion(app: &App, cfg: &TeamBucket, s: &crate::suggestions::Suggestion, note_id: Option<String>, note_head: Option<String>) -> Result<TeamShare> {
+    use crate::suggestions::SuggestionTarget;
+    let SuggestionTarget::GitHub { repo, number, .. } = &s.target else { bail!("only GitHub items have team suggestions") };
+    check_ready(cfg)?;
+    check_allowed(cfg, repo)?;
+    let issue = crate::items::issue(app, repo, *number).await.map_err(|e| anyhow::anyhow!("not sent: could not read {repo}#{number} on GitHub to tell an issue from a pull request ({e:#})"))?;
+    let pr = issue["pull_request"].is_object();
+    // A pull request suggestion names the commit it is about: the reviewed head, the note's, else the head now.
+    let head = match s.head.clone().or(note_head) {
+        Some(h) => Some(h.to_ascii_lowercase()),
+        None if pr => crate::items::pull(app, repo, *number).await.ok().and_then(|p| p["head"]["sha"].as_str().map(str::to_string)),
+        None => None,
+    };
+    let data = suggest_data(s, pr, head, note_id).map_err(|e| anyhow::anyhow!("not sent: {e:#}"))?;
+    let action = data.actions.first().map(op);
+    let agent = s.session_id.as_deref().map(|sid| session_label(app, sid));
+    let by = By { hf: cfg.hf_account.clone(), github: cfg.github_login.clone(), agent };
+    let item = Item { repo: repo.clone(), number: *number, kind: if pr { "pr" } else { "issue" }.into() };
+    let record = protocol::new_record(by, item, protocol::RecordData::Suggest(data), now_ms(), None).map_err(|e| anyhow::anyhow!("not sent: {e}"))?;
+    let path = protocol::path_of(&record);
+    if let Err(e) = upload(app, &cfg.bucket, &path, protocol::canonical(&record).into_bytes()).await {
+        let msg = format!("not sent: the upload of the suggestion to team bucket {} failed ({e:#}); Home kept no Suggestion either", cfg.bucket);
+        note_error(app, cfg, Some(msg.clone())).await;
+        bail!(msg);
+    }
+    note_error(app, cfg, None).await;
+    Ok(TeamShare { id: record.id, bucket: cfg.bucket.clone(), path, kind: record.item.kind, action, results: vec![] })
+}
+
+/// After Home posted a shared Suggestion: one `result` record per step that went through (the text, and its one
+/// action when Post ran it), signed by Home's accounts, as the agent for an agent's `--post`. An upload that fails
+/// stays on the Suggestion with its error (`sync_results` sends the same bytes again); the post itself stands.
+pub async fn record_results(app: &App, s: &mut crate::suggestions::Suggestion, public_done: bool, action_done: bool, automatic: bool) {
+    use crate::suggestions::SuggestionTarget;
+    let (Some(share), SuggestionTarget::GitHub { repo, number, .. }) = (s.team.clone(), &s.target) else { return };
+    let cfg = match of_session(app, s.session_id.as_deref()).await {
+        Ok(Some(c)) if c.bucket == share.bucket && !c.pending => c,
+        _ => return,
+    };
+    let pr = share.kind == "pr";
+    let item_url = format!("https://github.com/{repo}/{}/{number}", if pr { "pull" } else { "issues" });
+    let mut steps = vec![];
+    if public_done && let Some(u) = s.url.clone().filter(|u| s.kind != crate::suggestions::SuggestionKind::Action && u.starts_with("https://github.com/")) {
+        steps.push(("public", u));
+    }
+    let ran = share.action.is_some() && share.action == current_op(s);
+    if action_done && ran {
+        steps.push(("action:0", item_url));
+    }
+    let agent = if automatic { s.session_id.as_deref().map(|sid| session_label(app, sid)) } else { None };
+    let mut share = share;
+    for (step, url) in steps {
+        if share.results.iter().any(|r| r.step == step) {
+            continue;
+        }
+        let by = By { hf: cfg.hf_account.clone(), github: cfg.github_login.clone(), agent: agent.clone() };
+        let item = Item { repo: repo.clone(), number: *number, kind: share.kind.clone() };
+        let data = protocol::RecordData::Result(protocol::ResultData { suggestion: share.id.clone(), step: step.into(), url: url.clone() });
+        let record = match protocol::new_record(by, item, data, now_ms(), None) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("Suggestion {}: result record: {e}", s.id);
+                continue;
+            }
+        };
+        let (path, text) = (protocol::path_of(&record), protocol::canonical(&record));
+        let error = upload(app, &cfg.bucket, &path, text.clone().into_bytes()).await.err().map(|e| format!("Result not synced to team bucket {}: {e:#}", cfg.bucket));
+        share.results.push(TeamResult { step: step.into(), url, path, text, error });
+    }
+    s.team = Some(share);
+}
+
+/// The `op` of the action a Suggestion now carries (after the owner's choices at Post).
+fn current_op(s: &crate::suggestions::Suggestion) -> Option<String> {
+    let owner = match &s.target {
+        crate::suggestions::SuggestionTarget::GitHub { repo, .. } => repo.split('/').next().unwrap_or_default().to_string(),
+        _ => return None,
+    };
+    record_action(&s.kind, s.merge.as_deref(), s.run_ci, &s.actions, &owner).ok().flatten().map(|a| op(&a))
+}
+
+/// `suggestion.team-sync`: sends the result records of a posted Suggestion that did not reach the team bucket again,
+/// with the same bytes and IDs.
+pub async fn sync_results(app: &App, id: &str) -> Result<crate::suggestions::Suggestion> {
+    let lock = app.suggestion_locks.get(id);
+    let _guard = lock.lock().await;
+    let mut s = crate::suggestions::get(app, id).await?;
+    let Some(mut share) = s.team.clone() else { bail!("this suggestion is not in a team bucket") };
+    ensure!(share.results.iter().any(|r| r.error.is_some()), "every result of this suggestion is in the team bucket");
+    let mut failed = None;
+    for r in share.results.iter_mut().filter(|r| r.error.is_some()) {
+        match upload(app, &share.bucket, &r.path, r.text.clone().into_bytes()).await {
+            Ok(()) => r.error = None,
+            Err(e) => {
+                let msg = format!("Result not synced to team bucket {}: {e:#}", share.bucket);
+                r.error = Some(msg.clone());
+                failed = Some(msg);
+            }
+        }
+    }
+    s.team = Some(share);
+    crate::suggestions::save(app, &s).await?;
+    match failed {
+        Some(e) => bail!(e),
+        None => Ok(s),
+    }
 }
 
 fn item_key(repo: &str, number: u64) -> String {
@@ -429,9 +686,46 @@ mod tests {
         assert_eq!(normalize_repos(&["Example-Org/Repo".into(), " example-org/repo ".into(), "o/r".into()]).unwrap(), vec!["example-org/repo", "o/r"]);
         assert!(normalize_repos(&[" ".into()]).is_err());
         assert!(normalize_repos(&["not a repo".into()]).is_err());
-        let cfg = TeamBucket { workspace_id: "w".into(), bucket: "a/b".into(), repos: vec!["o/r".into()], hf_account: "a".into(), github_login: "a".into(), connected_at: 0, checked_at: 0, error: None, dry_run: true };
+        let cfg = TeamBucket { workspace_id: "w".into(), bucket: "a/b".into(), repos: vec!["o/r".into()], hf_account: "a".into(), github_login: "a".into(), connected_at: 0, checked_at: 0, error: None, dry_run: true, pending: false };
         assert!(check_allowed(&cfg, "O/R").is_ok());
+        assert!(check_ready(&cfg).is_ok());
+        let pending = TeamBucket { pending: true, error: Some("no write access".into()), ..cfg.clone() };
+        assert!(check_ready(&pending).unwrap_err().to_string().contains("not set up yet (no write access)"));
         assert!(check_allowed(&cfg, "o/other").unwrap_err().to_string().starts_with("not sent"));
+    }
+
+    fn suggestion(v: Value) -> crate::suggestions::Suggestion {
+        let mut base = json!({"id": "s", "target": {"kind": "git_hub", "repo": "Org/r", "number": 4}, "kind": "comment", "body": "Hi", "event": "COMMENT", "head": null, "author": "A", "session_id": null, "created_at": 0, "status": "draft", "url": null});
+        for (k, x) in v.as_object().unwrap() {
+            base[k] = x.clone();
+        }
+        serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn home_suggestions_map_to_the_protocol_or_are_refused() {
+        use protocol::{Action, Public};
+        let head = Some("c".repeat(40));
+        // A reply in a review thread, with reviewers of the repository's organization.
+        let s = suggestion(json!({"target": {"kind": "git_hub", "repo": "Org/r", "number": 4, "reply_to": {"kind": "review_comment", "id": 9, "author": null, "url": "u"}}, "actions": [{"kind": "request_reviewers", "reviewers": ["a"], "team_reviewers": ["core"]}]}));
+        let d = suggest_data(&s, true, head.clone(), Some("n".into())).unwrap();
+        assert_eq!(d.public, Some(Public::Comment { body: "Hi".into(), reply_to: Some("discussion_r9".into()) }));
+        assert_eq!(d.actions, vec![Action::Reviewers { users: vec!["a".into()], teams: vec!["Org/core".into()] }]);
+        assert_eq!((d.head.as_deref(), d.note_id.as_deref()), (head.as_deref(), Some("n")));
+        // An approving review with lines and a merge.
+        let s = suggestion(json!({"kind": "review", "event": "APPROVE", "body": "", "merge": "squash", "comments": [{"path": "a.rs", "line": 3, "side": "RIGHT", "start_line": 1, "body": "```suggestion\nx\n```"}]}));
+        let d = suggest_data(&s, true, head.clone(), None).unwrap();
+        assert!(matches!(&d.public, Some(Public::Review { event, lines, .. }) if event == "APPROVE" && lines[0].start_line == Some(1)));
+        assert_eq!(d.actions, vec![Action::Merge { method: "squash".into() }]);
+        // A duplicate closes without a protocol reason (its comment names the original); issues carry no head.
+        let s = suggestion(json!({"actions": [{"kind": "close", "reason": "duplicate", "duplicate_of": 2}]}));
+        let d = suggest_data(&s, false, head.clone(), None).unwrap();
+        assert_eq!((d.actions.clone(), d.head), (vec![Action::Close { reason: None }], None));
+        // What protocol v1 cannot hold is refused before anything is sent.
+        let s = suggestion(json!({"kind": "review", "event": "COMMENT", "run_ci": true}));
+        assert!(suggest_data(&s, true, head.clone(), None).unwrap_err().to_string().contains("--run-ci"));
+        let s = suggestion(json!({"kind": "action", "body": "", "actions": [{"kind": "reopen"}, {"kind": "update_branch"}]}));
+        assert!(suggest_data(&s, true, head, None).unwrap_err().to_string().contains("at most one action"));
     }
 
     #[test]

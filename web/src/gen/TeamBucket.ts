@@ -31,4 +31,10 @@ error: string | null,
 /**
  * A local folder stands for the bucket (`LAUNCHPAD_TEAM_NOTES_DIR`).
  */
-dry_run: boolean, };
+dry_run: boolean, 
+/**
+ * The owner started the setup but Home's checks failed (`error` says why): every new note and suggestion of the
+ * workspace is refused as not sent until a connect succeeds or the owner disconnects. Never a return to Home
+ * notes.
+ */
+pending: boolean, };

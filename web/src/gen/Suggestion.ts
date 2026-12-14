@@ -3,6 +3,7 @@ import type { ItemAction } from "./ItemAction";
 import type { LineComment } from "./LineComment";
 import type { SuggestionKind } from "./SuggestionKind";
 import type { SuggestionTarget } from "./SuggestionTarget";
+import type { TeamShare } from "./TeamShare";
 
 export type Suggestion = { id: string, target: SuggestionTarget, kind: SuggestionKind, body: string, 
 /**
@@ -41,4 +42,8 @@ followup_error: string | null,
  * waited (`supersede_older`): the extension hides it; it stays in Launchpad (Today, Today cleanup) until posted
  * or discarded.
  */
-superseded_by?: string, };
+superseded_by?: string, 
+/**
+ * Its `suggest` record in the workspace's team bucket (`team::share_suggestion`), with Post's results.
+ */
+team?: TeamShare, };

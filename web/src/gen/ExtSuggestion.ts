@@ -7,7 +7,12 @@ import type { SuggestionKind } from "./SuggestionKind";
 /**
  * A suggestion (agent-written comment or review) waiting to be posted.
  */
-export type ExtSuggestion = { merge: string | null, run_ci: boolean, 
+export type ExtSuggestion = { 
+/**
+ * Its shared copy in the workspace's team bucket: the timeline shows this Home Suggestion and hides the team
+ * record of the same ID; `team_unsynced` says a result record waits to be sent (`suggestion.team-sync`).
+ */
+team_id: string | null, team_unsynced: boolean, merge: string | null, run_ci: boolean, 
 /**
  * A comment the agent recommends posting with Comment and close (`--close`): the timeline makes that the main button.
  */

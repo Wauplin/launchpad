@@ -15,4 +15,8 @@ repos: Array<string>, hf_account: string,
 /**
  * The last upload or check that failed.
  */
-error: string | null, };
+error: string | null, 
+/**
+ * The owner started the setup but Home's checks failed: Home refuses the workspace's notes until it is fixed.
+ */
+pending: boolean, };

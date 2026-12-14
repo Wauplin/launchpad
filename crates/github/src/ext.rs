@@ -173,6 +173,10 @@ pub struct ExtAgent {
 /// A suggestion (agent-written comment or review) waiting to be posted.
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 pub struct ExtSuggestion {
+    /// Its shared copy in the workspace's team bucket: the timeline shows this Home Suggestion and hides the team
+    /// record of the same ID; `team_unsynced` says a result record waits to be sent (`suggestion.team-sync`).
+    pub team_id: Option<String>,
+    pub team_unsynced: bool,
     pub merge: Option<String>,
     pub run_ci: bool,
     /// A comment the agent recommends posting with Comment and close (`--close`): the timeline makes that the main button.
@@ -418,6 +422,8 @@ pub struct ExtTeam {
     pub hf_account: String,
     /// The last upload or check that failed.
     pub error: Option<String>,
+    /// The owner started the setup but Home's checks failed: Home refuses the workspace's notes until it is fixed.
+    pub pending: bool,
 }
 
 /// The state of one row of a list page (pull requests, issues).
@@ -731,7 +737,7 @@ fn state(d: &Data, uses: &[Use], it: &Item) -> State {
                 .map(|c| ExtLine { part: crate::ledger::line_part(c), path: c.path.clone(), line: c.line, start_line: c.start_line, side: c.side.clone(), body: c.body.clone(), state: None })
                 .collect();
             let author = bot.clone().or_else(|| session.map(|x| x.title.clone())).unwrap_or_else(|| s.author.clone());
-            Some(ExtSuggestion { merge: s.merge.clone(), run_ci: s.run_ci, close: s.close, actions: s.actions.clone(), headline: crate::suggestions::headline(s), id: s.id.clone(), kind: s.kind.clone(), number: *number, head: s.head.clone(), comments, status: s.status.clone(), session_id: s.session_id.clone(), bot, reply_to: reply_to.clone(), text, attribution, event: s.event.clone(), lines, created_at: s.created_at, author, body: s.body.clone() })
+            Some(ExtSuggestion { team_id: s.team.as_ref().map(|t| t.id.clone()), team_unsynced: s.team.as_ref().is_some_and(|t| t.results.iter().any(|r| r.error.is_some())), merge: s.merge.clone(), run_ci: s.run_ci, close: s.close, actions: s.actions.clone(), headline: crate::suggestions::headline(s), id: s.id.clone(), kind: s.kind.clone(), number: *number, head: s.head.clone(), comments, status: s.status.clone(), session_id: s.session_id.clone(), bot, reply_to: reply_to.clone(), text, attribution, event: s.event.clone(), lines, created_at: s.created_at, author, body: s.body.clone() })
         })
         .collect();
     let local_prs: Vec<ExtLocalPr> = match it.folder {
@@ -1067,7 +1073,7 @@ pub async fn context(app: &App, url: &str, workspace: Option<&str>) -> Result<Ex
         login: d.login.clone(),
         presets: presets(app),
         team: match ws.as_deref() {
-            Some(w) => crate::team::get(app, w).await.unwrap_or(None).map(|t| ExtTeam { bucket: t.bucket, repos: t.repos, hf_account: t.hf_account, error: t.error }),
+            Some(w) => crate::team::get(app, w).await.unwrap_or(None).map(|t| ExtTeam { bucket: t.bucket, repos: t.repos, hf_account: t.hf_account, error: t.error, pending: t.pending }),
             None => None,
         },
         page: page.clone(),

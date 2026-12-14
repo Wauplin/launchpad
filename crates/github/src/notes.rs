@@ -190,12 +190,13 @@ struct NoteSuggestion {
     actions: Vec<crate::suggestions::ItemAction>,
 }
 
-async fn note_suggestion(app: &App, repo: &str, number: u64, session_id: &str, n: NoteSuggestion) -> Result<Option<String>> {
+/// The `Create` of a note's Suggestion (None: the note carries none).
+fn note_create(repo: &str, number: u64, session_id: &str, n: NoteSuggestion) -> Option<crate::suggestions::Create> {
     let NoteSuggestion { suggest, reply_to, close, actions } = n;
     let body = suggest.filter(|t| !t.trim().is_empty());
     let has_actions = close || !actions.is_empty();
     if body.is_none() && !has_actions {
-        return Ok(None);
+        return None;
     }
     // Actions without a comment make an action-only suggestion (a close without a comment…).
     let kind = if body.is_some() { crate::suggestions::SuggestionKind::Comment } else { crate::suggestions::SuggestionKind::Action };
@@ -213,8 +214,16 @@ async fn note_suggestion(app: &App, repo: &str, number: u64, session_id: &str, n
         close,
         actions,
         post: false,
+        team_note: None,
     };
-    Ok(Some(crate::suggestions::create(app, create).await?.id))
+    Some(create)
+}
+
+async fn note_suggestion(app: &App, repo: &str, number: u64, session_id: &str, n: NoteSuggestion) -> Result<Option<String>> {
+    match note_create(repo, number, session_id, n) {
+        Some(c) => Ok(Some(crate::suggestions::create(app, c).await?.id)),
+        None => Ok(None),
+    }
 }
 
 /// Appends the session's note about `repo#number`, with the suggested comment it carries (created like `launchpad
@@ -235,20 +244,31 @@ pub async fn write(app: &App, q: Write) -> Result<Written> {
         None => None,
     };
     if let Some(cfg) = team {
+        crate::team::check_ready(&cfg)?;
+        crate::team::check_allowed(&cfg, &q.repo)?;
         let reply_to = q.reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
+        // The suggestion is checked before the note goes out (what the bucket cannot hold refuses both).
+        let create = note_create(&q.repo, q.number, &q.session_id, NoteSuggestion { suggest: q.suggest, reply_to: q.suggest_reply_to, close: q.suggest_close, actions: q.suggest_actions });
+        if let Some(c) = &create {
+            let owner = q.repo.split('/').next().unwrap_or_default();
+            crate::team::record_action(&c.kind, c.merge.as_deref(), c.run_ci, &c.actions, owner).map_err(|e| anyhow::anyhow!("not sent: {e:#}"))?;
+        }
+        let head = q.head.clone();
         let mut receipt = crate::team::publish_note(
             app,
             &cfg,
             crate::team::NewNote { repo: &q.repo, number: q.number, text: q.body, reply_to, head: q.head, agent: Some(crate::team::agent_label(bot.map(|b| b.name.as_str()))), session_id: Some(q.session_id.clone()), bot_id: bot.map(|b| b.id.clone()) },
         )
         .await?;
-        match note_suggestion(app, &q.repo, q.number, &q.session_id, NoteSuggestion { suggest: q.suggest, reply_to: q.suggest_reply_to, close: q.suggest_close, actions: q.suggest_actions }).await {
-            Ok(Some(id)) => {
-                receipt.suggestion_id = Some(id);
-                crate::team::save_receipt(app, &receipt).await?;
+        if let Some(mut c) = create {
+            c.team_note = Some((receipt.id.clone(), head));
+            match crate::suggestions::create(app, c).await {
+                Ok(s) => {
+                    receipt.suggestion_id = Some(s.id);
+                    crate::team::save_receipt(app, &receipt).await?;
+                }
+                Err(e) => anyhow::bail!("the team note {} was sent, but its suggestion was not: {e:#}", receipt.id),
             }
-            Ok(None) => {}
-            Err(e) => anyhow::bail!("the team note {} was sent, but its suggested comment was not saved: {e:#}", receipt.id),
         }
         if let Err(e) = launchpad_core::ref_use::link(app, &q.session_id, &q.repo, q.number, None).await {
             tracing::warn!("Note item link: {e:#}");

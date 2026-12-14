@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TeamBucket } from "@/gen/TeamBucket";
 import { ActionButton } from "@/components/ActionButton";
-import { toast } from "@/components/Toast";
+import { toast, toastError } from "@/components/Toast";
 import { ErrorState, Loading, StatusBadge } from "@/components/ui";
 import { api } from "@/lib/api";
 import { ago } from "@/lib/format";
@@ -23,7 +23,7 @@ export function TeamNotesCard() {
   return (
     <Card title="Team notes" end={team ? <ActionButton name="team.disconnect" params={{ workspace: workspace.id }} onDone={() => { toast("Team bucket disconnected"); return refresh(); }} /> : undefined}>
       <span className="text-[12px] text-ink-3">A private Hugging Face bucket that receives every new note about a GitHub item in {workspace.name || "this workspace"}: your agents' notes, Home's own and yours. Every member of the bucket reads every note. A note that cannot be uploaded is not sent; older Home notes stay on Home.</span>
-      {q.isLoading ? <Loading what="team bucket" /> : q.error ? <ErrorState error={q.error} /> : team ? <Connected team={team} /> : <ConnectForm workspace={workspace.id} onDone={refresh} />}
+      {q.isLoading ? <Loading what="team bucket" /> : q.error ? <ErrorState error={q.error} /> : team?.pending ? <Pending team={team} onDone={refresh} /> : team ? <Connected team={team} /> : <ConnectForm workspace={workspace.id} onDone={refresh} />}
     </Card>
   );
 }
@@ -43,9 +43,24 @@ function Connected({ team }: { team: TeamBucket }) {
   );
 }
 
-function ConnectForm({ workspace, onDone }: { workspace: string; onDone: () => unknown }) {
-  const [bucket, setBucket] = useState("");
-  const [repos, setRepos] = useState("");
+/** A setup that Home's checks refused: notes of the workspace are refused (never kept on Home) until it works. */
+function Pending({ team, onDone }: { team: TeamBucket; onDone: () => unknown }) {
+  return (
+    <div className="grid gap-2 text-[13px]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-ink">{team.bucket}</span>
+        <StatusBadge tone="failed" label="Setup not finished" title={team.error ?? undefined} />
+      </div>
+      <span className="text-[12px] text-danger">{team.error}</span>
+      <span className="text-[12px] text-ink-3">Until it works, Home refuses this workspace's new notes and suggestions as not sent: they never stay on Home instead. Fix the access and connect again, or disconnect to keep new notes on Home.</span>
+      <ConnectForm workspace={team.workspace_id} onDone={onDone} initial={team} />
+    </div>
+  );
+}
+
+function ConnectForm({ workspace, onDone, initial }: { workspace: string; onDone: () => unknown; initial?: TeamBucket }) {
+  const [bucket, setBucket] = useState(initial?.bucket ?? "");
+  const [repos, setRepos] = useState(initial?.repos.join(", ") ?? "");
   const list = repos.split(/[\s,]+/).map((r) => r.trim()).filter(Boolean);
   return (
     <div className="grid gap-2 text-[13px]">
@@ -54,7 +69,7 @@ function ConnectForm({ workspace, onDone }: { workspace: string; onDone: () => u
         <label className="grid min-w-0 flex-1 gap-1"><span className="text-ink-2">Repositories (owner/name, comma-separated)</span><input className="field-input" placeholder="my-org/my-repo" value={repos} onChange={(e) => setRepos(e.target.value)} /></label>
       </div>
       <div className="flex items-center gap-2">
-        <ActionButton name="team.connect" primary disabled={!bucket.trim() || !list.length} body={() => ({ workspace, bucket: bucket.trim(), repos: list })} onDone={() => { toast("Team bucket connected"); return onDone(); }} />
+        <ActionButton name="team.connect" primary disabled={!bucket.trim() || !list.length} body={() => ({ workspace, bucket: bucket.trim(), repos: list })} onDone={() => { toast("Team bucket connected"); return onDone(); }} onError={(e) => { toastError(e); void onDone(); }} />
         <span className="text-[12px] text-ink-3">Home checks that its Hugging Face login can read and write this private bucket. Create the bucket and share it with your team on Hugging Face, or from the Chrome extension.</span>
       </div>
     </div>

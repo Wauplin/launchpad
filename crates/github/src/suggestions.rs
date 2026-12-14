@@ -394,6 +394,10 @@ pub struct Suggestion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub superseded_by: Option<String>,
+    /// Its `suggest` record in the workspace's team bucket (`team::share_suggestion`), with Post's results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team: Option<crate::team::TeamShare>,
 }
 #[derive(Deserialize)]
 pub struct Create {
@@ -423,6 +427,10 @@ pub struct Create {
     /// `post` with `Origin::Automatic`); `create` itself never posts.
     #[serde(default)]
     pub post: bool,
+    /// Set by `launchpad note`: the team note this suggestion belongs to and the head it names (`noteId` and `head`
+    /// of the `suggest` record). Never read from a request.
+    #[serde(skip)]
+    pub team_note: Option<(String, Option<String>)>,
 }
 /// Pure: why Home refuses a suggestion's `--post` (None: it posts at once, with its close or merge). Only GitHub items;
 /// `--run-ci` goes through `launchpad ci approve`, which checks that the diff changes no CI configuration.
@@ -542,7 +550,7 @@ pub fn is_posted(status: &str) -> bool {
     matches!(status, "posted" | "posted_by_hand")
 }
 
-pub(crate) async fn get(app: &App, id: &str) -> Result<Suggestion> {
+pub async fn get(app: &App, id: &str) -> Result<Suggestion> {
     list(app)
         .await?
         .into_iter()
@@ -599,7 +607,24 @@ async fn is_pull(app: &App, repo: &str, n: u64) -> Result<Option<bool>> {
         }
     }
 }
-pub async fn create(app: &App, mut q: Create) -> Result<Suggestion> {
+/// Saves a new Suggestion. In a workspace with a team bucket, an agent's Suggestion of a GitHub item is first shared
+/// as a `suggest` record of that bucket (`team::share_suggestion`): when that is refused or the upload fails, the
+/// error says it was not sent and Home keeps nothing, so it never becomes a Home-only suggestion in the team flow.
+pub async fn create(app: &App, q: Create) -> Result<Suggestion> {
+    let team_note = q.team_note.clone();
+    let mut s = prepare(app, q).await?;
+    if matches!(s.target, SuggestionTarget::GitHub { .. })
+        && let Some(cfg) = crate::team::of_session(app, s.session_id.as_deref()).await?
+    {
+        let (note_id, head) = team_note.map_or((None, None), |(n, h)| (Some(n), h));
+        s.team = Some(crate::team::share_suggestion(app, &cfg, &s, note_id, head).await?);
+    }
+    commit(app, &s).await?;
+    Ok(s)
+}
+
+/// Checks a new Suggestion and builds it, without saving it (`create` shares it, then saves it).
+pub async fn prepare(app: &App, mut q: Create) -> Result<Suggestion> {
     prepare_actions(&mut q);
     validate(&q.body, &q.event, &q.kind)?;
     if let Some(raw) = q.reply_to.take().filter(|r| !r.trim().is_empty()) {
@@ -671,9 +696,15 @@ pub async fn create(app: &App, mut q: Create) -> Result<Suggestion> {
         actions: q.actions,
         followup_error: None,
         superseded_by: None,
+        team: None,
     };
-    save(app, &s).await?;
-    if let Err(e) = supersede_older(app, &s).await {
+    Ok(s)
+}
+
+/// Keeps a prepared Suggestion: saved, older ones of its item superseded, its session linked, the ledger told.
+async fn commit(app: &App, s: &Suggestion) -> Result<()> {
+    save(app, s).await?;
+    if let Err(e) = supersede_older(app, s).await {
         tracing::warn!("Suggestion {}: marking older ones superseded: {e:#}", s.id);
     }
     if let (Some(session), SuggestionTarget::GitHub { repo, number, .. }) =
@@ -682,8 +713,8 @@ pub async fn create(app: &App, mut q: Create) -> Result<Suggestion> {
     {
         tracing::warn!("Suggestion item link: {e:#}");
     }
-    crate::ledger::drafted(app, &s).await;
-    Ok(s)
+    crate::ledger::drafted(app, s).await;
+    Ok(())
 }
 pub async fn edit(app: &App, id: &str, q: Edit) -> Result<Suggestion> {
     let lock = app.suggestion_locks.get(id);
@@ -905,7 +936,7 @@ pub async fn post(app: &App, id: &str, close: Option<bool>, actions: Option<Vec<
             save(app, &s).await?;
             if s.kind == SuggestionKind::Action {
                 let (repo, number) = (repo.clone(), *number);
-                return run_actions_only(app, s, repo, number).await;
+                return run_actions_only(app, s, repo, number, origin).await;
             }
             // The agent's attribution line ends what reaches GitHub; the draft keeps the text as written. The owner's
             // Post click is a manual publication, an agent's `--post` an automatic one.
@@ -948,6 +979,10 @@ pub async fn post(app: &App, id: &str, close: Option<bool>, actions: Option<Vec<
             errors.extend(items::merge(app, repo, *number, &head, method).await.err().map(|e| format!("The merge failed: {e:#}. Check the pull request on GitHub before merging it there.")));
         }
         errors.extend(apply_actions(app, repo, *number, &s.actions).await);
+        if s.team.is_some() {
+            crate::team::record_results(app, &mut s, true, errors.is_empty(), origin == launchpad_core::attribution::Origin::Automatic).await;
+            save(app, &s).await?;
+        }
         if !errors.is_empty() {
             let error = errors.join(" ");
             s.followup_error = Some(error.clone());
@@ -974,7 +1009,7 @@ fn capitalized(s: &str) -> String {
 /// Post of an action-only suggestion, claimed (`posting`) by the caller: its actions run once. When none went
 /// through: a draft again when GitHub refused each one for sure (nothing changed), else uncertain (check GitHub);
 /// otherwise it is posted, with the failures on its card. Never retried.
-async fn run_actions_only(app: &App, mut s: Suggestion, repo: String, number: u64) -> Result<Suggestion> {
+async fn run_actions_only(app: &App, mut s: Suggestion, repo: String, number: u64, origin: launchpad_core::attribution::Origin) -> Result<Suggestion> {
     let (mut done, mut uncertain, mut errors) = (0, false, vec![]);
     for a in &s.actions {
         match items::apply(app, &repo, number, a).await {
@@ -994,6 +1029,9 @@ async fn run_actions_only(app: &App, mut s: Suggestion, repo: String, number: u6
     s.status = "posted".into();
     if !errors.is_empty() {
         s.followup_error = Some(format!("{} Do it on GitHub; it is not retried.", errors.join(" ")));
+    }
+    if s.team.is_some() {
+        crate::team::record_results(app, &mut s, false, errors.is_empty(), origin == launchpad_core::attribution::Origin::Automatic).await;
     }
     save(app, &s).await?;
     match &s.followup_error {

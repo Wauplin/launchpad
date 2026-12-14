@@ -41,7 +41,7 @@ Based on source inspection of `web/` at `fd68fb7d`, extended at `d8dfb39`. Nothi
 | Failed: Resume (`session.resume` continue_turn), Open, Seen, Archive | `ItemActions` | Native |
 | Local PR: Review | Opens `LocalPrScreen` (below) | Native |
 | Proposal: Start / Send / Create…, Dismiss, Reply to a report, Mark read | `proposal.start`, `proposal.dismiss`, `proposal.reply` | Partial: the proposal card body (spec preview, Start all) ↗ Browser |
-| Suggestion: Review expands the card: kind, body, line comments, edit (review type, After posting, remove line comments), action ticks the owner can untick, Post with the web's label and confirmation (`postPlan`), Discard, Open on GitHub, follow-up errors | `SuggestionCard` (`ui/ReviewCards.kt`, `data/Review.kt`) | Native (unsaved edits stay on the phone) |
+| Suggestion: Review expands the card: kind, body, line comments, edit (review type, After posting, remove line comments), action ticks the owner can untick, Post with the web's label and confirmation (`postPlan`), Discard, Open on GitHub, follow-up errors. A team-shared Suggestion's Shared with the team badge and Result not synced with Sync result (`suggestion.team-sync`) are web only for now | `SuggestionCard` (`ui/ReviewCards.kt`, `data/Review.kt`) | Native (unsaved edits stay on the phone); team sync ↗ Browser |
 | Review request: Open | ↗ GitHub page | ↗ Browser |
 | Routine failed: Open | Opens Schedules | Native |
 | Oracle failed: Open, Test, Pause, Mark read | Open (Schedules), Mark read (`oracle.mark-read`) | Partial: Test and Pause are on the oracle row in Schedules |

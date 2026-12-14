@@ -22,6 +22,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/suggestions/{id}/inserted", post(inserted))
         .route("/api/suggestions/{id}/posted-by-hand", post(posted_by_hand))
         .route("/api/suggestions/{id}/dismiss-comment", post(dismiss_comment))
+        .route("/api/suggestions/{id}/team-sync", post(team_sync))
         .route("/api/notes", get(notes).post(write_note))
         .route("/api/context/notes", get(context_notes))
         .route("/api/notes/owner", post(write_owner_note))
@@ -168,6 +169,12 @@ async fn posted_by_hand(State(s): State<Ctx>, Path(id): Path<String>, Json(q): J
 async fn dismiss_comment(State(s): State<Ctx>, Path(id): Path<String>, Json(q): Json<Part>) -> ApiResult<Value> {
     ledger::dismiss_comment(&s.app, &id, &q.part).await?;
     Ok(Json(json!({"ok": true})))
+}
+/// `suggestion.team-sync`: sends a posted Suggestion's result records that did not reach the team bucket again (the
+/// same bytes and IDs).
+async fn team_sync(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<Value> {
+    let x = launchpad_github::team::sync_results(&s.app, &id).await.map_err(|e| crate::ApiError::new(axum::http::StatusCode::BAD_GATEWAY, format!("{e:#}")))?;
+    Ok(Json(json!(x)))
 }
 async fn list(State(s): State<Ctx>) -> ApiResult<Value> {
     Ok(Json(json!(suggestions::list(&s.app).await?)))

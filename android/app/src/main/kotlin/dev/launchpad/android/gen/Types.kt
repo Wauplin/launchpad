@@ -924,6 +924,8 @@ data class ExtRows(
 
 @Serializable
 data class ExtSuggestion(
+    val team_id: String? = null,
+    val team_unsynced: Boolean = false,
     val merge: String? = null,
     val run_ci: Boolean = false,
     val close: Boolean = false,
@@ -953,6 +955,7 @@ data class ExtTeam(
     val repos: List<String> = emptyList(),
     val hf_account: String = "",
     val error: String? = null,
+    val pending: Boolean = false,
 )
 
 @Serializable
@@ -3028,6 +3031,7 @@ data class Suggestion(
     val actions: List<JsonElement> = emptyList(),
     val followup_error: String? = null,
     val superseded_by: String? = null,
+    val team: TeamShare? = null,
 )
 
 typealias SuggestionKind = String
@@ -3104,6 +3108,25 @@ data class TeamBucket(
     val checked_at: Double = 0.0,
     val error: String? = null,
     val dry_run: Boolean = false,
+    val pending: Boolean = false,
+)
+
+@Serializable
+data class TeamResult(
+    val step: String = "",
+    val url: String = "",
+    val path: String = "",
+    val error: String? = null,
+)
+
+@Serializable
+data class TeamShare(
+    val id: String = "",
+    val bucket: String = "",
+    val path: String = "",
+    val kind: String = "",
+    val action: String? = null,
+    val results: List<TeamResult> = emptyList(),
 )
 
 @Serializable
