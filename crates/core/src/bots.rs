@@ -316,6 +316,27 @@ pub struct Patch {
     /// `agent_refusal`.
     #[serde(skip)]
     pub by_agent: bool,
+    /// An agent's new BOT.md that looks cut from the current one is saved anyway (`instructions_cut` otherwise refuses
+    /// it): a deliberate shortening.
+    pub allow_cut: bool,
+}
+
+/// Pure: why an agent's new BOT.md looks cut from the current one (None: it does not): a line that is the start of a
+/// longer line of the current text and ends mid-sentence (a copy cut at a length limit, then saved back), or with
+/// `shrink`, a text that drops more than half of a current BOT.md of at least 1,000 characters.
+pub fn instructions_cut(current: &str, new: &str, shrink: bool) -> Option<String> {
+    let (old_len, new_len) = (current.chars().count(), new.chars().count());
+    for line in new.lines().map(str::trim_end).filter(|l| l.chars().count() >= 20) {
+        let mid_sentence = line.chars().last().is_some_and(|c| c.is_alphanumeric() || c == ',');
+        if mid_sentence && !current.lines().any(|c| c.trim_end() == line) && current.lines().any(|c| c.len() > line.len() && c.starts_with(line)) {
+            let tail: String = line.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect();
+            return Some(format!("the new BOT.md has a line cut mid-sentence (…{tail}) that the current BOT.md continues: it was copied from a shortened text. Start from the full current text (`launchpad bots show <bot-id>`, or $LAUNCHPAD_BOT/BOT.md for your own); to cut it on purpose, add `allow_cut: true` (`--allow-cut`)"));
+        }
+    }
+    if shrink && old_len >= 1000 && new_len * 2 < old_len {
+        return Some(format!("the new BOT.md has {new_len} characters and drops more than half of the current {old_len}. Start from the full current text (`launchpad bots show <bot-id>`, or $LAUNCHPAD_BOT/BOT.md for your own); to shorten it on purpose, add `allow_cut: true` (`--allow-cut`)"));
+    }
+    None
 }
 
 /// Pure: why an agent may not save `new` over the current settings (None: it may). Only the owner raises a bot's
@@ -624,6 +645,9 @@ pub async fn update(app: &App, id: &str, p: Patch) -> Result<Bot> {
         files.push((SETTINGS.to_string(), Some(render_settings(&s)?)));
     }
     if let Some(i) = p.instructions {
+        if p.by_agent && !p.allow_cut && let Some(why) = instructions_cut(&bot.instructions, &i, true) {
+            bail!("{why}");
+        }
         files.push((INSTRUCTIONS.to_string(), Some(i)));
     }
     for (path, body) in p.files.unwrap_or_default() {
@@ -1251,5 +1275,22 @@ mod tests {
         assert!(run_as_problem(&run(None, None, Some("high")), &allowed, &codex, &[], &[]).is_some(), "no levels at all");
         // A bot with no profile in bot.toml allows none.
         assert!(run_as_problem(&run(Some("codex"), None, None), &[], &codex, &models, &levels).unwrap().contains("bot.toml"));
+    }
+
+    #[test]
+    fn instructions_cut_catches_a_copy_cut_at_a_limit() {
+        let line = "When blocked, do nothing and end the turn. A later regular routine run may reconsider. Check home check-update first.";
+        let current = format!("# Bot\n\n- {line}\n- Keep replies short.\n{}\n", "More text. ".repeat(120));
+        // The 2,000-character cut of `bots list`, saved back as is or with a line appended.
+        let cut: String = current.chars().take(60).collect();
+        assert!(instructions_cut(&current, &cut, false).unwrap().contains("mid-sentence"));
+        assert!(instructions_cut(&current, &format!("{cut}\n- A new rule.\n"), false).is_some());
+        // Edits that keep whole lines, end a shortened line with a full stop, or only add text pass.
+        assert!(instructions_cut(&current, &format!("{current}- A new rule.\n"), true).is_none());
+        let trimmed = current.replace(" Check home check-update first.", "");
+        assert!(instructions_cut(&current, &trimmed, true).is_none());
+        // Dropping more than half is refused only with `shrink`.
+        assert!(instructions_cut(&current, "# Bot\n\n- Keep replies short.\n", true).unwrap().contains("drops more than half"));
+        assert!(instructions_cut(&current, "# Bot\n\n- Keep replies short.\n", false).is_none());
     }
 }

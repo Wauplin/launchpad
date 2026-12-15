@@ -2607,6 +2607,7 @@ data class RefRead(
     val ref: LpRef = LpRef(),
     val id: String = "",
     val path: String = "",
+    val url: String = "",
     val label: String = "",
     val text: String = "",
 )
@@ -2616,6 +2617,7 @@ data class RefTarget(
     val ref: LpRef = LpRef(),
     val workspace_id: String = "",
     val path: String = "",
+    val url: String = "",
     val id: String = "",
     val label: String = "",
 )

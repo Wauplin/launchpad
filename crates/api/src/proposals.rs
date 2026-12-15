@@ -23,6 +23,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/proposals/{id}/reply", post(reply))
         .route("/api/context/folders", get(folders))
         .route("/api/context/bots", get(bots))
+        .route("/api/context/bots/{id}", get(bot))
         .route("/api/context/sessions", get(sessions))
         .route("/api/context/sessions/{id}", get(session))
         .route("/api/context/profiles", get(profiles))
@@ -100,7 +101,8 @@ async fn folders(State(s): State<Ctx>, Query(q): Query<Scope>) -> ApiResult<Valu
     })).collect::<Vec<_>>())))
 }
 
-/// Bots without their instructions' history: name, job, profile, folder and the current session.
+/// Bots without their instructions' history: name, the start of their BOT.md (`bots show` reads all of it), profile,
+/// folder and the current session.
 async fn bots(State(s): State<Ctx>, Query(q): Query<Scope>) -> ApiResult<Value> {
     let ws = match q.workspace.as_deref().filter(|w| !w.is_empty() && *w != "all") {
         Some(w) => Some(launchpad_core::workspace::list(&s.app).await?.into_iter().find(|x| x.id == w || x.name.eq_ignore_ascii_case(w)).ok_or_else(|| ApiError::not_found(format!("no workspace {w}")))?.id),
@@ -115,11 +117,19 @@ async fn bots(State(s): State<Ctx>, Query(q): Query<Scope>) -> ApiResult<Value> 
         let current = open_list.iter().max_by_key(|x| x.status_since);
         let open: Vec<Value> = open_list.iter().map(|x| json!({"thread": launchpad_core::bot_threads::of(x), "session": session_json(x)})).collect();
         json!({
-            "id": b.id, "name": b.settings.name, "workspace_id": b.workspace_id, "instructions": b.instructions.chars().take(2000).collect::<String>(),
+            "id": b.id, "name": b.settings.name, "workspace_id": b.workspace_id, 
+            // A preview only, never a text to save back: `bots show <id>` (GET /api/bots/{id}) gives the whole BOT.md.
+            "instructions_preview": b.instructions.chars().take(400).collect::<String>(), "instructions_chars": b.instructions.chars().count(),
+            "instructions_truncated": b.instructions.chars().count() > 400,
             "profile": b.settings.profile, "folder_id": b.settings.folder, "folder": b.settings.folder.as_ref().map(|f| folders.iter().find(|p| &p.id == f).map_or("a removed folder", |p| p.name.as_str()).to_string()).unwrap_or_else(|| "a temporary folder per session".into()),
             "current_session": current.map(session_json), "open_threads": open, "sessions": thread.len(),
         })
     }).collect::<Vec<_>>())))
+}
+
+/// `launchpad bots show <id>`: one bot with its whole BOT.md, the text to start an edit of its instructions from.
+async fn bot(State(s): State<Ctx>, Path(id): Path<String>) -> ApiResult<launchpad_core::bots::Bot> {
+    Ok(Json(launchpad_core::bots::get(&s.app, &id).await.map_err(|e| ApiError::not_found(format!("{e:#}")))?))
 }
 
 fn session_json(s: &Session) -> Value {

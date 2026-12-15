@@ -48,7 +48,12 @@ async fn resolved(app: &App, q: &RefQuery) -> Result<(LpRef, String), ApiError> 
 /// The owner's window: a link or ID resolved, with its workspace and page.
 async fn resolve(State(s): State<Ctx>, Query(q): Query<RefQuery>) -> ApiResult<RefTarget> {
     let (r, workspace_id) = resolved(&s.app, &q).await?;
-    Ok(Json(RefTarget { id: r.id_text(), path: r.path(), label: refs::describe(&r), workspace_id, r#ref: r }))
+    Ok(Json(RefTarget { id: r.id_text(), url: absolute(&s, &r.path()), path: r.path(), label: refs::describe(&r), workspace_id, r#ref: r }))
+}
+
+/// A page's address on Home's public origin (the front door's, as the owner's browsers reach it).
+fn absolute(s: &Ctx, path: &str) -> String {
+    format!("{}{path}", s.auth.origin().trim_end_matches('/'))
 }
 
 /// `launchpad ref read`: the reference and its excerpt.
@@ -57,7 +62,7 @@ async fn read(State(s): State<Ctx>, Query(q): Query<RefQuery>) -> ApiResult<RefR
     let before = q.before.unwrap_or(if has_target(&r) { 6 } else { 12 }).min(100);
     let after = q.after.unwrap_or(3).min(100);
     let text = render(&s.app, &ws, &r, before, after).await.map_err(|e| unknown(&q.text, format!("{e:#}")))?;
-    Ok(Json(RefRead { id: r.id_text(), path: r.path(), label: refs::describe(&r), text, r#ref: r }))
+    Ok(Json(RefRead { id: r.id_text(), url: absolute(&s, &r.path()), path: r.path(), label: refs::describe(&r), text, r#ref: r }))
 }
 
 fn has_target(r: &LpRef) -> bool {

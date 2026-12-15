@@ -486,6 +486,9 @@ pub async fn create(app: &App, c: Create) -> Result<Proposal> {
                 match text {
                     Some(t) if path == launchpad_core::bots::INSTRUCTIONS => {
                         ensure!(!t.trim().is_empty(), "write the whole new BOT.md");
+                        if let Some(why) = launchpad_core::bots::instructions_cut(&bot.instructions, t, false) {
+                            bail!("{why}");
+                        }
                         if !t.ends_with('\n') {
                             t.push('\n');
                         }

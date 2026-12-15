@@ -160,6 +160,9 @@ struct OwnInstructions {
     /// The calling session (`agent_auth` checks it is the CLI token's own).
     session_id: String,
     instructions: String,
+    /// Save a BOT.md that looks cut from the current one (`bots::instructions_cut`): a deliberate shortening.
+    #[serde(default)]
+    allow_cut: bool,
 }
 /// `launchpad bot instructions`: a bot replaces its own BOT.md, at every Launchpad CLI access. Home takes the bot from
 /// its own record of the calling session (`LaunchSpec.bot`), never from the body; the change is recorded in the
@@ -171,7 +174,7 @@ async fn own_instructions(State(s): State<Ctx>, Json(b): Json<OwnInstructions>) 
     };
     let before = bots::get(app, &bot_id).await.map_err(bad)?;
     let body = json!({"instructions": b.instructions});
-    let bot = bots::update(app, &bot_id, bots::Patch { instructions: Some(b.instructions), by_agent: true, ..Default::default() }).await.map_err(bad)?;
+    let bot = bots::update(app, &bot_id, bots::Patch { instructions: Some(b.instructions), by_agent: true, allow_cut: b.allow_cut, ..Default::default() }).await.map_err(bad)?;
     let record = launchpad_automation::activity::Record { session_id: b.session_id.clone(), action: "bot.update".into(), args: vec![bot_id.clone()], body: Some(body), before: Some(json!(before)), result: Some(json!(bot)) };
     if let Err(e) = launchpad_automation::activity::record(app, record).await {
         tracing::warn!("BOT.md of bot {bot_id}: activity: {e:#}");

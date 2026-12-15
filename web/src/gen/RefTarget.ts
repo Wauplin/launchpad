@@ -10,6 +10,10 @@ export type RefTarget = { ref: LpRef, workspace_id: string,
  */
 path: string, 
 /**
+ * Its absolute address on Home's public origin (the path above), for links outside Launchpad (Slack, GitHub).
+ */
+url: string, 
+/**
  * Its short ID (`LpRef::id_text`).
  */
 id: string, 

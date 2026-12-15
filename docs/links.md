@@ -54,4 +54,4 @@ In the composer and an agent's message box, a pasted link becomes a token (`@cha
 - **A chat, channel or agent** without a message: its newest twelve messages, plus the commands that read more (`launchpad trace <id> --through <seq>` for a full trace).
 - **Other objects**: a short summary and the command that reads more (`launchpad folio read`, `launchpad pr show`, `launchpad topics show`, `launchpad oracle show`).
 
-`launchpad ref resolve <link or ID>` prints what it names (JSON). Agents read only objects of their own workspace; anything else reads as unknown, with the same words as a deleted object.
+`launchpad ref resolve <link or ID>` prints what it names (JSON), with `path`, its address in a window, and `url`, its absolute address on Home's public origin, to link a card, folio, task or session from Slack or GitHub (`ref read --json` has both too). Agents read only objects of their own workspace; anything else reads as unknown, with the same words as a deleted object.

@@ -4,4 +4,8 @@ import type { LpRef } from "./LpRef";
 /**
  * What `launchpad ref read` (`GET /api/context/ref`) answers: the reference and a bounded excerpt as Markdown.
  */
-export type RefRead = { ref: LpRef, id: string, path: string, label: string, text: string, };
+export type RefRead = { ref: LpRef, id: string, path: string, 
+/**
+ * Its absolute address on Home's public origin.
+ */
+url: string, label: string, text: string, };

@@ -233,10 +233,11 @@ enum Command {
         #[command(subcommand)]
         command: BotCommand,
     },
-    /// Bots of a workspace with their job, profile, folder and current session (JSON).
+    /// Bots (JSON): `list` (each with its job, the start of its BOT.md, profile, folder and current session) or
+    /// `show <bot-id>` (one bot with its whole BOT.md: start an edit of another bot's instructions from it).
     Bots {
         #[command(subcommand)]
-        command: ListOnly,
+        command: BotsCmd,
     },
     /// Agent sessions (JSON): `list`, `show <id>`, or `archive-done` (Archive automation threads: a preview, `--apply` archives).
     Sessions {
@@ -589,6 +590,17 @@ enum TodayCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BotsCmd {
+    List {
+        /// Workspace ID or name (default: every workspace).
+        #[arg(long)]
+        workspace: Option<String>,
+    },
+    /// One bot with its whole BOT.md (`instructions`), settings, routines and memory.
+    Show { bot_id: String },
 }
 
 #[derive(Subcommand)]
@@ -1423,6 +1435,10 @@ enum BotCommand {
     Instructions {
         #[arg(long)]
         file: Option<std::path::PathBuf>,
+        /// Save it even though it looks cut from the current BOT.md (a line cut mid-sentence, or less than half of it
+        /// kept): only for a deliberate shortening.
+        #[arg(long)]
+        allow_cut: bool,
         #[arg(long, env = "LAUNCHPAD_SESSION_ID", hide_env_values = true)]
         session_id: String,
     },
@@ -1838,9 +1854,9 @@ async fn run() -> Result<()> {
         Command::Assets { command } => assets_command(&paths, command).await,
         Command::Kb { command } => kb_command(&paths, command).await,
         Command::Bot { command: BotCommand::Memory { command } } => bot_memory_command(&paths, command).await,
-        Command::Bot { command: BotCommand::Instructions { file, session_id } } => {
+        Command::Bot { command: BotCommand::Instructions { file, allow_cut, session_id } } => {
             let text = String::from_utf8(read_input(file.as_deref())?).context("BOT.md is not UTF-8")?;
-            let v = Client::new(&paths)?.json("POST", "/api/bot-instructions", Some(serde_json::json!({"session_id": session_id, "instructions": text}))).await?;
+            let v = Client::new(&paths)?.json("POST", "/api/bot-instructions", Some(serde_json::json!({"session_id": session_id, "instructions": text, "allow_cut": allow_cut}))).await?;
             println!("Saved BOT.md of {} (version {}).", v["name"].as_str().unwrap_or("your bot"), v["instructions_version"].as_str().unwrap_or("?"));
             Ok(())
         }
@@ -1850,7 +1866,12 @@ async fn run() -> Result<()> {
             do_action(&paths, &format!("bot.{verb}"), args).await
         }
         Command::Folders { command: ListOnly::List { workspace } } => context_command(&paths, "folders", workspace).await,
-        Command::Bots { command: ListOnly::List { workspace } } => context_command(&paths, "bots", workspace).await,
+        Command::Bots { command: BotsCmd::List { workspace } } => context_command(&paths, "bots", workspace).await,
+        Command::Bots { command: BotsCmd::Show { bot_id } } => {
+            let bot = Client::new(&paths)?.json("GET", &format!("/api/context/bots/{}", url_segment(&bot_id)), None).await?;
+            println!("{}", serde_json::to_string_pretty(&bot)?);
+            Ok(())
+        }
         Command::Profiles { command: ListOnly::List { .. } } => context_command(&paths, "profiles", None).await,
         Command::Presets { command: ListOnly::List { .. } } => context_command(&paths, "presets", None).await,
         Command::Egress { command: ListOnly::List { .. } } => context_command(&paths, "egress", None).await,

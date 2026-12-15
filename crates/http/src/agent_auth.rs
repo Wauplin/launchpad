@@ -523,6 +523,7 @@ fn names<'a>(method: &Method, path: &'a str) -> Names<'a> {
         (_, ["channels", "agent", ..]) => Unscoped,
         (_, ["channels", id, ..]) => Channel(id),
         (true, ["context", "sessions", id]) => Session(id),
+        (true, ["context", "bots", id]) => Bot(id),
         (false, ["sessions"] | ["bots"] | ["launch", "crons" | "schedules" | "preview" | "start-preview"]) => Body,
         (_, ["sessions", "search", ..]) => Unscoped,
         (_, ["sessions", id, ..]) => Session(id),
@@ -836,6 +837,7 @@ mod tests {
         use Names::*;
         assert_eq!(names(&Method::GET, "/api/sessions/s1/trace"), Session("s1"));
         assert_eq!(names(&Method::GET, "/api/context/sessions/s1"), Session("s1"));
+        assert_eq!(names(&Method::GET, "/api/context/bots/b1"), Bot("b1"));
         assert_eq!(names(&Method::PATCH, "/api/predrafts/p1"), LocalPr("p1"));
         assert_eq!(names(&Method::POST, "/api/predrafts/p1/publish"), LocalPr("p1"));
         assert_eq!(names(&Method::POST, "/api/predrafts/p1/discard"), LocalPr("p1"));

@@ -617,6 +617,8 @@ pub struct RefTarget {
     pub workspace_id: String,
     /// Its address in a window (`LpRef::path`).
     pub path: String,
+    /// Its absolute address on Home's public origin (the path above), for links outside Launchpad (Slack, GitHub).
+    pub url: String,
     /// Its short ID (`LpRef::id_text`).
     pub id: String,
     /// Its kind, name and part in words (`describe`).
@@ -631,6 +633,8 @@ pub struct RefRead {
     pub r#ref: LpRef,
     pub id: String,
     pub path: String,
+    /// Its absolute address on Home's public origin.
+    pub url: String,
     pub label: String,
     pub text: String,
 }
