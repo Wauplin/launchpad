@@ -82,7 +82,10 @@ def _run(tool, op, args):
 
 
 def _get(tool, target, params, headers):
-    r = _run(tool, "get", {"target": target, "params": params, "headers": headers})
+    return _response(_run(tool, "get", {"target": target, "params": params, "headers": headers}))
+
+
+def _response(r):
     text = r["text"]
     value = None
     if text:
@@ -108,6 +111,13 @@ class _Api:
 
     def get(self, endpoint, params=None, headers=None):
         return _get(self._name, endpoint, params, headers)
+
+
+class _Slack:
+    def get(self, method, params=None, profile=None):
+        """One read method of Slack's Web API (`search.messages`, `conversations.history`, ...) with a profile of
+        the header's `slack_profiles` (the only one when left out)."""
+        return _response(_run("slack", "get", {"method": method, "params": params, "profile": profile}))
 
 
 class _List:
@@ -175,6 +185,7 @@ class _Tools:
         self.github = _Api("github")
         self.huggingface = _Api("huggingface")
         self.launchpad = _Launchpad()
+        self.slack = _Slack()
 
 
 tools = _Tools()

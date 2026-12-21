@@ -82,14 +82,20 @@ fn reaches(t: Tool) -> &'static str {
         Tool::Github => "GitHub's REST API (api.github.com), GET only",
         Tool::Huggingface => "The Hugging Face Hub (huggingface.co), GET only",
         Tool::Launchpad => "Home's read API for this workspace, in process",
+        Tool::Slack => "Slack's Web API (slack.com), read methods only, with the Slack profiles of slack_profiles",
     }
 }
 
-/// The five tools and their state in workspace `ws`.
+/// The tools and their state in workspace `ws`. slack is ready when Home has a Slack profile.
 pub async fn tools(app: &App, ws: &str) -> Vec<ToolInfo> {
     let mut out = vec![];
     for t in Tool::ALL {
         let (ready, problem) = match t.registry() {
+            None if t == Tool::Slack => match launchpad_core::slack::list(app).await {
+                Ok(p) if !p.is_empty() => (true, None),
+                Ok(_) => (false, Some("Home has no Slack profile (Settings → Slack)".to_string())),
+                Err(e) => (false, Some(format!("{e:#}"))),
+            },
             None => (true, None),
             Some(id) => match launchpad_core::vault::oracle_token(app, ws, id).await {
                 Ok(_) => (true, None),

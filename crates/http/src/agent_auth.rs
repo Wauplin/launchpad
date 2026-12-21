@@ -209,10 +209,11 @@ fn admin_may_accept(body: &Value, held: &[String]) -> bool {
         "message" => id("session_id"),
         "routine" | "bot_instructions" | "bot_files" => id("bot_id"),
         // An oracle card is admin's on the terms of its own save: every credentialed tool of the file is one the
-        // accepting session holds; another waits for the owner.
+        // accepting session holds; another waits for the owner. A card with slack always waits for the owner (the
+        // card lists no profiles; `oracles::not_held` checks them again when it is accepted).
         "oracle" => body["tools"].as_array().is_some_and(|a| {
             let tools: Vec<String> = a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
-            tools.len() == a.len() && oracle_tools_not_held(&tools, held).is_empty()
+            tools.len() == a.len() && !tools.iter().any(|t| t == "slack") && oracle_tools_not_held(&tools, held).is_empty()
         }),
         _ => true,
     };
@@ -943,6 +944,7 @@ mod tests {
         assert!(admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["github", "http"]}), &held));
         assert!(!admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["github", "huggingface"]}), &held));
         assert!(!admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["huggingface"]}), &held));
+        assert!(!admin_may_accept(&serde_json::json!({"kind": "oracle", "tools": ["slack"]}), &held));
         assert_eq!(oracle_tools_not_held(&["github".into(), "huggingface".into(), "launchpad".into()], &held), vec!["huggingface"]);
         assert!(!direct(serde_json::json!({"kind": "tool"})) && !direct(serde_json::json!({"kind": "ready", "action": "suggestion.post"})));
         let folder = actions::get("folder.set").unwrap();

@@ -25,12 +25,13 @@ import { P, WS } from "./ids";
 /** A demo oracle: its record, file, evaluations (newest first), versions and failure streak. */
 export type DemoOracle = { oracle: Oracle; content: string; evaluations: OracleEvaluation[]; versions: (Change & { patch: string })[]; streak: OracleStreak | null };
 
-/** The four tools in Acme, as `GET /api/oracles/{workspace}/_tools` lists them. */
+/** The tools in Acme, as `GET /api/oracles/{workspace}/_tools` lists them. */
 export const ORACLE_TOOL_INFO: OracleToolInfo[] = [
   { tool: "http", reaches: "Any public http(s) address, without a credential", registry: null, ready: true, problem: null },
   { tool: "github", reaches: "GitHub's REST API (api.github.com), GET only", registry: "gh", ready: true, problem: null },
   { tool: "huggingface", reaches: "The Hugging Face Hub (huggingface.co), GET only", registry: "hf", ready: true, problem: null },
   { tool: "launchpad", reaches: "Home's read API for this workspace, in process", registry: null, ready: true, problem: null },
+  { tool: "slack", reaches: "Slack's Web API (slack.com), read methods only, with the Slack profiles of slack_profiles", registry: null, ready: true, problem: null },
 ];
 
 /** The interface of `launchpad_oracle` (`GET /api/oracles/{workspace}/_interface`), shortened for the demo. */
@@ -206,7 +207,7 @@ export function metaOf(content: string): OracleMeta | null {
   const value = (key: string) => content.match(new RegExp(`^#\\s*${key}\\s*=\\s*"([^"]*)"`, "m"))?.[1];
   const sig = signatureOf(content)!;
   const ms = (v: string | undefined, d: number) => { const m = v?.match(/^(\d+)(ms|s|m|h)?$/); return m ? Number(m[1]) * (m[2] === "h" ? 3600_000 : m[2] === "m" ? 60_000 : m[2] === "ms" ? 1 : 1000) : d; };
-  return { title: value("title")!, description: value("description") ?? null, tools: toolsOf(content) ?? [], min_interval_ms: ms(value("min_interval"), 60_000), timeout_ms: ms(value("timeout"), 10_000), params: sig.params, cursor: sig.cursor, now: sig.now };
+  return { title: value("title")!, description: value("description") ?? null, tools: toolsOf(content) ?? [], slack_profiles: [...(content.match(/^#\s*slack_profiles\s*=\s*\[([^\]]*)\]/m)?.[1] ?? "").matchAll(/["']([^"']*)["']/g)].map((x) => x[1]), min_interval_ms: ms(value("min_interval"), 60_000), timeout_ms: ms(value("timeout"), 10_000), params: sig.params, cursor: sig.cursor, now: sig.now };
 }
 
 /** Pure: why a stored file is broken (empty: it is not). */

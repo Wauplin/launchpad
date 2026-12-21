@@ -396,7 +396,7 @@ async fn run_task(app: &App, ws: &str, content: &str, meta: &Meta, params: &Map<
     let timeout = Duration::from_millis(meta.timeout_ms as u64);
     let deadline = tokio::time::Instant::now() + timeout;
     let log = Arc::new(Mutex::new(String::new()));
-    let mut run = Run { tools: ToolBox::new(app, ws, &meta.tools, started + timeout), raised: vec![], deadline };
+    let mut run = Run { tools: ToolBox::new(app, ws, &meta.tools, &meta.slack_profiles, started + timeout), raised: vec![], deadline };
     let mut r = match run_inner(app, content, meta, params, cursor, seed, now, &mut run, log.clone()).await {
         Ok(answer) => decide(&answer),
         Err(e) => RunResult::from_error(e),

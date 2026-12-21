@@ -74,6 +74,7 @@ from launchpad_oracle import tools, verdict
 #   tools.github.get("/repos/acme/app/pulls", params={"state": "open"})  # GitHub's REST API, GET only
 #   tools.huggingface.get("/api/models/openai-community/gpt2")  # the Hugging Face Hub, GET only
 #   tools.launchpad.sessions.list()  # this workspace's Launchpad, read only
+#   tools.slack.get("conversations.history", params={"channel": "C0123"})  # Slack read methods; needs slack_profiles = ["<handle>"]
 
 
 def check(package: str, version: str = "1.0.0"):

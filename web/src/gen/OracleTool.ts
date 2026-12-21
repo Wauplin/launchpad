@@ -3,4 +3,4 @@
 /**
  * A tool an oracle may call (`tools = [...]` in its header).
  */
-export type OracleTool = "http" | "github" | "huggingface" | "launchpad";
+export type OracleTool = "http" | "github" | "huggingface" | "launchpad" | "slack";

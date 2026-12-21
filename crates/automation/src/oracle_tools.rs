@@ -4,7 +4,9 @@
 //! budgets. `.get` of http, github and huggingface share one GET client: public addresses only (registry hosts by
 //! name), the connection pinned to the checked address, a credential only for the tool's own host, redirects
 //! checked hop by hop, size caps. Launchpad commands are GETs of Home's own router as a read-level principal of the workspace
-//! (`ext::Extensions::oracle_read`). Tokens never reach the guest: answers are bodies only, and errors are Home's.
+//! (`ext::Extensions::oracle_read`). `tools.slack.get` calls one read method of Slack's Web API (`SLACK_METHODS`)
+//! with the token of one of the header's `slack_profiles`, through the same GET client, the token only toward
+//! slack.com. Tokens never reach the guest: answers are bodies only, and errors are Home's.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -71,18 +73,20 @@ pub struct ToolBox {
     app: App,
     ws: String,
     tools: Vec<Tool>,
+    /// The Slack profiles of the header (`slack_profiles`): the only ones `tools.slack` uses.
+    slack_profiles: Vec<String>,
     deadline: Instant,
     pub calls: Vec<CallLog>,
     received: u64,
-    tokens: HashMap<&'static str, Result<String, String>>,
+    tokens: HashMap<String, Result<String, String>>,
     /// The tokens this evaluation used: never recorded (`oracle_eval::redact`).
     pub secrets: Vec<String>,
     trusted: Option<Vec<String>>,
 }
 
 impl ToolBox {
-    pub fn new(app: &App, ws: &str, tools: &[Tool], deadline: Instant) -> ToolBox {
-        ToolBox { app: app.clone(), ws: ws.to_string(), tools: tools.to_vec(), deadline, calls: vec![], received: 0, tokens: HashMap::new(), secrets: vec![], trusted: None }
+    pub fn new(app: &App, ws: &str, tools: &[Tool], slack_profiles: &[String], deadline: Instant) -> ToolBox {
+        ToolBox { app: app.clone(), ws: ws.to_string(), tools: tools.to_vec(), slack_profiles: slack_profiles.to_vec(), deadline, calls: vec![], received: 0, tokens: HashMap::new(), secrets: vec![], trusted: None }
     }
 
     fn remaining(&self) -> Duration {
@@ -121,6 +125,7 @@ impl ToolBox {
         match (t, op) {
             (Tool::Launchpad, "get") => self.launchpad_get(&args, log).await,
             (Tool::Launchpad, _) => self.launchpad_command(op, &args, log).await,
+            (Tool::Slack, "get") => self.slack_get(&args, log).await,
             (_, "get") => self.get(t, &args, log).await,
             _ => value_error(format!("tools.{tool} has no command {op}")),
         }
@@ -134,7 +139,7 @@ impl ToolBox {
             if let Ok(s) = &r {
                 self.secrets.push(s.clone());
             }
-            self.tokens.insert(id, r);
+            self.tokens.insert(id.to_string(), r);
         }
         match &self.tokens[id] {
             Ok(s) => Ok(s.clone()),
@@ -204,7 +209,7 @@ impl ToolBox {
                 };
                 (url, Some((host_of(base), format!("Bearer {token}"))))
             }
-            Tool::Launchpad => unreachable!("dispatched before"),
+            Tool::Launchpad | Tool::Slack => unreachable!("dispatched before"),
         };
         log.call = format!("GET {}", shown(&url, t));
         match self.fetch(url, headers, credential).await {
@@ -299,6 +304,57 @@ impl ToolBox {
         Err(raise(ExcType::OSError, ErrorClass::Http, format!("more than {MAX_REDIRECTS} redirects")))
     }
 
+    /// The token of a Slack profile of the header, read once per evaluation: the profile must still exist on Home with
+    /// its token (Settings → Slack). Profiles belong to Home, not to a workspace.
+    async fn slack_token(&mut self, handle: &str) -> Result<String, Reply> {
+        let key = launchpad_core::slack::key(handle);
+        if !self.tokens.contains_key(&key) {
+            let r = match launchpad_core::slack::get(&self.app, handle).await {
+                Ok(Some(_)) => launchpad_core::slack::token(&self.app, handle).await.map_err(|e| format!("{e:#}")),
+                Ok(None) => Err(format!("there is no Slack profile {handle} on Home (Settings → Slack)")),
+                Err(e) => Err(format!("Slack profiles: {e:#}")),
+            };
+            if let Ok(s) = &r {
+                self.secrets.push(s.clone());
+            }
+            self.tokens.insert(key.clone(), r);
+        }
+        match &self.tokens[&key] {
+            Ok(s) => Ok(s.clone()),
+            Err(why) => Err(permission(format!("tools.slack: {why}"))),
+        }
+    }
+
+    /// `tools.slack.get(method, params, profile)`: one read method of Slack's Web API, a GET of
+    /// `https://slack.com/api/<method>` with the profile's token. Slack's `ok: false` answers are bodies like any
+    /// other (the oracle decides); HTTP 429 (rate limited) and other errors of Slack's side raise OSError.
+    async fn slack_get(&mut self, args: &Map<String, Value>, log: &mut CallLog) -> Reply {
+        let req = match slack_request(args, &self.slack_profiles) {
+            Ok(r) => r,
+            Err(SlackRefusal::Permission(m)) => return permission(m),
+            Err(SlackRefusal::Value(m)) => return value_error(m),
+        };
+        log.call = format!("{} as {}", shown(&req.url, Tool::Slack), req.profile);
+        let token = match self.slack_token(&req.profile).await {
+            Ok(t) => t,
+            Err(r) => return r,
+        };
+        match self.fetch(req.url, vec![], Some((SLACK_HOST.to_string(), format!("Bearer {token}")))).await {
+            Ok((status, body, via)) => {
+                if let Some(exit) = via {
+                    log.call = format!("{} via {exit}", log.call);
+                }
+                log.status = Some(status);
+                log.bytes = body.len() as u64;
+                if status == 429 || status >= 500 {
+                    return raise(ExcType::OSError, ErrorClass::Http, if status == 429 { "slack.com: rate limited (HTTP 429): call less often".to_string() } else { format!("slack.com: HTTP {status}") });
+                }
+                Reply::Value(response(status, &body, self.calls.len()))
+            }
+            Err(r) => r,
+        }
+    }
+
     async fn launchpad_command(&mut self, op: &str, args: &Map<String, Value>, log: &mut CallLog) -> Reply {
         let path = match launchpad_path(op, args, &self.ws) {
             Ok(p) => p,
@@ -356,6 +412,65 @@ impl ToolBox {
 }
 
 const GITHUB: &str = "https://api.github.com";
+const SLACK_HOST: &str = "slack.com";
+
+/// The Slack Web API methods `tools.slack.get` may call: reads only. Every other method (every write) is refused.
+pub const SLACK_METHODS: [&str; 9] = ["search.messages", "conversations.history", "conversations.replies", "conversations.info", "conversations.list", "conversations.members", "users.info", "users.list", "reactions.get"];
+
+/// A checked `tools.slack.get` call: the URL (no token in it) and the profile whose token it uses.
+#[derive(Debug, PartialEq)]
+pub struct SlackRequest {
+    pub url: reqwest::Url,
+    pub profile: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum SlackRefusal {
+    /// A method off the list, a profile not in the header: PermissionError.
+    Permission(String),
+    /// A malformed call: ValueError.
+    Value(String),
+}
+
+/// Pure: checks a `tools.slack.get` call (`method`, `params`, `profile`) against the read list and the header's
+/// profiles. `profile` may be left out only when the header lists one profile. Parameters are names of lowercase
+/// letters, digits and `_` with scalar values (or lists of them), sent as the query; `token` is refused (the token
+/// comes only from the profile). Slack timestamps (`ts`, `oldest`, `latest`) stay the strings the oracle gives.
+pub fn slack_request(args: &Map<String, Value>, profiles: &[String]) -> Result<SlackRequest, SlackRefusal> {
+    use SlackRefusal::{Permission, Value as Bad};
+    if let Some(k) = args.keys().find(|k| !["method", "params", "profile"].contains(&k.as_str())) {
+        return Err(Bad(format!("tools.slack.get takes no argument {k}")));
+    }
+    let method = args.get("method").and_then(Value::as_str).ok_or_else(|| Bad("the first argument of tools.slack.get is a method name such as conversations.history".into()))?;
+    if !SLACK_METHODS.contains(&method) {
+        return Err(Permission(format!("tools.slack only calls Slack's read methods ({}), not {method:?}", SLACK_METHODS.join(", "))));
+    }
+    let profile = match args.get("profile") {
+        None | Some(Value::Null) => match profiles {
+            [one] => one.clone(),
+            _ => return Err(Bad(format!("the header lists several Slack profiles ({}): pass profile=\"<handle>\"", profiles.join(", ")))),
+        },
+        Some(Value::String(p)) => p.clone(),
+        Some(_) => return Err(Bad("profile is a Slack profile handle (a string)".into())),
+    };
+    if !profiles.contains(&profile) {
+        return Err(Permission(format!("the Slack profile {profile:?} is not in this oracle's `slack_profiles` ({})", profiles.join(", "))));
+    }
+    let pairs = query_pairs(args.get("params").unwrap_or(&Value::Null)).map_err(Bad)?;
+    for (k, _) in &pairs {
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+            return Err(Bad(format!("the Slack parameter {k:?} is not a parameter name")));
+        }
+        if k == "token" {
+            return Err(Permission("the token comes only from the Slack profile: params takes no token".into()));
+        }
+    }
+    let mut url = reqwest::Url::parse(&format!("https://{SLACK_HOST}/api/{method}")).map_err(|e| Bad(e.to_string()))?;
+    if !pairs.is_empty() {
+        url.query_pairs_mut().extend_pairs(&pairs);
+    }
+    Ok(SlackRequest { url, profile })
+}
 const HUGGINGFACE: &str = "https://huggingface.co";
 
 fn host_of(base: &str) -> String {
@@ -739,6 +854,26 @@ mod tests {
     }
 
     /// T7: credentials, cookies, the host and connection headers are refused.
+    #[test]
+    fn slack_calls_only_read_methods_of_listed_profiles() {
+        let args = |v: Value| v.as_object().cloned().unwrap();
+        let profiles = vec!["user-read".to_string()];
+        let r = slack_request(&args(serde_json::json!({"method": "conversations.replies", "params": {"channel": "C1", "ts": "1700000000.000100", "limit": 200, "cursor": None::<String>}})), &profiles).unwrap();
+        assert_eq!((r.url.as_str(), r.profile.as_str()), ("https://slack.com/api/conversations.replies?channel=C1&limit=200&ts=1700000000.000100", "user-read"));
+        for (bad, perm) in [
+            (serde_json::json!({"method": "chat.postMessage"}), true),
+            (serde_json::json!({"method": "../chat.postMessage"}), true),
+            (serde_json::json!({"method": "search.messages", "profile": "bot"}), true),
+            (serde_json::json!({"method": "search.messages", "params": {"token": "x"}}), true),
+            (serde_json::json!({"method": "search.messages", "params": {"a&b": "x"}}), false),
+            (serde_json::json!({"method": "search.messages", "headers": {}}), false),
+        ] {
+            assert_eq!(matches!(slack_request(&args(bad.clone()), &profiles), Err(SlackRefusal::Permission(_))), perm, "{bad}");
+            assert!(slack_request(&args(bad.clone()), &profiles).is_err(), "{bad}");
+        }
+        assert!(matches!(slack_request(&args(serde_json::json!({"method": "users.info"})), &["a".into(), "b".into()]), Err(SlackRefusal::Value(_))));
+    }
+
     #[test]
     fn refuses_credential_headers() {
         for h in ["Authorization", "authorization", "Cookie", "Proxy-Authorization", "Host", "Connection", "Transfer-Encoding"] {

@@ -68,7 +68,8 @@ The file starts with a block in [PEP 723](https://peps.python.org/pep-0723/) syn
 | --- | --- | --- |
 | `title` | yes | The name shown everywhere. |
 | `description` | no | The question the oracle answers, as one sentence. |
-| `tools` | no | The tools the code calls: any of `"http"`, `"github"`, `"huggingface"`, `"launchpad"`. Empty by default: an oracle with no tools can only compute from its arguments. |
+| `tools` | no | The tools the code calls: any of `"http"`, `"github"`, `"huggingface"`, `"launchpad"`, `"slack"`. Empty by default: an oracle with no tools can only compute from its arguments. |
+| `slack_profiles` | with `slack` | The handles of the Slack profiles (Settings → Slack) that `tools.slack` may use, such as `["user-read"]`. Required with the slack tool and refused without it. An evaluation never uses a profile that is not listed here, so saving the file approves exactly these profiles. |
 | `min_interval` | no | How long an answer stays fresh: at least `1m`, and `1m` by default. Callers within that time get the same answer instead of a new evaluation. |
 | `timeout` | no | The wall-clock budget of an evaluation, tool calls included: `10s` by default, at most `60s`. |
 
@@ -158,6 +159,7 @@ An oracle imports `tools` from `launchpad_oracle`. A tool that is not in the hea
 | `tools.http.get(url)` | Any public http(s) address, and the URLs of [exit routes](exit-routes.md) | None |
 | `tools.github.get("/repos/…")` | `https://api.github.com` + the endpoint | The registry tool `gh`, added by Home |
 | `tools.huggingface.get("/api/…")` | `https://huggingface.co` + the endpoint | The registry tool `hf`, added by Home |
+| `tools.slack.get("conversations.history", params={…})` | A read method of Slack's Web API, `https://slack.com/api/<method>` | The token of a Slack profile of `slack_profiles`, added by Home |
 | `tools.launchpad.sessions.list()`, `tools.launchpad.today()`… | Home's read API for the oracle's own workspace, answered inside Home | None needed |
 | `tools.launchpad.get("/api/…")` | Any GET route of the read level | None needed |
 
@@ -207,6 +209,42 @@ A GET on GitHub's REST API, `https://api.github.com` + `endpoint`, with the toke
 
 A GET on the Hugging Face Hub, `https://huggingface.co` + `endpoint`, with the token of the registry tool `hf`: Hub API endpoints such as `/api/models/{repo}` or `/api/whoami-v2`, and file URLs such as `/{repo}/resolve/main/README.md`. The endpoint rules, redirects and the GET-only rule are those of `tools.github`. The Hub answers 401 or 404 for a repository the token cannot see: use `status_code` to tell “not found” from an error.
 
+### tools.slack
+
+`tools.slack.get(method, params=None, profile=None) -> Response`
+
+A GET of `https://slack.com/api/<method>` with the token of a Slack profile (Settings → Slack). `method` must be one of Slack's read methods: `search.messages`, `conversations.history`, `conversations.replies`, `conversations.info`, `conversations.list`, `conversations.members`, `users.info`, `users.list`, `reactions.get`. Any other method, and so every write, raises `PermissionError`. `profile` is a handle of the header's `slack_profiles`; it may be left out when the header lists one profile. `params` go into the query unchanged: Slack's arguments (`channel`, `query`, `user`) and its pagination (`cursor`, `limit`, `page`, `count`, `oldest`, `latest`, `inclusive`, `ts`). Keep Slack timestamps as strings (`"1700000000.000100"`): a float loses digits. A `token` parameter is refused.
+
+Slack answers most errors with HTTP 200 and `{"ok": false, "error": "…"}`: the body comes back as is, so check `r.json["ok"]` and decide. A rate limit (HTTP 429) and Slack's server errors (5xx) raise `OSError`. The call log shows the method, its parameters and the profile (`/api/conversations.history?channel=C0123&oldest=… as user-read`), never the token.
+
+```python
+# /// oracle
+# title = "New Slack messages"
+# description = "Did the user post in the channel since the last check, at the top level or in a thread?"
+# tools = ["slack"]
+# slack_profiles = ["user-read"]
+# min_interval = "10m"
+# ///
+from launchpad_oracle import tools, verdict
+
+
+def check(cursor: str | None, channel: str, user: str):
+    since = cursor or "0"
+    # search.messages finds replies too, also in old threads (needs a user token with search:read).
+    q = f"in:<#{channel}> from:<@{user}>"
+    r = tools.slack.get("search.messages", params={"query": q, "sort": "timestamp", "count": 50}).json
+    if not r["ok"]:
+        return verdict(False, summary="slack: " + r["error"])
+    newest = since
+    new = 0
+    for m in r["messages"]["matches"]:
+        if float(m["ts"]) > float(since):
+            new += 1
+            if float(m["ts"]) > float(newest):
+                newest = m["ts"]
+    return verdict(new > 0, summary=f"{new} new message(s)", fingerprint=newest, cursor=newest)
+```
+
 ### tools.launchpad
 
 Launchpad commands mirror the CLI's read commands, for the oracle's own workspace: `launchpad sessions list` becomes `tools.launchpad.sessions.list()`. Home answers them inside its own process, through the same routes and checks as the CLI at the read level: no token is made and nothing leaves Home.
@@ -231,9 +269,9 @@ Monty has no class inheritance, so the tools raise built-in exceptions. Home rem
 
 | Raised | When | Uncaught: Failed with class |
 | --- | --- | --- |
-| `PermissionError` | The tool is not in the header, not granted to the workspace or has no token; a private address or Home itself; a Launchpad route outside the read level | `access` |
+| `PermissionError` | The tool is not in the header, not granted to the workspace or has no token; a private address or Home itself; a Launchpad route outside the read level; a Slack method off the read list, a Slack profile not in `slack_profiles` or no longer on Home | `access` |
 | `ValueError` | A bad argument: an endpoint that does not start with `/`, a refused header, a limit out of range | `script` |
-| `OSError` | A DNS, TCP or TLS failure, a reset connection, more than 5 redirects, a redirect to an address tools do not follow, an exit route whose exit runner is offline or could not connect | `http` |
+| `OSError` | A DNS, TCP or TLS failure, a reset connection, more than 5 redirects, a redirect to an address tools do not follow, an exit route whose exit runner is offline or could not connect; Slack's rate limit (429) or server errors | `http` |
 | `RuntimeError` | A Launchpad command answered an error | `http` |
 
 An oracle may catch these to decide what an error means, for example an `OSError` on an optional source. `raise_for_status()` and `failed()` cannot be caught. Running out of time during a tool call and running out of a budget (see [Limits](#limits)) are not exceptions either: they end the evaluation at once, with class `timeout` or `limit`.
@@ -373,24 +411,25 @@ What the tools do not protect against: an oracle reads what its tokens read, so 
 
 ## Who may do what
 
-The credentialed tools use tools of Home's registry (Settings → Tools). Each must be granted to the oracle's workspace and have a token; otherwise the evaluation fails with class `access` and a message that names the tool. Saving warns about a missing grant or token.
+The credentialed tools use tools of Home's registry (Settings → Tools). Each must be granted to the oracle's workspace and have a token; otherwise the evaluation fails with class `access` and a message that names the tool. Saving warns about a missing grant or token. The slack tool uses the Slack profiles of `slack_profiles` instead: each must still exist on Home with its token when the oracle runs, or the call raises `PermissionError`. Slack profiles belong to Home, not to a workspace: what a profile reads is its token's scopes.
 
 | Oracle tool | Registry tool |
 | --- | --- |
 | `github` | `gh` |
 | `huggingface` | `hf` |
+| `slack` | None: a Slack profile of `slack_profiles` (Settings → Slack) |
 | `launchpad` | None: the oracle's own workspace, at the read level |
 | `http` | None |
 
 | Who | What |
 | --- | --- |
 | You | Everything: create, edit, test any draft with any tools, pause, mark read, restore and delete. Delete asks again when routines are gated on the oracle. |
-| Admin bots | Save directly (`launchpad oracle save`) when the bot's own session holds every credentialed tool of the file (`github`, `huggingface`); `http` and `launchpad` need nothing. Pause and resume. A file with any other tool must be a card for you. The bot's chat shows each change as a receipt. |
-| Other agents | List, show, read the history and run saved oracles. Test drafts on Home (`launchpad oracle test`) whose credentialed tools their own session holds. Propose an oracle with a card. |
+| Admin bots | Save directly (`launchpad oracle save`) when the bot's own session holds every credentialed tool of the file (`github`, `huggingface`, and for `slack` every profile of `slack_profiles`); `http` and `launchpad` need nothing. Pause and resume. A file with any other tool or profile must be a card for you. The bot's chat shows each change as a receipt. |
+| Other agents | List, show, read the history and run saved oracles. Test drafts on Home (`launchpad oracle test`) whose credentialed tools and Slack profiles their own session holds. Propose an oracle with a card. |
 
 A saved oracle runs with the tools you approved, whoever calls it: an agent that runs it gets the answer, not the tools. A draft never inherits tools from the saved oracle of the same slug.
 
-An **oracle card** (`launchpad propose oracle`) holds the slug and the whole file. The file is pre-checked when the card is filed (a refused file cannot be filed) and stored formatted. The card shows the diff, the tools it adds (amber) or removes, type warnings, a warning when it combines a credentialed tool with `http`, and **Apply**, which saves it. An admin session may accept a card on the same terms as its own save. Oracle cards never start on their own, even for a bot in auto mode.
+An **oracle card** (`launchpad propose oracle`) holds the slug and the whole file. The file is pre-checked when the card is filed (a refused file cannot be filed) and stored formatted. The card shows the diff, the tools it adds (amber) or removes, type warnings, a warning when it combines a credentialed tool with `http`, and **Apply**, which saves it. An admin session may accept a card on the same terms as its own save, except a card with `slack`, which always waits for your click. Oracle cards never start on their own, even for a bot in auto mode.
 
 ## Gates
 
@@ -447,7 +486,7 @@ The **Oracles** tab of Schedules lists the workspace's oracles, with **New oracl
 An oracle's page shows its title, slug and who edited it last, with **Save** (enabled once you change something) and **⋯** (**Discard changes**, **Pause** or **Resume**, and **Delete**, which names the routines gated on it). A broken oracle shows why at the top. Its tabs:
 
 - **Definition**: the question and the file in an editor with Python colors, pre-check errors and type warnings at their lines, and the **Test** panel: one field per parameter, a cursor field when `check` takes one, then **Test**, which runs the file you see on Home. The answer shows the outcome, duration, error class, summary, fingerprint, proposed cursor, links, items, the call log and the log. A test never commits a cursor. A test of the saved file shows in History and ends a failure streak on True or False; a test of unsaved changes records nothing. A pre-check error blocks **Save** and **Test**.
-- **Tools**: one switch per tool (`http`, `github`, `huggingface`, `launchpad`), each with what it reaches, its registry tool and whether that tool is granted to the workspace and has a token. The switches edit the header's `tools = […]` line. An added tool is highlighted before you save, and a credentialed tool combined with `http` says it can send what it reads to any public address.
+- **Tools**: one switch per tool (`http`, `github`, `huggingface`, `launchpad`, `slack`), each with what it reaches, its registry tool and whether that tool is granted to the workspace and has a token (for `slack`: whether Home has a Slack profile; add the `slack_profiles` line yourself). The switches edit the header's `tools = […]` line. An added tool is highlighted before you save, and a credentialed tool combined with `http` says it can send what it reads to any public address.
 - **History**: the recent evaluations as squares and as a list, **All** or **Failed**. Each line shows the time, the outcome and summary, and each caller with what it did (fired, quiet, counted, skipped); opening one shows its call log and log. Quiet answers with the same fingerprint collapse into one line.
 - **Used by**: the routines gated on this oracle.
 - **Versions**: each change with its author and diff, and **Restore**.

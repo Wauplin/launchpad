@@ -2,7 +2,7 @@
 //! and interface, and the actions of the action list (`oracle.*`). Runners forward every `/api/oracles…` request to
 //! Home, which checks an agent's workspace (`agent_auth::within_workspace`) and its access: every level reads and
 //! runs, propose tests drafts (`launchpad oracle test`) and admin saves, both only with the credentialed tools
-//! (github, huggingface) the agent's own session holds; the rest is the owner's. A file the pre-check refuses
+//! (github, huggingface, and slack's profiles) the agent's own session holds; the rest is the owner's. A file the pre-check refuses
 //! answers 422 with each problem (`problems`).
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -11,7 +11,7 @@ use launchpad_automation::gates;
 use launchpad_automation::oracle_check::Refused;
 use launchpad_automation::oracle_eval::{self, Caller, CallerKind, Evaluation};
 use launchpad_automation::oracle_views::{self, Detail, ListItem, TestAnswer, ToolInfo};
-use launchpad_automation::oracles::{self, Oracle, Saved, Tool};
+use launchpad_automation::oracles::{self, Oracle, Saved};
 use launchpad_core::kb::Author;
 use launchpad_http::AgentSession;
 use serde::Deserialize;
@@ -58,20 +58,14 @@ async fn author(s: &Ctx, agent: &Option<Extension<AgentSession>>) -> Result<Auth
     }
 }
 
-/// The credentialed tools of a file (its header) that an agent's session does not hold: an agent saves, tests or
-/// accepts an oracle only with the tools it already holds (`vault::session_tools`).
-async fn not_held(s: &Ctx, session: &str, content: &str) -> Result<Vec<Tool>, ApiError> {
-    let Ok(h) = oracles::header(content) else { return Ok(vec![]) };
-    let need = oracles::credentialed(&h.tools);
-    if need.is_empty() {
-        return Ok(vec![]);
-    }
-    let held = launchpad_core::vault::session_tools(&s.app, session).await.map_err(bad)?;
-    Ok(need.into_iter().filter(|t| !t.registry().is_some_and(|id| held.iter().any(|h| h == id))).collect())
+/// The credentials of a file (its header: registry tools, Slack profiles) that an agent's session does not hold: an
+/// agent saves, tests or accepts an oracle only with what it already holds (`oracles::not_held`).
+async fn not_held(s: &Ctx, session: &str, content: &str) -> Result<Vec<String>, ApiError> {
+    oracles::not_held(&s.app, session, content).await.map_err(bad)
 }
 
-fn names(tools: &[Tool]) -> String {
-    tools.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")
+fn names(missing: &[String]) -> String {
+    missing.join(", ")
 }
 
 async fn list(State(s): State<Ctx>, Path(ws): Path<String>) -> ApiResult<Vec<ListItem>> {
@@ -79,7 +73,7 @@ async fn list(State(s): State<Ctx>, Path(ws): Path<String>) -> ApiResult<Vec<Lis
     Ok(Json(oracle_views::list(&s.app, &ws).await.map_err(bad)?))
 }
 
-/// The five tools an oracle may list, with what each reaches, its registry tool and whether this workspace may use
+/// The tools an oracle may list, with what each reaches, its registry tool and whether this workspace may use
 /// it (granted, with a token), without secrets (the Tools tab).
 async fn tools(State(s): State<Ctx>, Path(ws): Path<String>) -> ApiResult<Vec<ToolInfo>> {
     launchpad_core::workspace::get(&s.app, &ws).await.map_err(|e| ApiError::not_found(format!("{e:#}")))?;

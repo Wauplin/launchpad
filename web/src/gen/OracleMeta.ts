@@ -9,7 +9,12 @@ export type OracleMeta = { title: string,
 /**
  * The question in a sentence.
  */
-description: string | null, tools: Array<OracleTool>, min_interval_ms: number, timeout_ms: number, params: Array<OracleParam>, 
+description: string | null, tools: Array<OracleTool>, 
+/**
+ * The Slack profiles `tools.slack` may use (`slack_profiles = [...]`, required with the slack tool), approved
+ * with the file: an evaluation never uses another one.
+ */
+slack_profiles: Array<string>, min_interval_ms: number, timeout_ms: number, params: Array<OracleParam>, 
 /**
  * `check` takes `cursor: str | None`.
  */

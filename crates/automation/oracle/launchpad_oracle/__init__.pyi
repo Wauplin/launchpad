@@ -33,6 +33,9 @@ class _Http:
 class _Api:  # tools.github, tools.huggingface
     def get(self, endpoint: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> Response: ...
 
+class _Slack:  # tools.slack: read methods of Slack's Web API with a profile of `slack_profiles`
+    def get(self, method: str, params: dict[str, Any] | None = None, profile: str | None = None) -> Response: ...
+
 class _List:
     def list(self) -> JSON: ...
 
@@ -70,5 +73,6 @@ class _Tools:
     github: _Api
     huggingface: _Api
     launchpad: _Launchpad
+    slack: _Slack
 
 tools: _Tools

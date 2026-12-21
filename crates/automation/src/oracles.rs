@@ -53,10 +53,12 @@ pub enum Tool {
     Huggingface,
     /// Home's read API for the oracle's own workspace, in process.
     Launchpad,
+    /// Slack's Web API (read methods only) with one of the Slack profiles of the header's `slack_profiles`.
+    Slack,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Http, Tool::Github, Tool::Huggingface, Tool::Launchpad];
+    pub const ALL: [Tool; 5] = [Tool::Http, Tool::Github, Tool::Huggingface, Tool::Launchpad, Tool::Slack];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -64,6 +66,7 @@ impl Tool {
             Tool::Github => "github",
             Tool::Huggingface => "huggingface",
             Tool::Launchpad => "launchpad",
+            Tool::Slack => "slack",
         }
     }
 
@@ -74,6 +77,11 @@ impl Tool {
     /// The registry tool whose token it uses (`vault::oracle_registry_tool`); None: it needs none.
     pub fn registry(self) -> Option<&'static str> {
         launchpad_core::vault::oracle_registry_tool(self.name())
+    }
+
+    /// It uses a credential of Home: a registry tool's token (github, huggingface) or a Slack profile's (slack).
+    pub fn credentialed(self) -> bool {
+        self == Tool::Slack || self.registry().is_some()
     }
 }
 
@@ -122,6 +130,10 @@ pub struct Meta {
     /// The question in a sentence.
     pub description: Option<String>,
     pub tools: Vec<Tool>,
+    /// The Slack profiles `tools.slack` may use (`slack_profiles = [...]`, required with the slack tool), approved
+    /// with the file: an evaluation never uses another one.
+    #[serde(default)]
+    pub slack_profiles: Vec<String>,
     #[ts(type = "number")]
     pub min_interval_ms: i64,
     #[ts(type = "number")]
@@ -293,11 +305,12 @@ pub struct Header {
     pub title: String,
     pub description: Option<String>,
     pub tools: Vec<Tool>,
+    pub slack_profiles: Vec<String>,
     pub min_interval_ms: i64,
     pub timeout_ms: i64,
 }
 
-const KEYS: [&str; 5] = ["title", "description", "tools", "min_interval", "timeout"];
+const KEYS: [&str; 6] = ["title", "description", "tools", "slack_profiles", "min_interval", "timeout"];
 
 /// Parses the `# /// oracle` block. Files of the older format (`# /// script` with `[tool.launchpad]`) get a
 /// message that says what changed.
@@ -316,7 +329,7 @@ pub fn header(src: &str) -> std::result::Result<Header, Problem> {
     let doc: toml::Table = toml::from_str(&toml_text).map_err(|e| at(format!("the `# /// oracle` block is not valid TOML: {}", e.message())))?;
     for k in doc.keys() {
         if !KEYS.contains(&k.as_str()) {
-            return Err(at(format!("unknown key {k} in the oracle block (title, description, tools, min_interval, timeout)")));
+            return Err(at(format!("unknown key {k} in the oracle block (title, description, tools, slack_profiles, min_interval, timeout)")));
         }
     }
     let title = doc.get("title").and_then(|t| t.as_str()).map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| at("the oracle block needs a title".into()))?.to_string();
@@ -329,12 +342,31 @@ pub fn header(src: &str) -> std::result::Result<Header, Problem> {
         let list = v.as_array().ok_or_else(|| at("tools is a list such as [\"github\", \"http\"]".into()))?;
         for t in list {
             let name = t.as_str().ok_or_else(|| at("tools is a list of names".into()))?;
-            let tool = Tool::parse(name).ok_or_else(|| at(format!("unknown tool {name:?}: use http, github, huggingface or launchpad")))?;
+            let tool = Tool::parse(name).ok_or_else(|| at(format!("unknown tool {name:?}: use http, github, huggingface, launchpad or slack")))?;
             if tools.contains(&tool) {
                 return Err(at(format!("tools lists {name} twice")));
             }
             tools.push(tool);
         }
+    }
+    let mut slack_profiles: Vec<String> = vec![];
+    if let Some(v) = doc.get("slack_profiles") {
+        let list = v.as_array().ok_or_else(|| at("slack_profiles is a list of Slack profile handles such as [\"user-read\"]".into()))?;
+        for p in list {
+            let h = p.as_str().ok_or_else(|| at("slack_profiles is a list of handles".into()))?;
+            if !launchpad_core::slack::valid_handle(h) {
+                return Err(at(format!("{h:?} is not a Slack profile handle (Settings → Slack)")));
+            }
+            if slack_profiles.iter().any(|x| x == h) {
+                return Err(at(format!("slack_profiles lists {h} twice")));
+            }
+            slack_profiles.push(h.to_string());
+        }
+    }
+    match (tools.contains(&Tool::Slack), slack_profiles.is_empty()) {
+        (true, true) => return Err(at("the slack tool needs `slack_profiles = [\"<handle>\"]`: the Slack profiles it may use (Settings → Slack)".into())),
+        (false, false) => return Err(at("slack_profiles is only for the slack tool: add \"slack\" to tools or remove it".into())),
+        _ => {}
     }
     let min_interval_ms = doc.get("min_interval").map(parse_duration).transpose().map_err(|e| at(format!("min_interval: {e:#}")))?.unwrap_or(MIN_INTERVAL_MS);
     if min_interval_ms < MIN_INTERVAL_MS {
@@ -344,14 +376,14 @@ pub fn header(src: &str) -> std::result::Result<Header, Problem> {
     if !(500..=MAX_TIMEOUT_MS).contains(&timeout_ms) {
         return Err(at("timeout is between 500ms and 60s".into()));
     }
-    Ok(Header { title, description, tools, min_interval_ms, timeout_ms })
+    Ok(Header { title, description, tools, slack_profiles, min_interval_ms, timeout_ms })
 }
 
 /// Pure: the parsed definition of a file (header, then the signature of `check`).
 pub fn meta_of(src: &str) -> std::result::Result<Meta, Problem> {
     let h = header(src)?;
     let sig = oracle_check::signature(src)?;
-    Ok(Meta { title: h.title, description: h.description, tools: h.tools, min_interval_ms: h.min_interval_ms, timeout_ms: h.timeout_ms, params: sig.params, cursor: sig.cursor, now: sig.now })
+    Ok(Meta { title: h.title, description: h.description, tools: h.tools, slack_profiles: h.slack_profiles, min_interval_ms: h.min_interval_ms, timeout_ms: h.timeout_ms, params: sig.params, cursor: sig.cursor, now: sig.now })
 }
 
 /// A value of a parameter's type, from a typed JSON value or from a string (`--param k=v`).
@@ -422,12 +454,49 @@ pub fn tools_diff(old: &[Tool], new: &[Tool]) -> (Vec<Tool>, Vec<Tool>) {
 
 /// A credentialed tool together with http: the oracle can send what it reads to any public address.
 pub fn can_leak(tools: &[Tool]) -> bool {
-    tools.contains(&Tool::Http) && tools.iter().any(|t| t.registry().is_some())
+    tools.contains(&Tool::Http) && tools.iter().any(|t| t.credentialed())
 }
 
-/// The credentialed tools (github, huggingface): the ones an agent's save or draft must hold itself.
+/// The credentialed tools (github, huggingface, slack): the ones an agent's save or draft must hold itself.
 pub fn credentialed(tools: &[Tool]) -> Vec<Tool> {
-    tools.iter().filter(|t| t.registry().is_some()).copied().collect()
+    tools.iter().filter(|t| t.credentialed()).copied().collect()
+}
+
+/// Pure: the credentials of a header that `held` lacks, by name (`github`, `slack profile user-read`). `held` lists
+/// the registry tools a session holds (gh, hf) and its Slack profiles as `slack:<handle>` (`launchpad_core::slack::key`).
+pub fn missing(h: &Header, held: &[String]) -> Vec<String> {
+    let has = |id: &str| held.iter().any(|x| x == id);
+    let mut out = vec![];
+    for t in &h.tools {
+        if let Some(id) = t.registry()
+            && !has(id)
+        {
+            out.push(t.name().to_string());
+        }
+    }
+    if h.tools.contains(&Tool::Slack) {
+        out.extend(h.slack_profiles.iter().filter(|p| !has(&launchpad_core::slack::key(p))).map(|p| format!("slack profile {p}")));
+    }
+    out
+}
+
+/// Home: what a session holds of the credentials oracles use: its registry tools (`vault::session_tools`) and its
+/// Slack profiles as `slack:<handle>` (`slack::of_session`), both from Home's own record of the session.
+pub async fn session_credentials(app: &App, session_id: &str) -> Result<Vec<String>> {
+    let mut held = launchpad_core::vault::session_tools(app, session_id).await?;
+    held.extend(launchpad_core::slack::of_session(app, session_id).await?.iter().map(|p| launchpad_core::slack::key(&p.handle)));
+    Ok(held)
+}
+
+/// Home: the credentials of a file (its header) that an agent's session does not hold, by name: an agent saves, tests
+/// or accepts an oracle only with the tokens and Slack profiles its own session holds. Empty when the header does not
+/// parse (the pre-check refuses it).
+pub async fn not_held(app: &App, session_id: &str, content: &str) -> Result<Vec<String>> {
+    let Ok(h) = header(content) else { return Ok(vec![]) };
+    if credentialed(&h.tools).is_empty() {
+        return Ok(vec![]);
+    }
+    Ok(missing(&h, &session_credentials(app, session_id).await?))
 }
 
 // ---------------------------------------------------------------- the store (Home)
@@ -711,11 +780,20 @@ mod tests {
     }
 
     #[test]
+    fn slack_needs_its_profiles_held() {
+        let h = header("# /// oracle\n# title = \"x\"\n# tools = [\"slack\", \"github\"]\n# slack_profiles = [\"user-read\", \"bot\"]\n# ///\n").unwrap();
+        assert_eq!(h.slack_profiles, vec!["user-read", "bot"]);
+        assert_eq!(missing(&h, &["gh".into(), "slack:bot".into()]), vec!["slack profile user-read"]);
+        assert!(missing(&h, &["gh".into(), "slack:bot".into(), "slack:user-read".into()]).is_empty());
+        assert!(can_leak(&[Tool::Slack, Tool::Http]));
+    }
+
+    #[test]
     fn header_errors_name_their_line() {
         let e = header("import os\n# /// oracle\n# title = \"x\"\n# acess = 1\n# ///\n").unwrap_err();
         assert_eq!((e.line, e.rule.as_deref()), (Some(2), Some("header")));
         assert!(e.message.contains("unknown key acess"));
-        for bad in ["# tools = [\"gh\"]", "# timeout = \"2m\"", "# min_interval = \"30s\"", "# tools = [\"http\", \"http\"]", "# params = {}", "# dependencies = []"] {
+        for bad in ["# tools = [\"gh\"]", "# timeout = \"2m\"", "# min_interval = \"30s\"", "# tools = [\"http\", \"http\"]", "# params = {}", "# dependencies = []", "# tools = [\"slack\"]", "# slack_profiles = [\"user-read\"]", "# tools = [\"slack\"]\n# slack_profiles = [\"User Read\"]"] {
             assert!(header(&format!("# /// oracle\n# title = \"x\"\n{bad}\n# ///\n")).is_err(), "{bad}");
         }
         assert!(header("# /// oracle\n# ///\n").unwrap_err().message.contains("title"));

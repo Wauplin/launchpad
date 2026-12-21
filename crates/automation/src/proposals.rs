@@ -835,9 +835,7 @@ async fn accept_inner(app: &App, id: &str, manual: bool, time_zone: Option<Strin
                 // An admin session accepts a card on the terms of its own save: every credentialed tool of the file is
                 // one its own session holds (`agent_auth::admin_may_accept` checks the card too).
                 if let Some(a) = agent.as_deref() {
-                    let tools = crate::oracles::meta_of(&content).map(|m| m.tools).unwrap_or_default();
-                    let held = launchpad_core::vault::session_tools(app, a).await?;
-                    let refused: Vec<&str> = crate::oracles::credentialed(&tools).iter().filter(|t| !t.registry().is_some_and(|id| held.iter().any(|h| h == id))).map(|t| t.name()).collect();
+                    let refused = crate::oracles::not_held(app, a, &content).await?;
                     ensure!(refused.is_empty(), "this oracle uses a tool your session does not hold ({}): the card waits for the owner's click", refused.join(", "));
                 }
                 if !applied {

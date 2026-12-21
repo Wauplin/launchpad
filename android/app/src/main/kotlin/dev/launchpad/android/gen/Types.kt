@@ -2172,6 +2172,7 @@ data class OracleMeta(
     val title: String = "",
     val description: String? = null,
     val tools: List<OracleTool> = emptyList(),
+    val slack_profiles: List<String> = emptyList(),
     val min_interval_ms: Double = 0.0,
     val timeout_ms: Double = 0.0,
     val params: List<OracleParam> = emptyList(),
